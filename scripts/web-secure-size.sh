@@ -26,7 +26,10 @@ if [ "${1:-}" = "--target" ]; then
     target="${2:?--target needs nodejs or web}"
 fi
 export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-clang}"
-export AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-llvm-ar}"
+# Debian and Ubuntu may have it only under its version: llvm-ar-18.
+versioned_ar="$(compgen -c llvm-ar- | sort -V | tail -n 1 || true)"
+command -v llvm-ar >/dev/null 2>&1 && versioned_ar=llvm-ar
+export AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-${versioned_ar:-llvm-ar}}"
 export CFLAGS_wasm32_unknown_unknown="${CFLAGS_wasm32_unknown_unknown:--Oz}"
 # Captured first: under pipefail, `grep -q` ending a pipe early can fail it.
 clang_targets="$("$CC_wasm32_unknown_unknown" --print-targets 2>/dev/null || true)"
