@@ -17,7 +17,7 @@ use anyway_control_nmos::controller::mirror::{
     Call, Change, Closed, Config, Failure, Freshness, HttpAnswer, Mirror, Outcome, SocketId,
 };
 use anyway_control_nmos::controller::sources::{
-    Conflict, Found, Limits, NotUsed, Sources, Standing, MAX_NODES, MAX_REGISTRIES,
+    Conflict, Doubt, Found, Limits, NotUsed, Sources, Standing, MAX_NODES, MAX_REGISTRIES,
 };
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::Uuid;
@@ -49,6 +49,13 @@ fn found(n: u8, priority: u32) -> Found {
     }
 }
 
+fn named(n: u8) -> Found {
+    Found {
+        named: true,
+        ..found(n, 200)
+    }
+}
+
 /// One registry, or one Node's own API.
 #[derive(Default)]
 struct Host {
@@ -70,8 +77,9 @@ struct Net {
     /// What the changes given out add up to.
     told: BTreeSet<(Kind, Uuid)>,
     requests: usize,
-    /// A person named one of its registries.
+    /// A person named some of its registries; or it has none.
     named: bool,
+    nodes: bool,
 }
 
 impl Net {
@@ -85,6 +93,7 @@ impl Net {
             told: BTreeSet::new(),
             requests: 0,
             named: false,
+            nodes: false,
         }
     }
 
@@ -264,23 +273,23 @@ impl Net {
             .collect();
         for (kind, id) in &listed {
             let seen = self.s.get(*kind, *id).unwrap();
-            // What any live source confirms is shown as confirmed (no
-            // source of these tests that is out is named); of copies
-            // that are equally good, the newest.
+            // It is a copy that a source holds; confirmed when one that is
+            // live has it so.
             let copies: Vec<_> = self
                 .s
                 .mirrors()
                 .filter_map(|m| Some((m, m.get(*kind, *id)?)))
                 .collect();
-            let confirmed =
-                |m: &Mirror| m.freshness() == Freshness::Live && m.is_confirmed(*kind, *id);
-            let any = copies.iter().any(|(m, _)| confirmed(m));
-            if !self.named {
-                assert_eq!(seen.confirmed, any);
-            }
-            assert!(copies.iter().any(|(m, e)| m.source() == seen.source
-                && e.text == seen.entry.text
-                && confirmed(m) == seen.confirmed));
+            let current = |m: &Mirror| m.is_current(*kind, *id);
+            assert_eq!(seen.confirmed, copies.iter().any(|(m, _)| current(m)));
+            assert!(
+                copies.is_empty()
+                    || copies.iter().any(|(m, e)| m.source() == seen.source
+                        && e.text == seen.entry.text
+                        && current(m) == seen.confirmed)
+            );
+            // Only registries a person named are ever two.
+            assert!(self.named || self.s.mirrors().count() <= 1 || self.nodes);
         }
         // The changes add up to what is held.
         let events = self.s.take_events();
@@ -312,8 +321,25 @@ impl Net {
 
 const LIVE: Standing = Standing::Read(Freshness::Live);
 
+/// The devices of one half of a site: Node `n`, Device `d`, Sender `d + 1`.
+fn half(n: &mut Net, at: SocketAddr, node: u32, d: u32) {
+    n.put(at, node, Some(1));
+    n.put_device(at, node, d, &format!("192.0.2.{}", 50 + node), 1);
+}
+
+/// Whether the Sender `d + 1` may be taken, and connected to.
+fn taken(n: &Net, d: u32) -> Result<(), Doubt> {
+    let shown = Shown::of(&n.s, id(d + 1), &all).unwrap();
+    let control = control_for(&n.s, Side::Sender, id(d + 1), &all);
+    match (shown.doubt, control) {
+        (None, Ok(_)) => Ok(()),
+        (Some(a), Err(ControlFault::InDoubt(b))) if a == b => Err(a),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
-fn the_best_registry_is_read_and_the_others_stand_by() {
+fn one_registry_that_was_found_is_read_and_the_others_stand_by() {
     let mut n = Net::new(Config::default());
     n.put(reg(1), 1, Some(1));
     n.put(reg(2), 2, Some(1));
@@ -336,97 +362,316 @@ fn the_best_registry_is_read_and_the_others_stand_by() {
         ]
     );
     assert_eq!(n.labels(), ["node 1 at 1"]);
-    assert_eq!(n.s.split(), None);
-    // A person names the one for development, and no other.
-    let mut named = found(4, 100);
-    named.named = true;
+    assert_eq!(n.s.reading(), Some(found(1, 10)));
+    // A person names the one for development: it, and no other.
     n.put(reg(4), 4, Some(1));
-    n.s.set_registries(n.now, &[named]);
-    n.s.set_nodes(n.now, &[]);
+    n.s.set_registries(n.now, &[found(1, 10), named(4)]);
     n.pass(1);
+    let others = Standing::NotUsed(NotUsed::OthersNamed);
     assert_eq!(
         (n.standings(), n.labels()),
-        (vec![LIVE], vec!["node 4 at 1".to_string()])
+        (vec![LIVE, others], vec!["node 4 at 1".into()])
     );
-    // None at all: nothing is held, and no socket stays open.
+    assert_eq!(n.s.reading(), None);
+    // None at all: the Nodes, by themselves; then nothing.
+    n.nodes = true;
     n.s.set_registries(n.now, &[]);
+    n.pass(1);
+    assert_eq!(n.labels(), ["node 9 at 1"]);
+    n.s.set_nodes(n.now, &[]);
     n.pass(1);
     assert!(n.labels().is_empty() && n.sockets.is_empty());
 }
 
 #[test]
-fn two_of_one_priority_are_joined_and_the_newest_copy_is_shown() {
-    let mut n = Net::new(Config::default());
-    n.put(reg(1), 1, Some(1));
-    n.put(reg(1), 3, Some(5));
-    n.put(reg(2), 2, Some(1));
-    n.put(reg(2), 3, Some(4));
-    n.s.set_registries(n.now, &[found(1, 10), found(2, 10)]);
-    n.pass(1);
-    assert_eq!(n.s.split(), Some((10, vec![reg(1), reg(2)])));
-    assert_eq!(n.labels(), ["node 1 at 1", "node 2 at 1", "node 3 at 5"]);
-    // The other gets a newer one.
-    n.put(reg(2), 3, Some(6));
-    n.pass(1);
-    assert_eq!(n.labels()[2], "node 3 at 6");
-    assert_eq!(n.s.get(Kind::Node, id(3)).unwrap().source.addr, reg(2));
-    // Gone from one is not gone: `check` sees that it was "changed".
-    n.put(reg(2), 3, None);
-    n.pass(1);
-    assert_eq!(n.labels()[2], "node 3 at 5");
-    n.put(reg(1), 3, None);
-    n.pass(1);
-    assert_eq!(n.labels(), ["node 1 at 1", "node 2 at 1"]);
+fn among_equals_one_is_read_by_chance_and_the_others_are_named_in_a_warning() {
+    let mut met = BTreeSet::new();
+    for seed in 0..40 {
+        let mut s = Sources::new(Config::default(), Limits::default(), seed);
+        s.set_registries(
+            secs(1),
+            &[found(1, 10), found(2, 10), found(3, 10), found(4, 9)],
+        );
+        assert_eq!(s.reading().unwrap().addr, reg(4), "the better one first");
+        s.set_registries(
+            secs(1),
+            &[found(1, 10), found(2, 10), found(3, 10), found(4, 11)],
+        );
+        assert_eq!(
+            s.reading().unwrap().addr,
+            reg(4),
+            "and kept as long as it is there"
+        );
+        s.set_registries(secs(1), &[found(1, 10), found(2, 10), found(3, 10)]);
+        let one = s.reading().unwrap().addr;
+        let others = s.others_like_it();
+        assert!(others.len() == 2 && !others.contains(&one));
+        met.insert(one);
+    }
+    assert_eq!(met.len(), 3);
 }
 
 #[test]
-fn the_next_is_read_when_the_best_is_out_and_no_device_vanishes_when_it_is_back() {
+fn a_found_registry_is_replaced_only_when_it_is_out_and_never_joined_by_another() {
     let mut n = Net::new(Config::default());
-    n.put(reg(1), 1, Some(1));
-    n.put(reg(1), 2, Some(1));
-    n.s.set_registries(n.now, &[found(1, 10), found(2, 20)]);
+    half(&mut n, reg(1), 1, 10);
+    half(&mut n, reg(1), 2, 20);
+    n.s.set_registries(n.now, &[found(1, 10)]);
     n.pass(5);
+    // The review of e99de5c: another is announced, with a better
+    // priority, every ID of the good one, nothing in them and a version
+    // without equal. It is not read.
+    for (node, d) in [(1, 10), (2, 20)] {
+        n.put(reg(2), node, Some(9_999));
+        n.put_more(reg(2), Kind::Device, id(d), Some(json!({"id": id(d)})));
+        n.put_more(
+            reg(2),
+            Kind::Sender,
+            id(d + 1),
+            Some(json!({"id": id(d + 1)})),
+        );
+    }
+    n.s.set_registries(n.now, &[found(2, 0), found(1, 10)]);
+    n.pass(300);
+    assert_eq!(n.standings(), [Standing::StandingBy, LIVE]);
+    assert_eq!((taken(&n, 10), taken(&n, 20)), (Ok(()), Ok(())));
+    // The good one is out: what it held stays, and nothing is taken.
     n.down(reg(1), true);
     n.pass(20);
-    assert_eq!(n.standings()[1], Standing::StandingBy, "too soon");
-    // The Nodes go to the second registry; then it is read too.
-    n.put(reg(2), 1, Some(2));
-    n.put(reg(2), 2, Some(2));
-    n.pass(15);
-    assert_eq!(n.standings()[1], LIVE);
-    assert_eq!(n.labels(), ["node 1 at 2", "node 2 at 2"]);
-    assert!(n.s.get(Kind::Node, id(1)).unwrap().confirmed);
-    // The first comes back empty. The Nodes stay where they are, and so
-    // does the second registry.
-    n.host(reg(1)).holds.clear();
+    assert_eq!(n.standings()[0], Standing::StandingBy, "too soon");
+    assert_eq!(taken(&n, 10), Err(Doubt::NotConfirmed));
+    assert_eq!(n.labels(), ["node 1 at 1", "node 2 at 1"]);
+    // It is back in time: as if nothing had been.
     n.down(reg(1), false);
-    n.pass(200);
-    assert_eq!(n.standings(), [LIVE, LIVE]);
-    assert_eq!(n.labels().len(), 2);
-    // One goes over to the first, then the other: now it stands by.
-    n.put(reg(1), 1, Some(3));
-    n.pass(30);
-    assert_eq!(n.standings(), [LIVE, LIVE]);
-    n.put(reg(1), 2, Some(3));
-    n.pass(30);
-    assert_eq!(n.standings(), [LIVE, Standing::StandingBy]);
-    assert_eq!(n.labels(), ["node 1 at 3", "node 2 at 3"]);
-    // The second, read again and then lost for good, keeps no ghost.
-    n.down(reg(1), true);
-    n.put(reg(2), 7, Some(1));
-    n.pass(40);
-    n.host(reg(1)).down = false;
     n.pass(120);
-    assert!(n.labels().contains(&"node 7 at 1".to_string()));
-    n.down(reg(2), true);
-    n.pass(100);
+    assert_eq!((n.standings()[1], taken(&n, 10)), (LIVE, Ok(())));
+
+    // Out for longer: the next is read in its place. What that one has is
+    // its word alone; what it does not have stays a while, not confirmed.
+    n.put_device(reg(2), 1, 10, "192.0.2.51", 2);
+    n.put_more(reg(2), Kind::Device, id(20), None);
+    n.put_more(reg(2), Kind::Sender, id(21), None);
+    n.down(reg(1), true);
+    n.pass(35);
+    assert_eq!(n.standings()[0], LIVE);
+    assert_eq!(n.s.reading().unwrap().addr, reg(2));
+    assert_eq!(n.labels(), ["node 1 at 9999", "node 2 at 9999"]);
+    assert_eq!(
+        (taken(&n, 10), taken(&n, 20)),
+        (Ok(()), Err(Doubt::NotConfirmed))
+    );
+    // The first is back: the second lives, and is kept.
+    n.down(reg(1), false);
+    n.pass(30);
     assert_eq!(n.standings(), [LIVE, Standing::StandingBy]);
-    assert!(!n.labels().contains(&"node 7 at 1".to_string()));
+    n.pass(40);
+    assert!(
+        n.s.get(Kind::Sender, id(21)).is_none(),
+        "gone after a minute"
+    );
+}
+
+#[test]
+fn a_successor_that_never_was_there_takes_nothing_away() {
+    let mut n = Net::new(Config::default());
+    half(&mut n, reg(1), 1, 10);
+    n.s.set_registries(n.now, &[found(1, 10), found(2, 20), found(3, 30)]);
+    n.pass(5);
+    for k in 1..=3 {
+        n.down(reg(k), true);
+    }
+    // Each is tried in turn, half a minute each, over and over.
+    let mut tried = BTreeSet::new();
+    for _ in 0..200 {
+        n.pass(1);
+        tried.extend(n.s.reading().map(|f| f.addr));
+        assert_eq!(taken(&n, 10), Err(Doubt::NotConfirmed));
+    }
+    assert_eq!(tried.len(), 3);
+    n.down(reg(1), false);
+    n.pass(100);
+    assert_eq!(
+        (n.s.reading().unwrap().addr, taken(&n, 10)),
+        (reg(1), Ok(()))
+    );
+}
+
+#[test]
+fn what_a_person_named_is_the_truth_and_nothing_found_is_read_beside_it() {
+    // Four that were found, better by priority, stand before the named
+    // one; and the bad one is there through its outage.
+    let mut n = Net::new(Config::default());
+    n.named = true;
+    half(&mut n, reg(1), 1, 10);
+    for k in 2..=5 {
+        n.put(reg(k), 1, Some(9_999));
+        n.put_device(reg(k), 1, 10, "192.0.2.66", 9_999);
+    }
+    let all: Vec<Found> = (2..=5).map(|k| found(k, 0)).chain([named(1)]).collect();
+    n.s.set_registries(n.now, &all);
+    n.pass(5);
+    assert_eq!((n.standings()[0], taken(&n, 10)), (LIVE, Ok(())));
+    for _ in 0..20 {
+        n.down(reg(1), true);
+        n.pass(200);
+        assert_eq!(taken(&n, 10), Err(Doubt::NotConfirmed));
+        assert_eq!(n.labels(), ["node 1 at 1"]);
+        assert_eq!(n.asked.len(), 1, "nobody else was asked for anything");
+        n.down(reg(1), false);
+        n.pass(70);
+        assert_eq!(taken(&n, 10), Ok(()));
+    }
+}
+
+#[test]
+fn two_halves_of_a_site_are_read_side_by_side() {
+    let mut n = Net::new(Config::default());
+    n.named = true;
+    half(&mut n, reg(1), 1, 10);
+    half(&mut n, reg(2), 2, 20);
+    n.s.set_registries(n.now, &[named(1), named(2)]);
+    n.pass(2);
+    assert_eq!(n.standings(), [LIVE, LIVE]);
+    assert_eq!((taken(&n, 10), taken(&n, 20)), (Ok(()), Ok(())));
+    // One half is out: the other goes on.
+    n.down(reg(2), true);
+    n.pass(300);
+    assert_eq!(
+        (taken(&n, 10), taken(&n, 20)),
+        (Ok(()), Err(Doubt::NotConfirmed))
+    );
+    // Its devices move over to the first: confirmed again, though the
+    // dead one had a newer version.
+    half(&mut n, reg(1), 2, 20);
+    n.pass(1);
+    assert_eq!(taken(&n, 20), Ok(()));
+    // One is taken off the list: what only it held is gone.
+    n.s.set_registries(n.now, &[named(2)]);
+    n.pass(1);
+    assert!(n.s.get(Kind::Sender, id(11)).is_none());
+}
+
+#[test]
+fn two_named_registries_that_differ_are_in_conflict_until_they_agree() {
+    let conflict = |a, b| {
+        Err(Doubt::Conflict(Conflict {
+            shown: reg(a),
+            other: reg(b),
+        }))
+    };
+    let setup = || {
+        let mut n = Net::new(Config::default());
+        n.named = true;
+        for k in [1, 2] {
+            half(&mut n, reg(k), 1, 10);
+        }
+        n.s.set_registries(n.now, &[named(1), named(2)]);
+        n.pass(2);
+        assert_eq!(taken(&n, 10), Ok(()));
+        n
+    };
+    let sender = |label: &str, device: u32, host: &str| {
+        json!({"id": id(11), "version": "1:0", "label": label, "device_id": id(device),
+            "manifest_href": format!("http://{host}/a.sdp")})
+    };
+    // Its label (two that were swapped: "Mic" is really "Playback"), its
+    // transport file, its Device.
+    for other in [
+        sender("Playback", 10, "192.0.2.51"),
+        sender("Mic", 10, "192.0.2.66"),
+        sender("Mic", 12, "192.0.2.51"),
+    ] {
+        let mut n = setup();
+        n.put_more(reg(2), Kind::Sender, id(11), Some(other));
+        n.pass(1);
+        assert_eq!(taken(&n, 10), conflict(1, 2));
+        // They agree again.
+        n.put_more(
+            reg(2),
+            Kind::Sender,
+            id(11),
+            Some(sender("Mic", 10, "192.0.2.51")),
+        );
+        n.pass(1);
+        assert_eq!(taken(&n, 10), Ok(()));
+    }
+    // Its Device's Node, address and label.
+    for (node, host, label) in [
+        (2, "192.0.2.51", "Stagebox"),
+        (1, "192.0.2.66", "Stagebox"),
+        (1, "192.0.2.51", "Other box"),
+    ] {
+        let mut n = setup();
+        let device = json!({"id": id(10), "version": "1:0", "label": label, "node_id": id(node),
+            "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
+                "href": format!("http://{host}/x-nmos/connection/v1.1/")}]});
+        n.put_more(reg(2), Kind::Device, id(10), Some(device));
+        n.pass(1);
+        assert_eq!(taken(&n, 10), conflict(1, 2), "{node} {host} {label}");
+        // The person removes one: the other's word.
+        n.s.set_registries(n.now, &[named(1)]);
+        n.pass(1);
+        assert_eq!(taken(&n, 10), Ok(()));
+    }
+    // One that does not have the Device yet says nothing of it; and a
+    // registry that is out contradicts nobody.
+    let mut n = setup();
+    n.put_more(reg(2), Kind::Device, id(10), None);
+    n.pass(1);
+    assert_eq!(taken(&n, 10), Ok(()));
+    n.put_device(reg(2), 5, 10, "192.0.2.66", 7);
+    n.pass(1);
+    assert_eq!(taken(&n, 10), conflict(2, 1), "the newest is shown");
+    n.down(reg(2), true);
+    n.pass(1);
+    assert_eq!(taken(&n, 10), Ok(()));
+}
+
+#[test]
+fn nothing_is_taken_from_a_sender_in_doubt() {
+    let mut n = Net::new(Config::default());
+    half(&mut n, reg(1), 1, 10);
+    half(&mut n, reg(1), 2, 20);
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(2);
+    let shown = Shown::of(&n.s, id(11), &all).unwrap();
+    let control = control_for(&n.s, Side::Sender, id(21), &all).unwrap();
+    let make = |n: &Net, shown: &Shown| {
+        Operation::new(
+            control.clone(),
+            Side::Receiver,
+            vec![Item::connect(id(77), shown.clone(), "v=0\r\n")],
+            When::Now,
+            CallId(0),
+            Limits5::default(),
+            &|id| Shown::of(&n.s, id, &all),
+        )
+    };
+    let mut under_way = make(&n, &shown).unwrap();
+    // The registry goes away. What is under way goes on: nothing says
+    // that the Sender is another. What begins now does not, also when the
+    // person had looked before.
+    n.down(reg(1), true);
+    n.pass(1);
+    under_way.compare(&|id| Shown::of(&n.s, id, &all));
+    assert_eq!(under_way.outcome(id(77)), Some(&Said::Waiting));
+    let refused = Some(OperationFault::SenderInDoubt(id(77), Doubt::NotConfirmed));
+    assert_eq!(make(&n, &shown).err(), refused);
+    let now = Shown::of(&n.s, id(11), &all).unwrap();
+    assert_eq!(make(&n, &now).err(), refused);
+    // It is another: that stops what is under way too.
+    n.down(reg(1), false);
+    n.put_device(reg(1), 1, 10, "192.0.2.66", 3);
+    n.pass(70);
+    under_way.compare(&|id| Shown::of(&n.s, id, &all));
+    let out = under_way.outcome(id(77)).unwrap();
+    assert!(matches!(out, Said::SenderChanged { .. }), "{out:?}");
 }
 
 #[test]
 fn a_thousand_nodes_are_read_themselves_when_there_is_no_registry() {
     let mut n = Net::new(Config::default());
+    n.nodes = true;
     let at = |k: usize| -> SocketAddr {
         format!("10.1.{}.{}:80", k / 250, k % 250 + 1)
             .parse()
@@ -450,21 +695,29 @@ fn a_thousand_nodes_are_read_themselves_when_there_is_no_registry() {
     assert_eq!(n.requests, 6 * MAX_NODES);
     // Their mirrors take little more than what they hold.
     assert!(n.s.held().0 < 1 << 20);
-    // A registry appears: it is read, and each Node by itself until the
-    // registry has it.
-    for k in 0..MAX_NODES as u32 - 1 {
-        n.put(reg(1), k, Some(2));
-    }
+    // A registry appears: it alone is read.
+    n.put(reg(1), 7, Some(2));
     n.s.set_registries(n.now, &[found(1, 10)]);
-    n.now += secs(15);
     n.settle();
-    assert_eq!(n.s.mirrors().count(), 2);
-    assert_eq!(n.labels().len(), MAX_NODES);
+    assert_eq!(
+        (n.s.mirrors().count(), n.labels()),
+        (1, vec!["node 7 at 2".to_string()])
+    );
+
+    // Two that say they are the same Node, and are not.
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.host(reg(1)).holds.insert(7, 1);
+    n.host(reg(2)).holds.insert(7, 2);
+    n.s.set_nodes(n.now, &[reg(1), reg(2)]);
+    n.settle();
+    assert!(n.s.get(Kind::Node, id(7)).unwrap().conflict.is_some());
 }
 
 #[test]
 fn a_node_that_does_not_answer_is_known_to_be_silent() {
     let mut n = Net::new(Config::default());
+    n.nodes = true;
     n.host(reg(1)).holds.insert(1, 1);
     n.host(reg(2)).down = true;
     n.s.set_nodes(n.now, &[reg(1), reg(2)]);
@@ -479,47 +732,10 @@ fn a_node_that_does_not_answer_is_known_to_be_silent() {
 }
 
 #[test]
-fn what_is_found_is_bounded() {
-    let mut n = Net::new(Config::default());
-    let many: Vec<Found> = (1..=20).map(|k| found(k, 10)).collect();
-    n.s.set_registries(n.now, &many);
-    n.pass(1);
-    assert_eq!(n.s.not_listed().0, 20 - MAX_REGISTRIES);
-    let standings = n.standings();
-    assert_eq!(standings[..4], [LIVE; 4]);
-    assert!(standings[4..]
-        .iter()
-        .all(|s| *s == Standing::NotUsed(NotUsed::TooMany)));
-}
-
-#[test]
-fn one_budget_is_shared_and_what_one_frees_another_gets() {
-    // Room for ten Nodes in all.
-    let mut config = Config::default();
-    config.max_resources = 10;
-    let mut n = Net::new(config);
-    for k in 0..8 {
-        n.put(reg(1), k, Some(1));
-    }
-    for k in 100..108 {
-        n.put(reg(2), k, Some(1));
-    }
-    n.s.set_registries(n.now, &[found(1, 10), found(2, 10)]);
-    n.pass(400);
-    assert!(n.s.held().1 <= 10);
-    assert!(n.s.held().1 >= 9, "{:?}", n.s.held());
-    for k in 0..8 {
-        n.put(reg(1), k, None);
-    }
-    n.pass(400);
-    assert!(n.s.held().1 == 8 && n.labels().iter().all(|l| l.starts_with("node 10")));
-}
-
-#[test]
 fn one_first_grain_and_sixteen_calls_are_under_way_at_most() {
     // Two registries, and nothing is answered but the one request.
     let mut s = Sources::new(Config::default(), Limits::default(), 9);
-    s.set_registries(secs(1), &[found(1, 10), found(2, 10)]);
+    s.set_registries(secs(1), &[named(1), named(2)]);
     let Some(Call::Http { id, .. }) = s.poll(secs(1)) else {
         panic!("no request")
     };
@@ -606,12 +822,116 @@ fn a_sender_is_shown_from_all_sources() {
     assert_eq!(Shown::of(&s, id(9), &all), None);
 }
 
+#[test]
+fn sixteen_announced_first_do_not_hide_the_right_one() {
+    let mut n = Net::new(Config::default());
+    let mut many: Vec<Found> = (10..30).map(|k| found(k, 50)).collect();
+    many.push(found(2, 1));
+    many.push(named(1));
+    n.put(reg(1), 1, Some(1));
+    n.s.set_registries(n.now, &many);
+    n.pass(1);
+    let first: Vec<SocketAddr> = n.s.registries().map(|(f, _)| f.addr).take(2).collect();
+    assert_eq!(
+        (first, n.s.not_listed().0),
+        (vec![reg(1), reg(2)], 22 - MAX_REGISTRIES)
+    );
+    assert_eq!(
+        n.standings()[..2],
+        [LIVE, Standing::NotUsed(NotUsed::OthersNamed)]
+    );
+}
+
+#[test]
+fn what_is_found_is_bounded() {
+    let mut n = Net::new(Config::default());
+    n.named = true;
+    let many: Vec<Found> = (1..=20).map(named).collect();
+    n.s.set_registries(n.now, &many);
+    n.pass(1);
+    assert_eq!(n.s.not_listed().0, 20 - MAX_REGISTRIES);
+    let standings = n.standings();
+    assert_eq!(standings[..4], [LIVE; 4]);
+    assert!(standings[4..]
+        .iter()
+        .all(|s| *s == Standing::NotUsed(NotUsed::TooMany)));
+}
+
+#[test]
+fn no_registry_leaves_the_next_one_without_room() {
+    let of = |n: &Net, k: u8| {
+        let mut all = n.s.mirrors();
+        let m = all.find(|m| m.source().addr == reg(k));
+        m.unwrap().len()
+    };
+    let full = || {
+        let mut config = Config::default();
+        config.max_resources = 400;
+        let mut n = Net::new(config);
+        for k in 0..1_000 {
+            n.put(reg(1), k, Some(1));
+            n.put(reg(2), k + 2_000, Some(1));
+        }
+        n
+    };
+    // The one that was found has all of it. The next finds half at once,
+    // and all of it when what the first had is gone.
+    let mut n = full();
+    n.s.set_registries(n.now, &[found(1, 10), found(2, 20)]);
+    n.pass(5);
+    assert_eq!(of(&n, 1), 400);
+    n.down(reg(1), true);
+    n.pass(40);
+    assert_eq!((of(&n, 2), n.s.held().1), (200, 400));
+    n.pass(400);
+    assert_eq!((of(&n, 2), n.s.held().1), (400, 400));
+    // Two that a person named have equal parts, whoever comes first.
+    let mut n = full();
+    n.named = true;
+    n.s.set_registries(n.now, &[named(1), named(2)]);
+    n.pass(5);
+    assert_eq!((of(&n, 1), of(&n, 2)), (200, 200));
+}
+
+#[test]
+fn a_device_of_five_thousand_senders_is_read_once_for_all() {
+    // Two named registries hold the same Device with 5,000 Senders: its
+    // text was read again for each (7.1 s).
+    let mut n = Net::new(Config::default());
+    n.named = true;
+    let senders: Vec<Uuid> = (0..5_000).map(|k| id(k + 100)).collect();
+    let device = json!({"id": id(10), "version": "1:0", "label": "Big", "node_id": id(1),
+        "senders": senders, "controls": []});
+    for at in [reg(1), reg(2)] {
+        n.host(at).holds.insert(1, 1);
+        let more = &mut n.host(at).more;
+        more.insert((1, id(10)), device.clone());
+        for s in &senders {
+            let sender = json!({"id": s, "version": "1:0", "label": "Mic", "device_id": id(10)});
+            more.insert((4, *s), sender);
+        }
+    }
+    n.s.set_registries(n.now, &[named(1), named(2)]);
+    while let Some(call) = n.s.poll(n.now) {
+        n.act(call);
+    }
+    let from = std::time::Instant::now();
+    let seen = n.s.iter(Kind::Sender);
+    let good = seen
+        .filter(|(_, s)| s.confirmed && s.conflict.is_none())
+        .count();
+    let took = from.elapsed();
+    println!("5,000 Senders of one Device, two registries: {took:?}");
+    assert_eq!(good, 5_000);
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
 /// Registries and Nodes that come, go and hold what they like, at
 /// random. `check` and `settle` hold it to its rules at every step; and
 /// when the world is quiet again, what is listed is what there is.
 #[test]
 fn whatever_happens_the_list_is_what_the_sources_hold() {
-    for seed in 1..=150u64 {
+    for seed in 1..=200u64 {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut below = |n: u64| {
             x ^= x << 13;
@@ -620,7 +940,13 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
             x % n
         };
         let mut n = Net::new(Config::default());
-        let listed = [found(1, 10), found(2, 10), found(3, 20)];
+        n.nodes = true;
+        n.named = seed % 2 == 0;
+        let listed = if n.named {
+            [named(1), named(2), found(3, 20)]
+        } else {
+            [found(1, 10), found(2, 10), found(3, 20)]
+        };
         let own = [reg(100), reg(101)];
         for (k, addr) in own.iter().enumerate() {
             n.host(*addr).holds.insert(50 + k as u32, 1);
@@ -629,13 +955,13 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
             let at = reg(1 + below(3) as u8);
             match below(8) {
                 0 => {
-                    let some: Vec<Found> =
-                        listed.iter().filter(|_| below(4) > 0).copied().collect();
+                    let some = listed.iter().filter(|_| below(4) > 0);
+                    let some: Vec<Found> = some.copied().collect();
                     n.s.set_registries(n.now, &some);
                 }
                 1 => {
-                    let some: Vec<SocketAddr> =
-                        own.iter().filter(|_| below(4) > 0).copied().collect();
+                    let some = own.iter().filter(|_| below(4) > 0);
+                    let some: Vec<SocketAddr> = some.copied().collect();
                     n.s.set_nodes(n.now, &some);
                 }
                 2 => {
@@ -655,20 +981,15 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
         n.s.set_registries(n.now, &listed);
         n.s.set_nodes(n.now, &own);
         n.pass(400);
-        let mut want: BTreeSet<u32> = BTreeSet::new();
-        for k in 1..=2 {
-            want.extend(n.hosts[&reg(k)].holds.keys());
-        }
+        // What the one that is read holds, or what both that are named.
+        let read: Vec<SocketAddr> = n.s.mirrors().map(|m| m.source().addr).collect();
+        assert_eq!(read.len(), if n.named { 2 } else { 1 }, "seed {seed}");
+        let want: BTreeSet<Uuid> = read
+            .iter()
+            .flat_map(|at| n.hosts[at].holds.keys().map(|k| id(*k)))
+            .collect();
         let got: BTreeSet<Uuid> = n.s.iter(Kind::Node).map(|(id, _)| id).collect();
-        let want: BTreeSet<Uuid> = want.into_iter().map(id).collect();
-        assert!(got.is_superset(&want), "seed {seed}: missing");
-        // More is only what a source no longer needed alone still has.
-        let mut more: BTreeSet<Uuid> = n.hosts[&reg(3)].holds.keys().map(|k| id(*k)).collect();
-        more.extend([id(50), id(51)]);
-        assert!(
-            got.difference(&want).all(|g| more.contains(g)),
-            "seed {seed}: a ghost"
-        );
+        assert_eq!(got, want, "seed {seed}");
         for (id, seen) in n.s.iter(Kind::Node) {
             assert!(
                 seen.confirmed,
@@ -680,232 +1001,4 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
 
 fn all(_: std::net::IpAddr) -> bool {
     true
-}
-
-#[test]
-fn a_registry_that_is_back_without_the_senders_does_not_take_them_away() {
-    // The review of af4ee68, 1: the first registry comes back, has the
-    // Node again, and not yet its Device and Sender.
-    let mut n = Net::new(Config::default());
-    n.put(reg(1), 1, Some(1));
-    n.put_device(reg(1), 1, 10, "192.0.2.50", 1);
-    n.s.set_registries(n.now, &[found(1, 10), found(2, 20)]);
-    n.pass(5);
-    n.down(reg(1), true);
-    n.put(reg(2), 1, Some(2));
-    n.put_device(reg(2), 1, 10, "192.0.2.50", 2);
-    n.pass(40);
-    n.host(reg(1)).more.clear();
-    n.down(reg(1), false);
-    n.put(reg(1), 1, Some(3));
-    n.pass(120);
-    assert_eq!(n.standings(), [LIVE, LIVE]);
-    let seen = n.s.get(Kind::Sender, id(11)).unwrap();
-    assert!(seen.confirmed && seen.source.addr == reg(2));
-    assert!(control_for(&n.s, Side::Sender, id(11), &all).is_ok());
-    // Both have the Node: the better registry's word, though the other
-    // writes a higher version.
-    n.put(reg(2), 1, Some(50));
-    n.pass(1);
-    let seen = n.s.get(Kind::Node, id(1)).unwrap();
-    assert_eq!(
-        (seen.source.addr, &*seen.entry.label),
-        (reg(1), "node 1 at 3")
-    );
-    // The Device alone is not enough; with the Sender it is.
-    n.put_device(reg(1), 1, 10, "192.0.2.50", 3);
-    n.put_more(reg(1), Kind::Sender, id(11), None);
-    n.pass(30);
-    assert_eq!(n.standings(), [LIVE, LIVE]);
-    n.put_device(reg(1), 1, 10, "192.0.2.50", 3);
-    n.pass(30);
-    assert_eq!(n.standings(), [LIVE, Standing::StandingBy]);
-    assert_eq!(n.s.get(Kind::Sender, id(11)).unwrap().source.addr, reg(1));
-}
-
-#[test]
-fn nothing_found_takes_the_place_of_what_a_person_named() {
-    // A person named one; somebody announces a better one, whose Sender
-    // has the same ID, a version without equal and another device.
-    let mut n = Net::new(Config::default());
-    n.named = true;
-    let mut named = found(1, 200);
-    named.named = true;
-    n.put(reg(1), 1, Some(1));
-    n.put_device(reg(1), 1, 10, "192.0.2.50", 1);
-    n.put(reg(2), 1, Some(9_999));
-    n.put_device(reg(2), 1, 10, "192.0.2.66", 9_999);
-    n.s.set_registries(n.now, &[found(2, 0), named]);
-    n.pass(100);
-    assert_eq!(
-        n.standings(),
-        [LIVE, Standing::StandingBy],
-        "the named one first"
-    );
-    // The named one is out of reach: the other is read too, and not
-    // believed over it. The person is asked.
-    n.down(reg(1), true);
-    n.pass(200);
-    let seen = n.s.get(Kind::Sender, id(11)).unwrap();
-    assert_eq!((seen.source.addr, seen.confirmed), (reg(1), false));
-    let conflict = Conflict {
-        shown: reg(1),
-        other: reg(2),
-    };
-    assert_eq!(seen.conflict, Some(conflict));
-    // No take of it: neither where it is controlled nor what it sends.
-    assert_eq!(
-        control_for(&n.s, Side::Sender, id(11), &all),
-        Err(ControlFault::Conflict(conflict))
-    );
-    let shown = Shown::of(&n.s, id(11), &all).unwrap();
-    assert_eq!(shown.conflict, Some(conflict));
-    let device = json!({"controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
-        "href": "http://192.0.2.10/x-nmos/connection/v1.1/"}]});
-    let from = reg(1);
-    let make = |n: &Net, shown: Shown| {
-        let control =
-            anyway_control_nmos::controller::connect::control_of(&device.to_string(), from, &all);
-        Operation::new(
-            control.unwrap(),
-            Side::Receiver,
-            vec![Item::connect(id(77), shown, "v=0\r\n")],
-            When::Now,
-            CallId(0),
-            Limits5::default(),
-            &|id| Shown::of(&n.s, id, &all),
-        )
-    };
-    assert_eq!(
-        make(&n, shown).err(),
-        Some(OperationFault::SenderInConflict(id(77)))
-    );
-    // The person says which. Nobody else's word: not of a third, nor of
-    // what is in no conflict.
-    assert!(!n.s.pick(Kind::Sender, id(11), reg(3)));
-    assert!(!n.s.pick(Kind::Sender, id(99), reg(1)));
-    assert!(n.s.pick(Kind::Sender, id(11), reg(2)));
-    let shown = Shown::of(&n.s, id(11), &all).unwrap();
-    assert_eq!(shown.conflict, None);
-    let file = shown.manifest.clone().unwrap();
-    assert_eq!(file.addr(), "192.0.2.66:80".parse().unwrap());
-    let mut o = make(&n, shown).unwrap();
-    // It holds for as long as each says what it said: another address,
-    // and the person is asked again, up to the moment of sending.
-    n.put_device(reg(2), 1, 10, "192.0.2.67", 10_000);
-    n.pass(1);
-    assert!(n.s.get(Kind::Sender, id(11)).unwrap().conflict.is_some());
-    o.compare(&|id| Shown::of(&n.s, id, &all));
-    let out = o.outcome(id(77)).unwrap();
-    assert!(matches!(out, Said::SenderChanged { .. }), "{out:?}");
-    assert!(out.to_string().ends_with("differ on what it is"), "{out}");
-    // The named one is back with all it had: it alone counts again.
-    n.down(reg(1), false);
-    n.pass(200);
-    assert_eq!(n.standings(), [LIVE, Standing::StandingBy]);
-    assert_eq!(n.s.get(Kind::Sender, id(11)).unwrap().conflict, None);
-    assert!(n.s.get(Kind::Node, id(1)).unwrap().source.addr == reg(1));
-}
-
-#[test]
-fn two_live_registries_that_differ_on_a_sender_are_shown_as_such() {
-    let mut n = Net::new(Config::default());
-    n.s.set_registries(n.now, &[found(1, 10), found(2, 10)]);
-    for k in [1, 2] {
-        n.put(reg(k), 1, Some(1));
-        n.put_device(reg(k), 1, 10, "192.0.2.50", u32::from(k));
-    }
-    n.pass(2);
-    // The same but for version and label: no conflict, the newest.
-    let of = |n: &Net, kind, i| {
-        let s = n.s.get(kind, id(i)).unwrap();
-        (s.source.addr, s.conflict.is_some())
-    };
-    assert_eq!(of(&n, Kind::Sender, 11), (reg(2), false));
-    // Another Node for the same Device: in the Sender too.
-    n.put_device(reg(1), 5, 10, "192.0.2.50", 1);
-    n.pass(1);
-    assert_eq!(of(&n, Kind::Device, 10), (reg(2), true));
-    assert_eq!(of(&n, Kind::Sender, 11), (reg(2), true));
-    n.put_device(reg(1), 1, 10, "192.0.2.50", 1);
-    n.pass(1);
-    assert_eq!(of(&n, Kind::Sender, 11), (reg(2), false));
-    // One that does not have the Device yet says nothing of it.
-    n.put_more(reg(1), Kind::Device, id(10), None);
-    n.pass(1);
-    assert_eq!(of(&n, Kind::Sender, 11), (reg(2), false));
-
-    // The one with the newer copy dies: what the live one confirms is
-    // shown at once, as confirmed, whatever its version.
-    n.put_device(reg(1), 1, 10, "192.0.2.50", 1);
-    n.put(reg(2), 2, Some(7));
-    n.pass(1);
-    n.down(reg(2), true);
-    n.settle();
-    let seen = n.s.get(Kind::Sender, id(11)).unwrap();
-    assert!(seen.confirmed && seen.conflict.is_none() && seen.source.addr == reg(1));
-    // A Node that only the dead one had is marked, and goes with it.
-    assert!(!n.s.get(Kind::Node, id(2)).unwrap().confirmed);
-    n.s.set_registries(n.now, &[found(1, 10)]);
-    n.settle();
-    assert!(n.s.get(Kind::Node, id(2)).is_none());
-}
-
-#[test]
-fn sixteen_announced_first_do_not_hide_the_right_one() {
-    let mut n = Net::new(Config::default());
-    let mut many: Vec<Found> = (10..30).map(|k| found(k, 50)).collect();
-    many.push(found(2, 1));
-    let mut named = found(1, 99);
-    named.named = true;
-    many.push(named);
-    n.put(reg(1), 1, Some(1));
-    n.s.set_registries(n.now, &many);
-    n.pass(1);
-    let first: Vec<SocketAddr> = n.s.registries().map(|(f, _)| f.addr).take(2).collect();
-    assert_eq!(
-        (first, n.s.not_listed().0),
-        (vec![reg(1), reg(2)], 22 - MAX_REGISTRIES)
-    );
-    assert_eq!(n.standings()[..2], [LIVE, Standing::StandingBy]);
-}
-
-#[test]
-fn no_source_can_take_what_is_kept_for_another() {
-    let mut config = Config::default();
-    config.max_resources = 400;
-    let mut n = Net::new(config);
-    for k in 0..1_000 {
-        n.put(reg(1), k, Some(1));
-    }
-    for k in 2_000..2_100 {
-        n.put(reg(2), k, Some(1));
-    }
-    // One comes first and brings more than there is room for; a quarter
-    // stays free for one to come.
-    n.s.set_registries(n.now, &[found(1, 10)]);
-    n.pass(5);
-    assert_eq!(n.s.held().1, 300);
-    n.s.set_registries(n.now, &[found(1, 10), found(2, 10)]);
-    n.pass(5);
-    let of = |n: &Net, k: u8| {
-        n.s.mirrors()
-            .find(|m| m.source().addr == reg(k))
-            .unwrap()
-            .len()
-    };
-    // Of that quarter, all but the part of one still to come.
-    assert_eq!((of(&n, 1), of(&n, 2)), (300, 34));
-    // What the first gives up, the second may have, up to all but the
-    // others' parts; and never does it lose its own.
-    for k in 0..1_000 {
-        n.put(reg(1), k, None);
-    }
-    n.pass(700);
-    assert_eq!(of(&n, 2), 100);
-    for k in 0..1_000 {
-        n.put(reg(1), k, Some(2));
-    }
-    n.pass(5);
-    assert!(n.s.held().1 <= 400 - 66 && of(&n, 1) >= 66, "{}", of(&n, 1));
 }

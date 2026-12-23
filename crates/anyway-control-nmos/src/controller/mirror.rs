@@ -713,6 +713,8 @@ pub struct Mirror {
     /// The generation each kind's entries are marked with now, and how
     /// many of its entries have been seen in it.
     generation: [u64; 6],
+    /// The generation of the last reading of each kind that was whole.
+    whole: [u64; 6],
     confirmed: [usize; 6],
     next_generation: u64,
     mode: Mode,
@@ -1038,6 +1040,7 @@ impl Mirror {
             too_large: 0,
             malformed: 0,
             generation: [0; 6],
+            whole: [0; 6],
             confirmed: [0; 6],
             next_generation: 1,
             mode,
@@ -1346,6 +1349,39 @@ impl Mirror {
             .is_some_and(|e| e.seen == self.generation[i] && !e.outdated)
     }
 
+    /// Whether a resource held is what the source has, as far as it can be
+    /// known now: the mirror is live, and the last reading that was whole
+    /// had it (or it came since). Unlike
+    /// [`is_confirmed`](Self::is_confirmed) this stays so while a polled
+    /// source is being read once more.
+    pub fn is_current(&self, kind: Kind, id: Uuid) -> bool {
+        let i = kind.index();
+        self.freshness == Freshness::Live
+            && self.store[i]
+                .get(&id)
+                .is_some_and(|e| e.seen >= self.whole[i] && !e.outdated)
+    }
+
+    /// Drops what is over these bounds, the kinds first that are only
+    /// looked at.
+    pub(super) fn cut(&mut self, max_bytes: usize, max_resources: usize) {
+        for kind in [
+            Kind::Flow,
+            Kind::Source,
+            Kind::Receiver,
+            Kind::Sender,
+            Kind::Device,
+            Kind::Node,
+        ] {
+            while self.memory > max_bytes || self.count > max_resources {
+                let Some(id) = self.store[kind.index()].keys().next_back().copied() else {
+                    break;
+                };
+                self.remove(kind, id);
+            }
+        }
+    }
+
     /// The changes since this was last called.
     pub fn take_events(&mut self) -> Events {
         let overflowed = std::mem::take(&mut self.overflowed);
@@ -1545,6 +1581,7 @@ impl Mirror {
     /// loss it may be of a source that has just started, so it goes when
     /// the grace time ends.
     fn sweep(&mut self, kind: Kind, wait: bool) {
+        self.whole[kind.index()] = self.generation[kind.index()];
         let sweep = Sweep {
             kind,
             generation: self.generation[kind.index()],

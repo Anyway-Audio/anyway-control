@@ -83,7 +83,7 @@ use serde_json::{Map, Value};
 
 use super::link::{self, Admitted, LinkFault, PeerFilter, Reached, Scheme};
 pub use super::mirror::{CallId, Failure};
-use super::sources::{Conflict, Copied, Holds};
+use super::sources::{Copied, Doubt, Holds};
 use super::{clean, Kind};
 use crate::id::Uuid;
 use crate::is05::{
@@ -268,9 +268,9 @@ pub enum ControlFault {
     Link(LinkFault),
     /// No source holds it, or its Device.
     NotHeld,
-    /// Two sources differ on what it is, and the person has not picked
-    /// one.
-    Conflict(Conflict),
+    /// Its registry is out of reach, or two that a person named differ on
+    /// what it is.
+    InDoubt(Doubt),
 }
 
 impl fmt::Display for ControlFault {
@@ -280,9 +280,7 @@ impl fmt::Display for ControlFault {
             ControlFault::None => f.write_str("the device has no connection control"),
             ControlFault::Link(l) => l.fmt(f),
             ControlFault::NotHeld => f.write_str("it is in no list any more"),
-            ControlFault::Conflict(Conflict { shown, other }) => {
-                write!(f, "{shown} and {other} differ on what it is: pick one")
-            }
+            ControlFault::InDoubt(doubt) => doubt.fmt(f),
         }
     }
 }
@@ -309,8 +307,8 @@ pub fn control_for(
         Side::Receiver => Kind::Receiver,
     };
     let copy = held.find(kind, id).ok_or(ControlFault::NotHeld)?;
-    if let Some(conflict) = copy.conflict {
-        return Err(ControlFault::Conflict(conflict));
+    if let Some(doubt) = copy.doubt {
+        return Err(ControlFault::InDoubt(doubt));
     }
     let of: Of = serde_json::from_str(&copy.entry.text).map_err(|_| ControlFault::Unreadable)?;
     let device = held
@@ -961,10 +959,10 @@ pub struct Shown {
     /// Where its transport file is read (its `manifest_href`), if it
     /// has one that may be called.
     pub manifest: Option<Admitted>,
-    /// Two sources differ on what this Sender is
-    /// ([`Seen::conflict`](super::sources::Seen::conflict)): no change
-    /// that names it is made until the person has picked one of the two.
-    pub conflict: Option<Conflict>,
+    /// Why no change that names it is made: its registry is out of reach,
+    /// or two that a person named differ on what it is
+    /// ([`Seen::doubt`](super::sources::Seen::doubt)).
+    pub doubt: Option<Doubt>,
 }
 
 impl Shown {
@@ -991,7 +989,7 @@ impl Shown {
             device: ids.device_id,
             device_label: device_label.unwrap_or_default().into(),
             manifest: manifest_link(text, from, peers).ok(),
-            conflict: None,
+            doubt: None,
         })
     }
 
@@ -1000,11 +998,7 @@ impl Shown {
     /// is held and not confirmed (its registry is out of reach) counts
     /// as it is held: losing a registry does not stop a Take.
     pub fn of(held: &dyn Holds, sender: Uuid, peers: &dyn PeerFilter) -> Option<Shown> {
-        let Copied {
-            entry,
-            from,
-            conflict,
-        } = held.find(Kind::Sender, sender)?;
+        let Copied { entry, from, doubt } = held.find(Kind::Sender, sender)?;
         let mut shown = Shown::read(sender, &entry.text, &entry.label, None, from, peers)?;
         // Its Device by the word of the same source, or else of any.
         let device = held
@@ -1013,7 +1007,7 @@ impl Shown {
         if let Some(device) = device {
             shown.device_label = device.label.as_ref().into();
         }
-        shown.conflict = conflict;
+        shown.doubt = doubt;
         Some(shown)
     }
 }
@@ -1495,8 +1489,8 @@ impl fmt::Display for Outcome {
                     None => f.write_str("gone"),
                     Some(is) => {
                         write!(f, "{is}")?;
-                        if let Some(Conflict { shown, other }) = is.conflict {
-                            write!(f, ", and {shown} and {other} differ on what it is")?;
+                        if let Some(doubt) = is.doubt {
+                            write!(f, ", and {doubt}")?;
                         } else if is.to_string() == was.to_string() {
                             if is.sender != was.sender {
                                 write!(f, " (another sender, {})", is.sender)?;
@@ -1544,9 +1538,9 @@ pub enum OperationFault {
     /// This Receiver's change names a Sender, and does not say what
     /// Sender the person saw ([`Item::shown`]).
     SenderNotShown(Uuid),
-    /// Two sources differ on what this item's Sender is, and the person
-    /// has not picked one ([`Shown::conflict`]).
-    SenderInConflict(Uuid),
+    /// Nothing may be taken from this item's Sender now
+    /// ([`Shown::doubt`]).
+    SenderInDoubt(Uuid, Doubt),
     /// This item's patch carries a transport file, and the Sender shown
     /// has none to read again.
     NoTransportFile(Uuid),
@@ -1994,8 +1988,10 @@ impl Operation {
                     if named != Some(Some(shown.sender)) {
                         return Err(OperationFault::ShownOtherSender(item.id));
                     }
-                    if shown.conflict.is_some() {
-                        return Err(OperationFault::SenderInConflict(item.id));
+                    // As it was shown, and as it is held now.
+                    let now = is(shown.sender).and_then(|now| now.doubt);
+                    if let Some(doubt) = shown.doubt.or(now) {
+                        return Err(OperationFault::SenderInDoubt(item.id, doubt));
                     }
                     if sdp.is_some() {
                         if shown.manifest.is_none() {
@@ -2124,7 +2120,16 @@ impl Operation {
             let Some(was) = slot.item.shown.clone() else {
                 continue;
             };
-            let now = is(was.sender);
+            let mut now = is(was.sender);
+            if let Some(now) = now
+                .as_mut()
+                .filter(|n| n.doubt == Some(Doubt::NotConfirmed))
+            {
+                // A registry that goes away while a change is under way
+                // says nothing against it: it is the Sender that was
+                // confirmed when the person decided.
+                now.doubt = None;
+            }
             if now.as_ref() != Some(&was) {
                 Self::stop(
                     slot,
