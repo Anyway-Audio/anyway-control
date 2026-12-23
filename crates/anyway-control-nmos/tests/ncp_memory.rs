@@ -293,8 +293,8 @@ async fn every_session_at_its_limits_stays_in_the_budget() {
     let mut small = Options::default();
     small.max_sessions = 4;
     small.max_per_peer = 4;
-    small.max_waiting_bytes = 256 * 1024;
-    small.max_waiting_total = 1024 * 1024;
+    small.max_waiting_bytes = 128 * 1024;
+    small.max_waiting_total = 512 * 1024;
     small.max_response_bytes = 64 * 1024;
     small.max_message_bytes = 8 * 1024;
     let mut ordinary = Options::default();
@@ -324,11 +324,8 @@ async fn every_session_at_its_limits_stays_in_the_budget() {
         }
         let (peak, waited, bound) = filled(options, &model).await;
         println!("{what}: {peak} bytes at most, {waited} waiting of {total}; never over {bound}");
-        // The budgets are for the usual build of serde_json: `preserve_order`
-        // makes its values larger, and the sum with them.
-        if size_of::<serde_json::Value>() == 32 {
-            assert!(bound < budget * 1024 * 1024, "{what}: {bound}");
-        }
+        // Also with serde_json's `preserve_order`, whose values are larger.
+        assert!(bound < budget * 1024 * 1024, "{what}: {bound}");
         assert!(peak <= bound, "{what}: {peak} of {bound}");
         // By the size of the messages, not by any clock: within one of each.
         assert!(waited > total * 9 / 10, "filled: {waited} of {total}");

@@ -231,8 +231,10 @@ delay and one grace are over.
 0.35 MB once for the descriptors, when a controller first asks for them.
 The most the sessions can hold is worked out from the limits
 (`most` in `tests/ncp_memory.rs`, which fails past the budget): 31.8 MB with
-the default limits (budget 32 MiB); 3.1 MB with 4 sessions, 256 KiB for each,
-1 MiB for all, answers of 64 KiB and messages of 8 KiB (budget 3 MiB). The
+the default limits (budget 32 MiB); 2.6 MB with 4 sessions, 128 KiB for each,
+512 KiB for all, answers of 64 KiB and messages of 8 KiB (budget 3 MiB). A
+program that turns on serde_json's `preserve_order` has larger values: 33.3 MB
+and 3.0 MB, within the same budgets. The
 sum takes notifications of 20 KB and 8 KB. A program with longer names,
 labels or lists of members adds more than their length: a list takes about 7
 times its text while it is answered (4,000 monitors: 679 KB of text, 4.7 MB),
@@ -240,13 +242,11 @@ a notification its text once for each session and each being closed, and a
 subscription 24 KB for each session that watches 4,000 objects. Many changes
 in one message are told once for each property, the last, with a block's
 members read once (256 label changes with 128 Receivers and 16 sessions:
-0.7 MB, where each list for itself took 102 MB). With everything full at once 15.6 MB
-and 1.5 MB were measured. A message is weighed before it is read as JSON:
+0.7 MB, where each list for itself took 102 MB). With everything full at
+once 16.1 MB and 1.0 MB were measured. A message is weighed before it is read as JSON:
 64 KiB of `{"":0}` took 6.4 MB. What is sent is written from the queue that
 counts it, header and text in one write, and goes with the queue when the
-session is ended. A program that turns on
-serde_json's `preserve_order` has larger values: the sum is reckoned with
-them, and is then over these budgets.
+session is ended.
 
 **Answers.** The largest answer to the testing tool in IS-12-01 was 30 KB
 (the datatypes) of 697 answers, 893 when invasive, and none was cut. How
