@@ -237,7 +237,8 @@ impl Io {
     ///
     /// A map that breaks an Input's constraint already (a program may give
     /// one) can still be mended channel by channel: what only takes routes
-    /// of that Input away, or leaves them as they are, is let through.
+    /// of that Input away, or leaves them as they are, is let through. A
+    /// block that is whole is still only taken away whole.
     pub fn check(&self, action: &Action) -> Result<(), NmosError> {
         for (id, entries) in &action.0 {
             let out = self
@@ -307,7 +308,10 @@ impl Io {
                     r.as_ref()
                         .is_none_or(|r| r.input != name || was(at) == Some(r))
                 });
-                if !nothing_new || Self::holds(id, name, caps, before).is_ok() {
+                if !nothing_new
+                    || Self::holds(id, name, caps, before).is_ok()
+                    || cuts_a_block(name, caps, before, after)
+                {
                     return Err(e);
                 }
             }
@@ -359,6 +363,38 @@ impl Io {
         }
         Ok(())
     }
+}
+
+/// Whether a block of Input `name` that is whole in `before` is there in part
+/// in `after`, which has no route of the Input that `before` has not.
+fn cuts_a_block(
+    name: &str,
+    caps: InputCaps,
+    before: &[Option<Route>],
+    after: &[Option<Route>],
+) -> bool {
+    let of = |map: &[Option<Route>], at: usize| {
+        let r = map.get(at)?.as_ref()?;
+        (r.input == name).then_some(u64::from(r.channel))
+    };
+    let block = u64::from(caps.block_size.max(1));
+    let mut at = 0;
+    while at < before.len() {
+        let whole = of(before, at).is_some_and(|c| {
+            c % block == 0 && (1..block).all(|k| of(before, at + k as usize) == Some(c + k))
+        });
+        if !whole {
+            at += 1;
+            continue;
+        }
+        let end = at + block as usize;
+        let left = (at..end).filter(|&i| of(after, i).is_some()).count();
+        if left != 0 && left != end - at {
+            return true;
+        }
+        at = end;
+    }
+    false
 }
 
 /// The map of `out` with `entries` made.

@@ -178,6 +178,20 @@ fn a_map_that_breaks_a_constraint_already_can_be_cleared_a_channel_at_a_time() {
     refused(&io, &on_a("fixed", &[(3, 3)]), "reorder");
     refused(&io, &on_a("fixed", &[(0, 0)]), "reorder");
     refused(&io, &on_a("blocks", &[(6, 2)]), "blocks of 4");
+    // A whole block beside the half one is still only cleared whole.
+    let mut two = io.clone();
+    let b = two.outputs.get_mut("b").unwrap();
+    for (at, channel) in [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)] {
+        b.map[at] = to("blocks", channel);
+    }
+    let clear = |at: &[u32]| {
+        at.iter()
+            .fold(Action::new(), |a, at| a.with("b", *at, None))
+    };
+    refused(&two, &clear(&[0, 1]), "blocks of 4");
+    refused(&two, &clear(&[1, 4]), "blocks of 4");
+    assert_eq!(two.check(&clear(&[4])), Ok(()));
+    assert_eq!(two.check(&clear(&[0, 1, 2, 3])), Ok(()));
     // Another Input goes beside it, and each channel is cleared by itself.
     made(&mut io, &on_a("free", &[(7, 0)]));
     for at in [4, 0, 5, 1, 2, 7] {
@@ -554,6 +568,17 @@ fn what_is_due_is_made_before_a_request_that_comes_first() {
     assert_eq!(done[0].result, Ok(t(1001, 0)));
     assert_eq!((b.dev.applied, b.api.next_deadline()), (2, None));
     assert!(b.api.poll(b.now, &mut b.dev).is_empty());
+    // A program that does not poll is told of the last ones only.
+    for n in 0..MAX_PENDING as u32 + 9 {
+        let a = on_a("free", &[(0, n % 8)]);
+        assert_eq!(b.post(at("activate_scheduled_absolute", "1:0", &a)).0, 202);
+    }
+    b.active();
+    let told = b.api.poll(b.now, &mut b.dev);
+    assert_eq!(
+        (told.len(), b.dev.applied),
+        (MAX_PENDING, 2 + MAX_PENDING + 9)
+    );
 }
 
 #[test]

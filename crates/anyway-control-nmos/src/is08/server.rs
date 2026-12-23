@@ -133,7 +133,8 @@ impl ChannelMapping {
     /// At TAI time `now`: makes every scheduled activation that is due, the
     /// earliest first. Each is checked again against the Device as it is
     /// now; one that no longer fits is dropped whole. Tells of these and of
-    /// those a request found due before.
+    /// those a request found due before: the last [`MAX_PENDING`] of them, so
+    /// a program that never calls this misses the older ones.
     pub fn poll(&mut self, now: TaiTime, face: &mut impl MapFace) -> Vec<MapActivated> {
         self.make_due(now, face);
         std::mem::take(&mut self.made_since)
@@ -151,6 +152,9 @@ impl ChannelMapping {
                 .and_then(|()| face.apply(&p.action, p.activation_time));
             if let Ok(at) = &result {
                 self.last = p.activation(*at);
+            }
+            if self.made_since.len() >= MAX_PENDING {
+                self.made_since.remove(0);
             }
             self.made_since.push(MapActivated { id: p.id, result });
         }
