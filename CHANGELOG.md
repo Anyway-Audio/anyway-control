@@ -69,6 +69,7 @@ Each, in full:
 - `scripts/semver-report.sh` also checks `anyway-control-nmos` with the feature `registry`.
 - Fuzz targets `ncp_message`, `channel_mapping` and `channel_map_device`, in CI and the nightly run.
 - `scripts/privacy-allowlist.txt` has entries for the synthetic link-local addresses of the controller's link tests.
+- `scripts/web-common.sh`: a failed wasm build or a failed `wasm-bindgen` run now fails `web-size.sh` and `web-node-test.sh`; before, the size check ended green after a failed build (found by the secure-page work; the same two lines are on `feat/secure-page`).
 
 ## 0.1.0-beta.10 (2026-12-22), the NMOS registry's memory
 
