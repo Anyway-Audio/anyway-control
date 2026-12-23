@@ -96,10 +96,15 @@
 //! - the bytes of each answer and each Grain: enforced by the caller
 //!   while reading, from the limits each [`Call`] carries, and checked
 //!   again here;
-//! - how many resources and bytes are held, for all the mirrors of a
-//!   program together when their owner says so
+//! - how many resources are held, and how much memory they take, for
+//!   all the mirrors of a program together when their owner says so
 //!   ([`Mirror::set_budget`]); what is over is left out and counted
 //!   ([`Mirror::left_out`]), and nothing held is ever put out for it;
+//! - the memory of a mirror in all, whatever a source sends:
+//!   [`Config::most_memory`], the sum of these bounds, held against an
+//!   allocator that counts in `tests/mirror_memory.rs`. A Grain or a
+//!   page that would take much more memory to read than its text (deep
+//!   nesting, long keys with escapes) is taken as one too large;
 //! - the bytes of one resource: a larger one is passed over and counted
 //!   ([`Mirror::too_large`]), in a Grain and in a page, and everything
 //!   else is still read. A page over its limit is asked for again with
@@ -113,7 +118,8 @@
 //!
 //! A resource is kept as the text it came in, once, with its ID, label
 //! and version read out of it; it is never built as a tree of values, so
-//! what is held costs little more than its text. Labels are cut and
+//! what is held costs little more than its text, and what it does cost
+//! beside it ([`RESOURCE_COST`]) is counted. Labels are cut and
 //! cleaned of control characters before they are given out.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -138,8 +144,9 @@ pub struct Config {
     /// The most resources held (default 65,536, as the registry's own;
     /// 4,096 small). See [`Mirror::set_budget`].
     pub max_resources: usize,
-    /// The most bytes of resource text held (default 64 MiB; 4 MiB
-    /// small).
+    /// The most bytes of memory the resources held may take (default
+    /// 48 MiB; 2 MiB small): the text and the label of each, and
+    /// [`RESOURCE_COST`]. See [`Config::most_memory`] for the whole.
     pub max_bytes: usize,
     /// The most bytes of one resource (default 256 KiB; 64 KiB small).
     pub max_resource_bytes: usize,
@@ -149,13 +156,13 @@ pub struct Config {
     pub page_limit: usize,
     /// The most pages read of one kind in one walk (default 8,192).
     pub max_pages: usize,
-    /// The most bytes of one page (default 1 MiB; 256 KiB small).
+    /// The most bytes of one page (default 1 MiB; 128 KiB small).
     pub page_bytes: usize,
     /// The most bytes of the first Grain of a subscription, which holds
-    /// everything of its kind (default 16 MiB; 1 MiB small). A registry
+    /// everything of its kind (default 16 MiB; 512 KiB small). A registry
     /// whose first Grain is larger is polled instead.
     pub sync_grain_bytes: usize,
-    /// The most bytes of a later Grain (default 1 MiB; 256 KiB small).
+    /// The most bytes of a later Grain (default 1 MiB; 128 KiB small).
     /// One over it closes the connection and syncs again; a second
     /// within twice [`Config::poll_max`], and the registry is polled
     /// instead.
@@ -206,8 +213,8 @@ pub struct Config {
     /// The most resources looked at for removal in one [`Mirror::poll`]
     /// (default 1,024): the rest at the next.
     pub sweep_budget: usize,
-    /// The most bytes of pinned resources taken over the budget
-    /// (default 8 MiB; 1 MiB small). A pinned resource past it is left
+    /// The most bytes of memory of pinned resources taken over the
+    /// budget (default 4 MiB; 512 KiB small). A pinned resource past it is left
     /// out and counted ([`Mirror::pinned_left_out`]).
     pub pinned_bytes: usize,
     /// The time for one whole walk of a polled source (default 5 min):
@@ -223,7 +230,7 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             max_resources: 65_536,
-            max_bytes: 64 << 20,
+            max_bytes: 48 << 20,
             max_resource_bytes: 256 << 10,
             page_limit: 100,
             max_pages: 8_192,
@@ -245,31 +252,67 @@ impl Default for Config {
             max_update_rate_ms: 100,
             label_chars: 64,
             sweep_budget: 1_024,
-            pinned_bytes: 8 << 20,
+            pinned_bytes: 4 << 20,
             walk_timeout: Duration::from_secs(300),
         }
     }
 }
 
 impl Config {
-    /// The bounds for a small device: 4,096 resources and 4 MiB in all,
-    /// 64 KiB a resource, 256 KiB a page and a later Grain, 1 MiB a
-    /// first Grain. A registry too large for these is read by polling,
-    /// and what does not fit is left out and counted.
+    /// The bounds for a small device: 4,096 resources in 2 MiB, 64 KiB
+    /// a resource, 128 KiB a page and a later Grain, 512 KiB a first
+    /// Grain; under 4 MiB in all ([`Config::most_memory`]). A registry
+    /// too large for these is read by polling, and what does not fit is
+    /// left out and counted.
     pub fn small() -> Config {
         Config {
             max_resources: 4_096,
-            max_bytes: 4 << 20,
+            max_bytes: 2 << 20,
             max_resource_bytes: 64 << 10,
-            page_bytes: 256 << 10,
-            sync_grain_bytes: 1 << 20,
-            grain_bytes: 256 << 10,
+            page_bytes: 128 << 10,
+            sync_grain_bytes: 512 << 10,
+            grain_bytes: 128 << 10,
             max_events: 1_024,
-            pinned_bytes: 1 << 20,
+            pinned_bytes: 512 << 10,
             ..Config::default()
         }
     }
+
+    /// The most memory a mirror with these bounds takes, whatever its
+    /// source sends: what it holds, the changes that wait for its owner,
+    /// and the one answer or Grain being read (which its caller holds,
+    /// once). What a caller's own buffers take beside that is the
+    /// caller's to count.
+    pub const fn most_memory(&self) -> usize {
+        let mut reading = self.sync_grain_bytes;
+        if self.page_bytes > reading {
+            reading = self.page_bytes;
+        }
+        if self.grain_bytes > reading {
+            reading = self.grain_bytes;
+        }
+        self.max_bytes
+            + self.pinned_bytes
+            + self.max_events * EVENT_COST
+            + reading
+            // The JSON reader's own buffer (twice, as it grows), and
+            // the new copy of a resource while the old one is there.
+            + 4 * self.max_resource_bytes
+            // The mirror itself, its calls, pins and sweeps.
+            + self.sweep_budget * 2 * core::mem::size_of::<Uuid>()
+            + (64 << 10)
+    }
 }
+
+/// What a resource takes in memory beside its text and its label: its
+/// place in the store, at the emptiest that a tree of them gets, and
+/// what the allocator adds to each block. Many tiny resources cost
+/// this, not their text.
+pub const RESOURCE_COST: usize = 3 * (core::mem::size_of::<Uuid>() + core::mem::size_of::<Entry>());
+
+/// The same for a change that waits: in the merged map, and in the list
+/// given out.
+const EVENT_COST: usize = 4 * core::mem::size_of::<(Kind, Uuid, Change)>();
 
 /// Which API a source is read through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -488,6 +531,18 @@ pub struct Entry {
     seen: u64,
 }
 
+impl Entry {
+    /// The memory it takes.
+    fn cost(&self) -> usize {
+        cost(self.text.len(), self.label.len())
+    }
+}
+
+/// The memory a resource takes with a text and a label of these lengths.
+const fn cost(text: usize, label: usize) -> usize {
+    text + label + RESOURCE_COST
+}
+
 /// How old what a mirror holds may be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AsOf {
@@ -638,7 +693,9 @@ pub struct Mirror {
     source: Source,
     config: Config,
     store: [BTreeMap<Uuid, Entry>; 6],
+    /// The bytes of text held, and what all that is held takes.
     bytes: usize,
+    memory: usize,
     count: usize,
     left_out: usize,
     too_large: usize,
@@ -708,6 +765,53 @@ fn clean_label(label: &str, chars: usize) -> Box<str> {
         .take(chars)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// The most memory the JSON reader takes for itself to read `text`: a
+/// byte for each level it is in, and a copy of a key that has escapes
+/// (no other string of a source is copied unless it is short). Of a
+/// text that is no JSON it may say too little; the reader stops there.
+fn scratch(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let (mut depth, mut deepest, mut longest) = (0usize, 0, 0);
+    let mut at = 0;
+    while let Some(b) = bytes.get(at) {
+        at += 1;
+        match b {
+            b'{' | b'[' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' => {
+                let from = at;
+                let mut escapes = false;
+                while let Some(b) = bytes.get(at) {
+                    match b {
+                        b'"' => break,
+                        b'\\' => {
+                            escapes = true;
+                            at += 1;
+                        }
+                        _ => {}
+                    }
+                    at += 1;
+                }
+                let len = at.min(bytes.len()) - from;
+                at += 1;
+                if escapes && len > longest {
+                    let next = bytes.get(at..).unwrap_or_default();
+                    let key = next.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b':');
+                    // One that does not end is copied up to there.
+                    if key || at > bytes.len() {
+                        longest = len;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    deepest.max(longest)
 }
 
 /// What the mirror reads out of a resource: nothing else of it is ever
@@ -896,6 +1000,7 @@ impl Mirror {
             config,
             store: Default::default(),
             bytes: 0,
+            memory: 0,
             count: 0,
             left_out: 0,
             too_large: 0,
@@ -949,7 +1054,8 @@ impl Mirror {
         &self.config
     }
 
-    /// Sets the most resources and bytes this mirror may hold from now
+    /// Sets the most resources this mirror may hold, and the most memory
+    /// they may take ([`Config::max_bytes`]), from now
     /// on: its share of what all the mirrors of a program may hold
     /// together, as their owner divides it. A share under what is held
     /// puts nothing out; the mirror takes nothing new until it is under
@@ -992,6 +1098,12 @@ impl Mirror {
     /// The bytes of JSON text held.
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// The memory that what is held takes, as counted against
+    /// [`Config::max_bytes`]: never less than it does take.
+    pub fn memory(&self) -> usize {
+        self.memory
     }
 
     /// How many times a resource was left out because the mirror was
@@ -1230,18 +1342,24 @@ impl Mirror {
                 .iter()
                 .filter(|p| **p != (kind, id))
                 .filter_map(|(k, p)| self.store[k.index()].get(p))
-                .map(|e| e.text.len())
+                .map(Entry::cost)
                 .sum()
         } else {
             0
         };
         let held = self.store[i].get_mut(&id);
+        let label = clean_label(head.label.as_deref().unwrap_or(""), self.config.label_chars);
         let old = held.as_ref().map_or(0, |e| e.text.len());
+        let old_cost = held.as_ref().map_or(0, |e| e.cost());
+        let new_cost = cost(raw.len(), label.len());
         let same = held.as_ref().is_some_and(|e| *e.text == *raw);
         let too_large = raw.len() > self.config.max_resource_bytes;
-        let room = self.bytes - old + raw.len() <= self.config.max_bytes
-            && (old > 0 || self.count < self.config.max_resources);
-        let over = pinned && pinned_held + raw.len() > self.config.pinned_bytes;
+        // An update that takes no more than its old copy always has room:
+        // a share made smaller puts nothing out, and nothing out of date.
+        let room = (old > 0 && new_cost <= old_cost)
+            || (self.memory - old_cost + new_cost <= self.config.max_bytes
+                && (old > 0 || self.count < self.config.max_resources));
+        let over = pinned && pinned_held + new_cost > self.config.pinned_bytes;
         let fits = same || (!too_large && (room || (pinned && !over)));
         if !fits {
             // What was held of it stays, marked as seen (it is still
@@ -1269,7 +1387,6 @@ impl Mirror {
             }
             return;
         }
-        let label = clean_label(head.label.as_deref().unwrap_or(""), self.config.label_chars);
         match held {
             Some(e) => {
                 if e.seen != generation {
@@ -1282,6 +1399,7 @@ impl Mirror {
                     e.version = head.version;
                     e.text = raw.into();
                     self.bytes = self.bytes - old + raw.len();
+                    self.memory = self.memory - old_cost + new_cost;
                 }
                 if !same || was_outdated {
                     self.note(kind, id, Change::Changed);
@@ -1289,6 +1407,7 @@ impl Mirror {
             }
             None => {
                 self.bytes += raw.len();
+                self.memory += new_cost;
                 self.count += 1;
                 self.confirmed[i] += 1;
                 let entry = Entry {
@@ -1311,6 +1430,7 @@ impl Mirror {
                 self.refill = true;
             }
             self.bytes -= e.text.len();
+            self.memory -= e.cost();
             self.count -= 1;
             if e.seen == self.generation[i] {
                 self.confirmed[i] -= 1;
@@ -1657,7 +1777,7 @@ impl Mirror {
 
     /// Whether a sync to fill up, or for a pin, waits for its time.
     fn refill_wanted(&self) -> bool {
-        let room = self.count < self.config.max_resources && self.bytes < self.config.max_bytes;
+        let room = self.count < self.config.max_resources && self.memory < self.config.max_bytes;
         ((self.refill && room) || self.pin_sync)
             && self.mode == Mode::Subscribed
             && self.freshness == Freshness::Live
@@ -2008,7 +2128,7 @@ impl Mirror {
         walk.call = None;
         walk.bytes += answer.body.len();
         let kind = Kind::ALL[walk.kind];
-        let until = answer.paging_until.map(|u| u.parse::<TaiTime>());
+        let until = answer.paging_until.as_ref().map(|u| u.parse::<TaiTime>());
         if walk.step == Step::Cursor {
             // Only the head is wanted: the newest update there is. With
             // no such head the registry does not page: there is nowhere
@@ -2024,10 +2144,19 @@ impl Mirror {
         }
         walk.pages += 1;
         let (since, pages, full, at) = (walk.since, walk.pages, walk.full, walk.kind);
+        let asked = walk.limit;
         walk.limit = (walk.limit * 2).min(self.config.page_limit.max(1));
         let Ok(text) = core::str::from_utf8(&answer.body) else {
             return self.fail(now, StaleReason::BadAnswer);
         };
+        if scratch(text) > self.config.max_resource_bytes {
+            // Its text is within its bound, and reading it would not be.
+            if let Some(walk) = self.walk.as_mut() {
+                walk.pages -= 1;
+                walk.limit = asked;
+            }
+            return self.page_too_large(now, answer.paging_until);
+        }
         let single = self.source.api == Api::Node && kind == Kind::Node;
         let read = if single {
             self.upsert(kind, text.trim(), None);
@@ -2192,7 +2321,7 @@ impl Mirror {
         } else {
             self.config.grain_bytes
         };
-        if text.len() > limit {
+        if text.len() > limit || scratch(text) > self.config.max_resource_bytes {
             return self.grain_too_large(now, first);
         }
         let kind = Kind::ALL[i];

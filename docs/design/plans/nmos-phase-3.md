@@ -34,8 +34,8 @@ A registry, a Node and every answer they give are untrusted input.
 |---|---|---|
 | Send an answer of any size | Every HTTP answer is read under a byte limit set by its call (a page of resources 1 MiB; an IS-05 answer 256 KiB; an SDP 64 KiB) and a deadline for the whole answer | The call fails; nothing of it is kept. For a page, see "One resource too large" |
 | Hold one resource too large to read (five of 250 KB fill a 1 MiB page; one Node's fault must not blind every controller) | A page is asked for with `paging.limit` 100 (16 until the fifth review: 52,000 resources at 120 ms a page could not be walked in five minutes; a registry gives as many as it will). A page over its byte limit is asked for again with half the limit, down to 1. A page of one that is still over the limit is one resource over the bound: it is passed over by the `X-Paging-Until` of that answer's head (the head is read before the body, and the body is dropped), and counted. In a Grain, a resource over the limit for one resource (256 KiB) is left out and counted, and the rest of the Grain is kept | "N too large, left out", per source; everything else is shown |
-| Send a Grain of any size | Two limits, set before the handshake. The **first** Grain of a subscription is the registry's whole state for that kind (measured in review, 12-22: 2,400 Receivers made 2.35 MB), so it has its own bound: 16 MiB by default, 1 MiB for a small device. A **later** Grain is a change: 1 MiB. A first Grain over its bound does not start a resync (the next would be as large, for ever): that source is read by pages instead (polled mode, below), and says so. A later Grain over its bound closes the connection and resyncs once; if the resync's later Grains are too large again, polled mode | Never a loop: "read by polling: the registry's answers are too large" |
-| Hold any number of resources | A count limit and a byte limit **for all sources together** (piece C owns the budget and gives each mirror its share; a mirror alone has the whole): 65,536 resources and 64 MiB of resource text on a desktop, 4,096 and 4 MiB in the small-device configuration (`Config::small()`). And a byte limit for one resource (256 KiB; 64 KiB small). The limit counts the text kept. What a byte of text costs in memory is measured in piece M and written beside the limit; the review's figure for the first draft was about 9 to 1, so the store keeps each resource as its text once, with only the label and the references the screens sort by taken out, and the measured ratio is a test (at most 2 to 1) | The mirror stops taking new resources, keeps what it has, and says "full: N left out" for the user. It never evicts what a route uses |
+| Send a Grain of any size | Two limits, set before the handshake. The **first** Grain of a subscription is the registry's whole state for that kind (measured in review, 12-22: 2,400 Receivers made 2.35 MB), so it has its own bound: 16 MiB by default, 512 KiB for a small device. A **later** Grain is a change: 1 MiB. A first Grain over its bound does not start a resync (the next would be as large, for ever): that source is read by pages instead (polled mode, below), and says so. A later Grain over its bound closes the connection and resyncs once; if the resync's later Grains are too large again, polled mode | Never a loop: "read by polling: the registry's answers are too large" |
+| Hold any number of resources | A count limit and a byte limit **for all sources together** (piece C owns the budget and gives each mirror its share; a mirror alone has the whole): 65,536 resources in 48 MiB of memory on a desktop, 4,096 in 2 MiB in the small-device configuration (`Config::small()`). And a byte limit for one resource (256 KiB; 64 KiB small). (Changed 12-22: the limit counted the text kept, and many tiny resources cost several times their text.) It counts what each takes: its text, its label and a fixed cost for its place (`RESOURCE_COST`). The whole of a mirror, with the pins, the changes that wait and the Grain being read, is `Config::most_memory`: 69.4 MiB, and 3.4 MiB small. `tests/mirror_memory.rs` holds it against an allocator that counts, for registries that send tiny resources, long labels, deep nesting, `{"":0}` by the thousand and keys with escapes, subscribed and polled: at most 64.0 MiB and 2.5 MiB. A Grain or a page that would cost the reader far more than its text is taken as one too large. **The site it is made for**: 1,024 devices of 34 resources (34,816; 14.7 MiB of text) held in 20.4 MiB, 24.7 MiB at the peak while the first Grains are read; a month of 300 devices all changed each week, 6.0 MiB held at the end of every week, 8.1 MiB at the peak | The mirror stops taking new resources, keeps what it has, and says "full: N left out" for the user. It never evicts what a route uses |
 | Send resources faster than they can be shown | Grains are applied as they come; the events given out are merged per resource, and their list is bounded | A resource changed 1,000 times is one event |
 | Page for ever (a `Link` that never ends, or goes in circles) | A limit on pages for one sync (from the count limit and the page size), and each `next` must move on | The sync fails |
 | Point links anywhere, to aim this program at somebody (`ws_href`, a Node's `href` and `api.endpoints`, a Device's `controls[].href`, a Sender's `manifest_href`, a `Link`) | One function reads every link, whatever it is for. It is used only when: its scheme is `http` or `ws`; it has no userinfo (`user@`); it has no control character, space or backslash anywhere; its host is an address literal the peer filter admits (no name is ever looked up for it); and **its host is not a loopback address unless the source it came from was itself reached on loopback** (the peer filter's standing yes to loopback is for who may call us, not for where a stranger may send us). No redirect is followed. A `ws_href` must be at the registry's own address (any port: other makers' registries serve their WebSockets on a port of their own). A `Link` header is never followed: paging goes by `paging.since` built here. **Nothing is fetched on sight.** A `manifest_href` (the SDP) and a `controls[].href` (IS-05, IS-08) are called only when the person acts on that Sender, Receiver or Device (opens it, holds or takes a connection); until then the packet time is "not known" and `bcp004` says so (`Verdict::Unknown`) | The call is not made, and the reason is kept and shown: "link refused: loopback", "userinfo", "not an address", "outside the allowed networks" |
@@ -158,18 +158,18 @@ showing everything else, and says what it left out.
 ## A small device against a large registry
 
 Added 12-22 after the second review. 300 devices of ours are about
-10,200 resources; `Config::small()` holds 4,096 and 4 MiB. So a small
+10,200 resources; `Config::small()` holds 4,096 and 2 MiB. So a small
 device will often be full, read by polling (the first Grain of a kind is
-over its 1 MiB), and say "full: N left out". That is the right outcome
+over its 512 KiB), and say "full: N left out". That is the right outcome
 for a list a person scrolls; it is not acceptable for what the device
 itself uses. So:
 
 - **What its own routes use is pinned** (`Mirror::set_pinned`, at most
   256 resources: the Senders it receives from, their Flows, Sources,
   Devices and Nodes). A pinned resource is not left out for fullness: it
-  is taken over the budget, up to a byte cap of the pins' own (8 MiB;
-  1 MiB small: 256 times the bound for one resource would be 16.7 MB
-  against a small device's 4 MiB). A pin past the cap is left out and
+  is taken over the budget, up to a cap of the pins' own (4 MiB of
+  memory; 512 KiB small: 256 times the bound for one resource would be 16.7 MB
+  against a small device's 2 MiB). A pin past the cap is left out and
   said (`Mirror::pinned_left_out`).
 - **Pinned resources of a polled registry are read by ID**
   (`GET .../senders/<id>`): at once when one is first pinned that a live
@@ -182,7 +182,7 @@ itself uses. So:
 - **The six first Grains are taken one at a time**: the mirror asks for
   the next kind's subscription only when the first Grain of the one
   before has been applied, so only one first Grain is ever in memory
-  (16 MiB at most by default, 1 MiB small), not six.
+  (16 MiB at most by default, 512 KiB small), not six.
 - What is left out is left out in the order met, and nothing held is put
   out for it: the list does not flicker between two halves of a registry.
 

@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyway_control_nmos::api::Request;
 use anyway_control_nmos::controller::mirror::{
     Api, Call, CallId, Change, Closed, Config, Failure, Freshness, HttpAnswer, LinkFault, Mirror,
-    Mode, Outcome, PolledWhy, SocketId, Source, StaleReason,
+    Mode, Outcome, PolledWhy, SocketId, Source, StaleReason, RESOURCE_COST,
 };
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::id::Uuid;
@@ -380,6 +380,11 @@ impl Rig {
             .sum();
         assert_eq!(self.m.bytes(), bytes);
     }
+}
+
+/// The memory a resource counts for.
+fn taken(v: &Value) -> usize {
+    v.to_string().len() + v["label"].as_str().unwrap().len() + RESOURCE_COST
 }
 
 fn id_of(v: &Value) -> Uuid {
@@ -973,12 +978,12 @@ fn a_full_mirror_keeps_what_it_has_and_counts_what_it_left_out() {
     assert!(m.get(Kind::Node, id_of(&thing(9))).is_some());
     assert_eq!(m.len(), 3);
 
-    // The bytes of the whole are bounded too.
+    // The memory of the whole is bounded too.
     let mut config = Config::default();
-    config.max_bytes = 2 * thing(1).to_string().len() + 10;
+    config.max_bytes = 2 * taken(&thing(1)) + 10;
     let (m, _) = live_with(config, &things);
     assert_eq!((m.len(), m.left_out()), (2, 3));
-    assert!(m.bytes() <= m.config().max_bytes);
+    assert!(m.bytes() < m.memory() && m.memory() <= m.config().max_bytes);
 }
 
 #[test]
@@ -1473,11 +1478,12 @@ fn a_share_of_the_budget_can_be_set_while_running() {
     assert_eq!((m.len(), m.left_out()), (5, 0));
     // Its owner gives it less than it holds: nothing is put out, nothing
     // new is taken, what is held may still change.
-    m.set_budget(3, m.bytes());
+    m.set_budget(3, m.memory() - 1);
     let now = Duration::from_secs(2);
     let add = |n: u32| json!({"path": thing(n)["id"], "post": thing(n)});
     m.grain(now, sockets[0], &grain(vec![add(6), add(1)]));
     assert_eq!((m.len(), m.left_out()), (5, 1));
+    assert!(m.is_confirmed(Kind::Node, id_of(&thing(1))));
     // Under its share again, it takes what comes.
     let del = |n: u32| json!({"path": thing(n)["id"], "pre": thing(n)});
     m.grain(
@@ -1489,7 +1495,7 @@ fn a_share_of_the_budget_can_be_set_while_running() {
     assert!(m.get(Kind::Node, id_of(&thing(6))).is_some());
     // The bounds of a small device are smaller in every size.
     let (small, default) = (Config::small(), Config::default());
-    assert!(small.max_bytes * 16 == default.max_bytes);
+    assert!(small.max_bytes * 16 <= default.max_bytes);
     assert!(small.max_resources < default.max_resources);
     assert!(small.sync_grain_bytes < default.sync_grain_bytes);
     assert!(small.max_resource_bytes <= small.page_bytes);
@@ -1589,6 +1595,27 @@ fn five_large_resources_do_not_blind_a_polled_mirror() {
     rig.settle();
     assert_eq!(rig.m.freshness(), Freshness::Live);
     rig.assert_equal();
+}
+
+#[test]
+fn a_resource_that_costs_too_much_to_read_does_not_blind_the_mirror() {
+    // Its text is within every bound, and its key would be copied: the
+    // Grain is not read, and the pages pass over that one alone.
+    let mut config = Config::default();
+    config.max_resource_bytes = 10_000;
+    let mut b = rig_with(Api::Query, config);
+    b.register_all();
+    let mut odd = numbered(1, "odd");
+    odd[format!("\n{}", "k".repeat(12_000))] = json!(0);
+    b.post("source", &odd);
+    b.post("source", &numbered(2, "after it"));
+    b.settle();
+    assert_eq!(b.m.mode(), Mode::Polled(PolledWhy::GrainTooLarge));
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    assert!(b.m.get(Kind::Source, id_of(&odd)).is_none());
+    assert!(b.m.get(Kind::Source, id_of(&numbered(2, ""))).is_some());
+    assert_eq!(b.m.len(), resources().len() + 1);
+    assert_eq!((b.m.too_large(), b.m.left_out()), (1, 0));
 }
 
 #[test]
@@ -2214,7 +2241,7 @@ fn an_update_that_is_not_taken_marks_the_copy_outdated() {
     // 3: full, and the update is larger than what is held.
     let small = thing(1);
     let mut config = Config::default();
-    config.max_bytes = small.to_string().len() + 10;
+    config.max_bytes = taken(&small) + 10;
     let (mut m, sockets) = live_with(config, core::slice::from_ref(&small));
     let id = id_of(&small);
     assert!(m.is_confirmed(Kind::Node, id));
@@ -2347,7 +2374,7 @@ fn pins_have_a_byte_cap_of_their_own() {
             t
         })
         .collect();
-    let one = things[0].to_string().len();
+    let one = taken(&things[0]);
     let mut config = Config::small();
     config.max_resources = 1;
     config.pinned_bytes = 2 * one;
@@ -2358,9 +2385,9 @@ fn pins_have_a_byte_cap_of_their_own() {
     // One by the budget, two pinned over it, and the third pin is over
     // the pins' own cap: left out, and said.
     assert_eq!((m.len(), m.pinned_left_out()), (3, 1));
-    assert!(m.bytes() <= 3 * one);
-    assert_eq!(Config::small().pinned_bytes, 1 << 20);
-    assert_eq!(Config::default().pinned_bytes, 8 << 20);
+    assert!(m.memory() <= 3 * one);
+    assert_eq!(Config::small().pinned_bytes, 512 << 10);
+    assert_eq!(Config::default().pinned_bytes, 4 << 20);
 }
 
 /// Whenever a resource is shown as live and confirmed, it is what the
