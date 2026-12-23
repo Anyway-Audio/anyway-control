@@ -1775,4 +1775,5 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[patch.unused]]
 name = "anyway-dns"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
+source = "git+https://github.com/Anyway-Audio/anyway-base?tag=v0.1.0-beta.13#6397234b2efe72f7fdad7efe8b6745e945677c07"

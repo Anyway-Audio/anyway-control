@@ -187,3 +187,8 @@ bench = false
 [[example]]
 name = "make_seeds"
 path = "examples/make_seeds.rs"
+
+# FOR THE REVIEW ONLY, never in `next`: Anyway Base's 0.1.0-beta.13 from its
+# tag, until it is on crates.io.
+[patch.crates-io]
+anyway-dns = { git = "https://github.com/Anyway-Audio/anyway-base", tag = "v0.1.0-beta.13" }

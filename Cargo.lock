@@ -238,9 +238,8 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "468f90727f60f2e54b335b6d5bf7d8fcbad60b23223c5d6cf9f010964a8ce66f"
+version = "0.1.0-beta.13"
+source = "git+https://github.com/Anyway-Audio/anyway-base?tag=v0.1.0-beta.13#6397234b2efe72f7fdad7efe8b6745e945677c07"
 dependencies = [
  "if-addrs",
  "libc",
@@ -271,6 +270,7 @@ dependencies = [
  "anyway-dns",
  "anyway-http",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "tokio",
