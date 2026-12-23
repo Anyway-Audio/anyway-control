@@ -373,8 +373,8 @@ impl AudioLevelSensor {
     /// A new reading at `now_ms` with its state: as
     /// [`AudioLevelSensor::set_reading`], and a change of state is told with
     /// it, under the same rate. With state `Unknown` there is no reading:
-    /// `reading` is not looked at, `GetReading` answers NaN, that is what is
-    /// told, and nothing held is.
+    /// `reading` is not looked at, `GetReading` answers NaN, and both are
+    /// told at once, not after the interval.
     pub fn set_measured(
         &mut self,
         cx: &mut Context<'_>,
@@ -382,14 +382,18 @@ impl AudioLevelSensor {
         state: OcaSensorReadingState,
         reading: OcaDB,
     ) {
-        let was = core::mem::replace(&mut self.state, state);
+        self.state = state;
         if state == OcaSensorReadingState::Unknown {
             self.reading.value = self.reading.min;
-            // Told once: that there is no reading any more.
-            if was != state {
-                self.held = Some(OcaDB::NAN);
+            self.held = None;
+            // At once, whatever the interval: the reading told last does not
+            // stand. (It cannot come often: the next reading waits for its.)
+            if self.told_state != state {
+                cx.property_changed(oca_sensor::PROP_READING_STATE, &state);
+                cx.property_changed(oca_level_sensor::PROP_READING, &OcaDB::NAN);
+                self.told_state = state;
+                self.told_at = Some(now_ms);
             }
-            self.tick(cx, now_ms);
         } else if reading.is_finite() {
             self.set_reading(cx, now_ms, reading);
         } else {
@@ -423,7 +427,6 @@ impl AudioLevelSensor {
         }
         let r = reading.clamp(self.reading.min, self.reading.max);
         self.reading.value = r;
-        // (The larger of a number and NaN is the number.)
         self.held = Some(self.held.map_or(r, |h| h.max(r)));
         self.tick(cx, now_ms);
     }

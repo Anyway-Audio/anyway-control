@@ -81,7 +81,7 @@
       }
     }
   },
-  "roles": {"streams": "Streams", "device": "Anyway Device", "engine": "Anyway Engine"},
+  "roles": {"streams": "Streams", "device": "Anyway Device", "engine": "Anyway Engine", "meters": "Meters", "input_levels": "Input Levels", "output_levels": "Output Levels", "receive_levels": "Receive Levels", "send_levels": "Send Levels"},
   "txt": {"keys": ["anyway", "aid", "caps", "st", "fw"], "fw_max_len": 23, "key_max_len": 9},
   "adaptation": {"identifier": "Anyway1", "stream": "anyway-route-stream 1", "send": "anyway-route-send 1", "legacy_stream": "cielo-stream 1", "legacy_send": "cielo-send 1"},
   "max_settable_ports": 64,
