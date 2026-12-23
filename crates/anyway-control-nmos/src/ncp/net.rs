@@ -280,12 +280,22 @@ fn websocket_config(options: &Options) -> WebSocketConfig {
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// How often what the program told is looked at for its age.
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
-/// One address has one note of each [`About`] ([`Host::note`]) in this
-/// time, however many sessions it opens, and all together
-/// [`NOTES_IN_ALL`] of each. Apart, so that a flood of one sort does not
-/// leave a reset unsaid.
-const NOTE_EVERY: Duration = Duration::from_secs(10);
+/// How long after one note of an address ([`Host::note`]) the next of the
+/// same sort ([`About`]) may come, however many sessions it opens: longer
+/// each time, so that a controller that tries for days does not fill the
+/// program's record. From the start again after [`NOTE_QUIET`] without any.
+const NOTE_AFTER: [Duration; 4] = [
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(600),
+    Duration::from_secs(3600),
+];
+const NOTE_QUIET: Duration = Duration::from_secs(3600);
+/// The notes of one sort in the first of [`NOTE_AFTER`], from all addresses.
+/// The sorts apart, so that a flood of one does not leave a reset unsaid.
 const NOTES_IN_ALL: usize = 6;
+/// The addresses and sorts remembered; the one longest quiet goes first.
+const NOTES_KEPT: usize = 256;
 /// More pings and pongs than this in a second end a session.
 const MAX_CONTROL_FRAMES: u32 = 1000;
 /// The places kept for controllers on this computer (loopback), of a table
@@ -301,12 +311,33 @@ enum About {
     Limit,
 }
 
+impl About {
+    /// The longest of [`NOTE_AFTER`] this waits. A reset takes a fault from
+    /// everybody's sight, so it is never left unsaid for long.
+    fn longest(self) -> usize {
+        match self {
+            About::Reset => 1,
+            About::Setting | About::Limit => NOTE_AFTER.len() - 1,
+        }
+    }
+}
+
+/// The last note of an address of one sort.
+struct Noted {
+    peer: IpAddr,
+    about: About,
+    at: Instant,
+    /// Which of [`NOTE_AFTER`] the next one waits.
+    step: usize,
+    /// When there was last something to note, said or not.
+    tried: Instant,
+}
+
 /// Which notes were made of late, to hold back a flood of them.
 #[derive(Default)]
 struct Notes {
-    /// By whom and when, of the last [`NOTE_EVERY`]: at most
-    /// [`NOTES_IN_ALL`] of each sort.
-    made: Vec<(IpAddr, About, Instant)>,
+    /// At most [`NOTES_KEPT`].
+    of: Vec<Noted>,
     /// Those held back since the last one made.
     unsaid: usize,
 }
@@ -315,14 +346,44 @@ impl Notes {
     /// Whether a note of `peer` may be made at `now`; then how many were
     /// held back before it.
     fn admit(&mut self, peer: IpAddr, about: About, now: Instant) -> Option<usize> {
-        self.made
-            .retain(|(_, _, at)| now.saturating_duration_since(*at) < NOTE_EVERY);
-        let of_this = self.made.iter().filter(|m| m.1 == about);
-        if of_this.clone().count() >= NOTES_IN_ALL || of_this.clone().any(|m| m.0 == peer) {
+        let since = |at: Instant| now.saturating_duration_since(at);
+        self.of.retain(|n| since(n.tried) < NOTE_QUIET);
+        let of_late = (self.of.iter())
+            .filter(|n| n.about == about && since(n.at) < NOTE_AFTER[0])
+            .count();
+        let mine = (self.of.iter_mut()).find(|n| (n.peer, n.about) == (peer, about));
+        let early = match mine {
+            Some(n) => {
+                n.tried = now;
+                let early = of_late >= NOTES_IN_ALL || since(n.at) < NOTE_AFTER[n.step];
+                if !early {
+                    n.at = now;
+                    n.step = (n.step + 1).min(about.longest());
+                }
+                early
+            }
+            None if of_late >= NOTES_IN_ALL => true,
+            None => {
+                if self.of.len() >= NOTES_KEPT {
+                    let quiet = (self.of.iter().enumerate()).min_by_key(|(_, n)| n.tried);
+                    if let Some((i, _)) = quiet {
+                        self.of.swap_remove(i);
+                    }
+                }
+                self.of.push(Noted {
+                    peer,
+                    about,
+                    at: now,
+                    step: 0,
+                    tried: now,
+                });
+                false
+            }
+        };
+        if early {
             self.unsaid += 1;
             return None;
         }
-        self.made.push((peer, about, now));
         Some(std::mem::take(&mut self.unsaid))
     }
 }
@@ -847,6 +908,47 @@ mod tests {
         let said = (3..200).filter(|&n| notes.admit(ip(n), About::Setting, at(3)).is_some());
         assert_eq!(said.count(), NOTES_IN_ALL - 2);
         assert!(notes.admit(ip(1), About::Setting, at(10)).is_some());
-        assert!(notes.made.len() <= 3 * NOTES_IN_ALL);
+    }
+
+    #[test]
+    fn one_that_goes_on_for_hours_is_noted_ever_less() {
+        let start = Instant::now();
+        let hours = |about: About, every: u64| {
+            let mut notes = Notes::default();
+            let tries = (0..8 * 3600).step_by(every as usize);
+            tries
+                .filter(|&t| {
+                    let now = start + Duration::from_secs(t);
+                    notes.admit(ip(1), about, now).is_some()
+                })
+                .count()
+        };
+        // At 0, 10 s, 70 s, 11 min 10 s, then each hour: 11 in 8 hours, where
+        // there were 2,880.
+        assert_eq!(hours(About::Limit, 1), 11);
+        assert_eq!(hours(About::Setting, 10), 11);
+        // A reset at least once a minute.
+        assert_eq!(hours(About::Reset, 1), 481);
+        // After a quiet hour from the start again.
+        let mut notes = Notes::default();
+        let mut at = |s: u64| {
+            let now = start + Duration::from_secs(s);
+            notes.admit(ip(1), About::Limit, now)
+        };
+        assert_eq!((at(0), at(10), at(20)), (Some(0), Some(0), None));
+        assert_eq!((at(3619), at(3629)), (Some(1), None));
+        assert_eq!((at(7300), at(7310)), (Some(1), Some(0)));
+    }
+
+    #[test]
+    fn the_addresses_remembered_are_bounded() {
+        let mut notes = Notes::default();
+        let start = Instant::now();
+        for n in 0..5_000u32 {
+            let peer = IpAddr::from(n.to_be_bytes());
+            let now = start + Duration::from_secs(u64::from(n) * 2);
+            assert!(notes.admit(peer, About::Limit, now).is_some());
+            assert!(notes.of.len() <= NOTES_KEPT);
+        }
     }
 }
