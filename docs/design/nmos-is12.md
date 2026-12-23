@@ -66,9 +66,12 @@ default), to operate, to administer.
   values it takes ("Receiver status reporting delay"; 3 s must be among
   them), and has one set of limits for a monitor, not one for each peer.
 - A reset takes a fault's message from every controller. The program is told
-  who made one and what the message was, for its own record (`Host::note`,
-  at most one line for resets and one for settings in 10 s for an address, and
-  six for all together).
+  who made one and what the message was, for its own record (`Host::note`).
+  So that nobody fills that record, an address has one line of a sort (a
+  reset, a setting, a session closed or refused) and the next after 10 s,
+  1 min, 10 min and then an hour, from the start again after a quiet hour; a
+  reset never waits more than a minute. Six lines of a sort in 10 s for all
+  together. What was held back is counted in the next line.
 - A label is kept by the program before it is shown or answered.
 - A browser page whose origin may only read gets read, whoever its peer is.
   An origin that is not allowed is refused at the handshake (403).
