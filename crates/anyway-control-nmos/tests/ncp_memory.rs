@@ -331,7 +331,17 @@ async fn every_session_at_its_limits_stays_in_the_budget() {
         let (peak, waited, bound) = filled(options, &model).await;
         println!("{what}: {peak} bytes at most, {waited} waiting of {total}; never over {bound}");
         // Also with serde_json's `preserve_order`, whose values are larger.
-        assert!(bound < budget * 1024 * 1024, "{what}: {bound}");
+        // The least to spare is 41 kB: small, with `preserve_order`.
+        let budget = budget * 1024 * 1024;
+        assert!(
+            bound < budget,
+            "{what}: the sum of the limits, {bound} bytes, is over the budget of {budget}. \
+             Something in `most` grew: what a session holds (`session`), a message as values \
+             (`values`, `MAX_GROWTH`), an answer, the descriptors, or what a command changes \
+             (`changes`: 4,000 bytes each, a reset's 9 properties). Hold less of it, or lower \
+             the limits of this profile in the test and in docs/design/nmos-is12.md; do not \
+             raise the budget."
+        );
         assert!(peak <= bound, "{what}: {peak} of {bound}");
         assert!(peak > waited, "{what}: {peak}, {waited} waiting");
         // By the size of the messages, not by any clock: within one of each.
