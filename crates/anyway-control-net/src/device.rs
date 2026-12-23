@@ -1563,9 +1563,12 @@ impl State {
             }
             if self.timer.as_mut().poll(cx).is_ready() {
                 progressed = true;
-                // The time now, not the turn's start: the deadline has
-                // passed by this clock.
-                self.device.handle_timeout(millis_since(self.start));
+                // The time of this turn's reads, not the time now: a turn
+                // that took long (a flood answered) must not judge a
+                // controller read in it silent by a clock that moved after
+                // its bytes were taken. A deadline not passed by this time
+                // is judged on the next turn, which reads first.
+                self.device.handle_timeout(now);
             }
         }
 

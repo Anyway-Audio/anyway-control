@@ -13,7 +13,7 @@ use anyway_control_device::model::{
 use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
-use anyway_control_device::{Device, DeviceInfo, Limits};
+use anyway_control_device::{Authorizer, AuthzRequest, Decision, Device, DeviceInfo, Limits};
 use anyway_control_net::device::{DeviceHandle, Server};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -536,4 +536,94 @@ async fn r26_a_small_device_may_keep_no_last_bytes() {
     let mut b = Client::connect(addr).await;
     let _: (u16,) = b.call(1, m(3, 1), &()).await.unwrap();
     assert!(a.next_pdu().await.is_none(), "last bytes were sent");
+}
+
+/// An authorizer that takes its time on one method: a turn of the server
+/// that takes long (a flood answered, a busy machine), without the flood.
+struct Slow {
+    inner: Box<dyn Authorizer>,
+    method: MethodId,
+    took: Duration,
+}
+
+impl Authorizer for Slow {
+    fn decide(&self, req: &AuthzRequest<'_>) -> Decision {
+        if req.method == self.method {
+            std::thread::sleep(self.took);
+        }
+        self.inner.decide(req)
+    }
+}
+
+/// The silence of a session is judged by the time its bytes were read, not
+/// by a clock that moved on while the turn went on. A controller G whose
+/// keep-alive was read in a turn must not be closed for silence because
+/// another connection's command, read later in the same turn, took the
+/// server 3.5 s to answer: the clock of the turn's end is not the time G was
+/// read. (A flood of commands does the same on a busy server.) The turn is
+/// made to hold both: the thread is held for a while with both G's keep-alive
+/// and the slow command waiting, and the server's own timer due.
+#[tokio::test]
+async fn a_long_turn_does_not_close_the_controller_it_has_just_read() {
+    let (server, _handle) = {
+        let mut d = device(Limits::default());
+        d.wrap_authorizer(|inner| {
+            Box::new(Slow {
+                inner,
+                method: m(3, 4),
+                took: Duration::from_millis(3500),
+            })
+        });
+        Server::open_to_everyone(d)
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap()
+    };
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+
+    // G first, so that it comes first in the server's turn. It keeps the
+    // heartbeat it promised from a thread of its own (a keep-alive every
+    // 250 ms), as a real controller does while it waits.
+    let g_std = std::net::TcpStream::connect(addr).unwrap();
+    g_std.set_nonblocking(true).unwrap();
+    let beat_socket = g_std.try_clone().unwrap();
+    let mut g = Client {
+        stream: TcpStream::from_std(g_std).unwrap(),
+        framer: Framer::default(),
+        next_handle: 1,
+    };
+    g.send(&keep_alive(KeepAlive::Seconds(1))).await;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let beat = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut socket = beat_socket;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(250));
+                let _ = std::io::Write::write_all(&mut socket, &keep_alive(KeepAlive::Seconds(1)));
+            }
+        })
+    };
+    let mut slow = Client::connect(addr).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Both write, and the thread is held past the server's keep-alive
+    // timer (1 s): when it runs again, G's keep-alive, the slow command and
+    // the elapsed timer are all ready in one turn.
+    let command = command_pdu(1..2, 1, m(3, 4), &());
+    assert_eq!(slow.stream.try_write(&command).unwrap(), command.len());
+    std::thread::sleep(Duration::from_millis(1300));
+
+    // The slow command is answered, 3.5 s into the turn.
+    let started = Instant::now();
+    let pdu = slow.next_pdu().await.expect("the slow command is answered");
+    assert!(matches!(decode_pdu(&pdu).unwrap().pdu, Pdu::Responses(_)));
+    assert!(started.elapsed() >= Duration::from_millis(2000));
+    // G was read in that turn, in time: still its session.
+    let (id,): (OcaClassIdentification,) = g.call(100, m(1, 1), &()).await.unwrap();
+    assert_eq!(id.class_id, OcaClassID(vec![1, 1, 3]));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    beat.join().unwrap();
 }
