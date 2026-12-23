@@ -11,7 +11,7 @@ keywords = ["aes70", "oca", "audio", "wasm", "ocp1"]
 categories = ["multimedia::audio", "wasm", "web-programming"]
 publish = true
 # Reads the workspace's manifest, which a package does not hold.
-exclude = ["tests/versions.rs"]
+exclude = ["tests/versions.rs", "tests/secure.rs"]
 
 [lib]
 # cdylib: the WebAssembly module wasm-bindgen reads; rlib: for Rust users
@@ -29,16 +29,40 @@ anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-b
 # check their CLI against Cargo.lock. Accepted by the project for this
 # stage.
 wasm-bindgen = { version = "0.2.130", optional = true }
+# The page's end of the secure transport (feature secure): TLS 1.3 by rustls
+# on ring, as at the device's end in anyway-control-net. Apache-2.0, ISC or
+# MIT. In a browser ring takes its random numbers from
+# crypto.getRandomValues, by its feature wasm32_unknown_unknown_js; ring's C
+# needs a clang that knows wasm32 to build for one (scripts/web-secure-size.sh).
+anyway-trust = { version = "0.1.0-beta.11", optional = true }
+ring = { version = "0.17.14", optional = true }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"], optional = true }
+webpki = { package = "rustls-webpki", version = "0.103.15", default-features = false, features = ["ring"], optional = true }
 
 [features]
 default = []
 # Module bindings: the wasm-bindgen exports (`Engine` in JavaScript).
 wasm = ["dep:wasm-bindgen"]
+# Module secure: a page's end of the secure transport inside a WebSocket.
+secure = ["dep:anyway-trust", "dep:ring", "dep:rustls", "dep:webpki"]
+# Module secure_bindings: its wasm-bindgen export (`SecureLink`), without
+# `Engine`, for a module of its own that a page fetches only when it needs it.
+secure-wasm = ["secure", "dep:wasm-bindgen", "ring/wasm32_unknown_unknown_js"]
 
 [dev-dependencies]
 # test-support: the sample values of every model type (tests/values.rs).
 anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.10", features = ["test-support"] }
 anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.10" }
+# The device's end, for tests/secure.rs. A path only, with no version, so not
+# in the package.
+anyway-control-net = { path = "../anyway-control-net", features = ["device", "secure", "web"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "time"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 
 [package.metadata.docs.rs]
 all-features = true
+
+[[test]]
+name = "secure"
+required-features = ["secure"]

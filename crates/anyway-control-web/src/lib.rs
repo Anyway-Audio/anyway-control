@@ -7,6 +7,10 @@
 #[cfg(feature = "wasm")]
 pub mod bindings;
 pub mod engine;
+#[cfg(feature = "secure")]
+pub mod secure;
+#[cfg(feature = "secure-wasm")]
+pub mod secure_bindings;
 /// The JSON reader and writer, from `anyway-control-client` (feature
 /// `json`), re-exported under its old path.
 pub mod json {
