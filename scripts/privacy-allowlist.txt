@@ -242,3 +242,5 @@ match 10.77.0.72 scripts/nmos-control-check.sh 1 -- synthetic address of a made-
 match 100.64.0.7 crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic address of a registry that nobody has, in the shared range: that a DNS server may name one there is what is tested
 match 172.16.9.10 scripts/nmos-control-check.sh 4 -- synthetic address of a made-up DNS server behind a second card
 match 172.16.9.50 scripts/nmos-control-check.sh 1 -- synthetic address of the made-up laptop on its second card
+match 10.0.0.1 crates/anyway-control-nmos-net/src/controller/browse.rs 1 -- synthetic address of a made-up registry in a private network (that it is private is what is tested)
+match 10.0.0.2 crates/anyway-control-nmos-net/src/controller/browse.rs 1 -- synthetic address of a made-up registry in a private network (that it is private is what is tested)
