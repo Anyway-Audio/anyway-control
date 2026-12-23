@@ -1358,14 +1358,15 @@ fn a_device_is_untrusted() {
     o.answer(now, CallId(999), Reply::Failed(Failure::Timeout));
     assert_eq!(o.outcome(id), Some(&Outcome::Waiting));
     o.answer(now, call.id, Reply::Failed(Failure::Timeout));
-    o.answer(
-        now,
-        call.id,
-        Reply::Answer {
-            status: 200,
-            body: b"{}".to_vec(),
-        },
-    );
+    let late = Reply::Answer {
+        status: 200,
+        body: b"{}".to_vec(),
+    };
+    o.answer(now, call.id, late);
+    // It is asked for once more; then it is over.
+    let again = o.poll(now).unwrap();
+    assert_eq!(again.target, call.target);
+    o.answer(now, again.id, Reply::Failed(Failure::Timeout));
     assert!(o.is_done());
     // The bounds of an operation.
     let many: Vec<Item> = (0..=256u32)
@@ -2585,10 +2586,50 @@ fn a_slow_device_of_many_receivers_is_done_all_the_same() {
 #[test]
 fn a_dead_device_is_found_dead_once_and_its_senders_are_left_alone() {
     // The review of c85c15f: 110,001 reads of the Sender's file in 70 s;
-    // and each Receiver of the device waited for in turn.
+    // and each Receiver of the device waited for in turn. (Twice the time
+    // of a call: it is asked once more.)
     for count in [1, 8, 40] {
         let (active, took, _, files) = slow_device(count, 1, true, None, Duration::from_millis(2));
-        assert_eq!((active, took, files), (0, secs(5), 1), "{count}");
+        assert_eq!((active, took), (0, secs(10)), "{count}");
+        assert!(files <= 2, "{files}");
+    }
+}
+
+#[test]
+fn one_lost_answer_does_not_leave_a_healthy_device_undone() {
+    // The review of c66b01f: the answer to the very first read of
+    // `/active` is lost, or the first three are, or the connection is
+    // refused once.
+    for (lost, failure) in [
+        (1, Failure::Timeout),
+        (3, Failure::Timeout),
+        (1, Failure::NoConnection),
+    ] {
+        let mut n = node();
+        let ids = n.receivers.clone();
+        let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
+        let mut left = lost;
+        let mut now = secs(1);
+        while !o.is_done() {
+            // All that can be out at once is out before one is answered.
+            let calls: Vec<Call> = std::iter::from_fn(|| o.poll(now)).collect();
+            if calls.is_empty() {
+                now = o.wake_at(now).unwrap_or(now);
+            }
+            for call in calls {
+                let lose = left > 0 && call.target.ends_with("/active");
+                let reply = if lose {
+                    left -= 1;
+                    Reply::Failed(failure)
+                } else {
+                    n.answer(&call, tai(now))
+                };
+                o.answer(now, call.id, reply);
+            }
+        }
+        let done = o.outcomes().filter(|(_, o)| o.is_shown()).count();
+        assert_eq!(done, 5, "{lost} {failure:?}");
+        assert!(now <= secs(2), "{now:?}");
     }
 }
 
@@ -2637,13 +2678,13 @@ fn sixteen_devices_have_a_place_and_the_silent_wait_beside() {
     assert!(take.report().all_done());
     assert!(hall.most <= 17, "{}", hall.most);
 
-    // None answers: 16 at once, 16 more each half second. Some time out
-    // before the 256 that may wait beside are there.
+    // None answers: 16 at once, 16 more each half second, until 256 wait
+    // beside the 16.
     let mut hall = Hall::new(400);
     let mut take = make(400);
     hall.run(&mut take, secs(1), None, &|_| None);
     assert_eq!(take.report().not_done.len(), 400);
-    assert!((160..=177).contains(&hall.most), "{}", hall.most);
+    assert!((272..=273).contains(&hall.most), "{}", hall.most);
     let at = |ms: u64| {
         let by = secs(1) + Duration::from_millis(ms);
         hall.first.values().filter(|t| **t <= by).count()

@@ -1596,6 +1596,20 @@ enum Phase {
     Done,
 }
 
+impl Phase {
+    /// The call to the device that is out for it.
+    fn call(&self) -> Option<CallId> {
+        match self {
+            Phase::Before(call)
+            | Phase::After { call, .. }
+            | Phase::Pending { call, .. }
+            | Phase::Switched { call, .. } => *call,
+            Phase::Sent { call, .. } => Some(*call),
+            Phase::Ready | Phase::Done => None,
+        }
+    }
+}
+
 /// Whether an item's change can be put back, by what its device last
 /// showed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1641,6 +1655,9 @@ struct Slot {
     active_read: Check,
     manifest_read: Check,
     again: u8,
+    /// It got no answer to its read of `/active`, and is asked for once
+    /// more from then on.
+    again_from: Option<Duration>,
 }
 
 /// One read before a request: when it was asked, and how long the answer
@@ -1702,6 +1719,9 @@ enum Identity {
 /// Senders (some 1,600 of them), and how many are looked at.
 const LIST_BYTES: usize = 64 * 1024;
 const MAX_LISTED: usize = 2_048;
+
+/// How long after a refused connection a device is asked once more.
+const ASK_AGAIN: Duration = Duration::from_millis(500);
 
 /// The least time between two reads of one Sender's transport file,
 /// whatever asks for it.
@@ -1919,6 +1939,8 @@ pub struct Operation {
     files: Vec<FileRead>,
     /// How long the device's last read before a request took.
     device_took: Duration,
+    /// One of its reads got no answer twice.
+    silent_twice: bool,
     /// Since when nothing has been heard of its calls.
     quiet_since: Duration,
     list_age: Option<Duration>,
@@ -2023,6 +2045,7 @@ impl Operation {
                 active_read: Check::default(),
                 manifest_read: Check::default(),
                 again: 0,
+                again_from: None,
             };
             if gone {
                 Self::finish(&mut slot, Outcome::OldSenderGone);
@@ -2057,6 +2080,7 @@ impl Operation {
             no_bulk: false,
             started: false,
             device_answers: None,
+            silent_twice: false,
             identity: Identity::NotAsked,
             files: vec![FileRead::default(); links.len()],
             device_took: Duration::ZERO,
@@ -2218,6 +2242,22 @@ impl Operation {
         }
     }
 
+    /// A device that has never said a word, was asked for one thing twice,
+    /// and has nothing asked of it still out is dead. It is not asked for
+    /// each of its other Receivers too: each would take as long.
+    fn give_up_if_dead(&mut self) {
+        let out = self.in_flight + self.identity_calls > 0;
+        if out || !self.silent_twice || self.device_answers == Some(true) {
+            return;
+        }
+        for slot in &mut self.slots {
+            if slot.phase == Phase::Before(None) && slot.changed.is_none() {
+                let (stage, failure) = (Stage::Before, Failure::Timeout);
+                Self::stop(slot, Outcome::NoAnswer { stage, failure });
+            }
+        }
+    }
+
     /// What the device says it is. `true` when this was that answer.
     fn told_who(&mut self, id: CallId, reply: &Reply) -> bool {
         #[derive(Deserialize)]
@@ -2365,7 +2405,7 @@ impl Operation {
             return None;
         }
         let file = &slot.manifest_read;
-        Some(match slot.manifest {
+        let from = match slot.manifest {
             // Its device answered before in this time.
             Manifest::Out(_) => (file.asked + file.took).saturating_sub(self.device_took),
             // To be asked for: `took` tells how long that will be, and no
@@ -2374,7 +2414,8 @@ impl Operation {
                 (self.file_from(slot) + file.took).saturating_sub(self.device_took)
             }
             _ => Duration::ZERO,
-        })
+        };
+        Some(from.max(slot.again_from.unwrap_or_default()))
     }
 
     /// Whether an item's file, if it was read, will still be good when an
@@ -2428,7 +2469,15 @@ impl Operation {
     fn free_reads(&self) -> usize {
         let places = self.config.parallel.max(1);
         let unsent = self.slots.iter().any(Slot::unsent);
-        let places = if unsent { (places - 1).max(1) } else { places };
+        // One that has not answered yet, and let one read go by: a single
+        // question at a time says whether it is there.
+        let places = match self.device_answers {
+            // (And none more once it was silent twice: what is still out
+            // tells.)
+            Some(false) if unsent => usize::from(!self.silent_twice),
+            _ if unsent => (places - 1).max(1),
+            _ => places,
+        };
         places.saturating_sub(self.in_flight)
     }
 
@@ -2865,8 +2914,10 @@ impl Operation {
     /// not make, or made and has had answered, is ignored.
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
         self.heard(now);
-        let of_a_sender = self.slots.iter().any(|s| s.manifest == Manifest::Out(id));
-        if !of_a_sender {
+        // (An answer to a call that is not out says nothing of the device.)
+        let of_the_device = self.slots.iter().any(|s| s.phase.call() == Some(id))
+            || matches!(self.identity, Identity::Node(c) | Identity::List(Some(c)) if c == id);
+        if of_the_device {
             let answered = !matches!(
                 reply,
                 Reply::Failed(Failure::NoConnection | Failure::Timeout)
@@ -2874,6 +2925,7 @@ impl Operation {
             self.device_answers = Some(answered || self.device_answers == Some(true));
         }
         if self.told_who(id, &reply) {
+            self.give_up_if_dead();
             return;
         }
         let limit = self.config.resource_bytes;
@@ -2941,18 +2993,22 @@ impl Operation {
                     }
                 }
                 Err(outcome) => {
-                    // A device that has never said a word is not asked
-                    // for each of its others too: each would take as
-                    // long.
-                    let dead = silent && self.device_answers != Some(true);
-                    Self::stop(slot, outcome.clone());
-                    if dead {
-                        for other in &mut self.slots {
-                            if other.phase == Phase::Before(None) && other.changed.is_none() {
-                                Self::stop(other, outcome.clone());
-                            }
-                        }
+                    // One lost answer is not a dead device: each read is
+                    // asked for once more.
+                    if silent && slot.changed.is_none() && slot.again_from.is_none() {
+                        let refused = outcome
+                            == Outcome::NoAnswer {
+                                stage: Stage::Before,
+                                failure: Failure::NoConnection,
+                            };
+                        let wait = if refused { ASK_AGAIN } else { Duration::ZERO };
+                        slot.again_from = Some(now + wait);
+                        slot.phase = Phase::Before(None);
+                        return;
                     }
+                    Self::stop(slot, outcome.clone());
+                    self.silent_twice |= silent;
+                    self.give_up_if_dead();
                     let slot = &mut self.slots[i];
                     Self::settle(slot);
                     return;
