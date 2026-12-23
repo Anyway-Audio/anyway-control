@@ -281,6 +281,8 @@ pub mod fine {
     pub const FORMAT_MISMATCH: u8 = 5;
     pub const NO_OUTPUT_DEVICE: u8 = 6;
     pub const NO_OUTPUTS: u8 = 7;
+    /// On, and not run: the device's limit is reached.
+    pub const HELD: u8 = 8;
 }
 
 /// A receiver's flag bits, in GetStates.
@@ -311,6 +313,8 @@ pub mod send_fine {
     pub const UNSUPPORTED: u8 = 9;
     pub const CONFLICT: u8 = 10;
     pub const NAME_CONFLICT: u8 = 11;
+    /// On, and not sent: the device's limit is reached.
+    pub const HELD: u8 = 12;
 }
 
 /// A send's flag bits, in GetSendStates.
@@ -329,6 +333,8 @@ pub mod error_halt {
     pub const SEND_FORMAT: u16 = 3;
     pub const SEND_CONFLICT: u16 = 4;
     pub const SEND_NAME: u16 = 5;
+    /// A receiver or a send that is on and held over the device's limit.
+    pub const HELD: u16 = 6;
 }
 
 /// Device state codes, in GetDeviceStates and the device manager's
@@ -516,6 +522,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("format_mismatch", b(fine::FORMAT_MISMATCH)),
                 ("no_output_device", b(fine::NO_OUTPUT_DEVICE)),
                 ("no_outputs", b(fine::NO_OUTPUTS)),
+                ("held", b(fine::HELD)),
             ],
         ),
         (
@@ -548,6 +555,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("unsupported", b(send_fine::UNSUPPORTED)),
                 ("conflict", b(send_fine::CONFLICT)),
                 ("name_conflict", b(send_fine::NAME_CONFLICT)),
+                ("held", b(send_fine::HELD)),
             ],
         ),
         (
@@ -568,6 +576,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("send_format", s(error_halt::SEND_FORMAT)),
                 ("send_conflict", s(error_halt::SEND_CONFLICT)),
                 ("send_name", s(error_halt::SEND_NAME)),
+                ("held", s(error_halt::HELD)),
             ],
         ),
         (
