@@ -847,6 +847,215 @@ fn a_call_that_fails_mid_registration_is_made_again_at_the_next_registry() {
     assert_eq!(calls, want);
 }
 
+/// Two registries: the first restarts (503) and is well again, then the one
+/// in use goes away. The first is asked again, and waited for if it fails.
+#[test]
+fn when_the_registry_in_use_goes_away_the_ones_that_failed_before_are_asked_again() {
+    for well in [true, false] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        drive(&mut r, secs(0), ok);
+        let failed = |c: &Call| match c.registry.as_str() {
+            "a" => Answer::Status(503),
+            _ => ok(c),
+        };
+        assert_eq!(drive(&mut r, secs(5), failed), ["HB@a", "HB@b"]);
+        assert!(r.is_registered());
+        r.take_events();
+        r.set_registries(vec![reg("a", 10)]);
+        assert!(!r.is_registered());
+        if well {
+            assert_eq!(drive(&mut r, secs(6), ok), ["HB@a"]);
+            assert!(r.is_registered());
+            continue;
+        }
+        assert_eq!(drive(&mut r, secs(6), failed), ["HB@a"]);
+        let events = r.take_events();
+        let waits = |e: &Event| matches!(e, Event::AllFailed(w) if *w <= BACKOFF_FIRST);
+        assert!(events.iter().any(waits), "{events:?}");
+        assert_eq!(drive(&mut r, secs(7), ok), ["HB@a"]);
+        assert!(r.is_registered());
+    }
+}
+
+/// All failed, and a long wait has begun: one that comes back, or a new one,
+/// has not failed, and is asked at the next poll.
+#[test]
+fn a_registry_that_comes_to_the_list_does_not_wait_for_those_that_failed() {
+    for name in ["b", "c"] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        let dead = |_: &Call| Answer::Failed;
+        let mut now = secs(0);
+        for _ in 0..8 {
+            drive(&mut r, now, dead);
+            now = r.wake_at().unwrap();
+        }
+        drive(&mut r, now, dead);
+        r.set_registries(vec![reg("a", 10)]);
+        assert!(r.wake_at().unwrap() > now + BACKOFF_MAX / 4);
+        assert!(r.poll(now).is_none(), "nothing new: the wait goes on");
+        r.set_registries(vec![reg("a", 10), reg(name, 20)]);
+        let calls = drive(&mut r, now, ok);
+        assert!(calls[0].ends_with(&format!("@{name}")), "{calls:?}");
+        assert!(r.is_registered());
+    }
+}
+
+/// What a registry of the model holds.
+#[derive(Default)]
+struct Held {
+    node: bool,
+    children: std::collections::BTreeSet<String>,
+}
+
+impl Held {
+    fn answer(&mut self, c: &Call) -> Answer {
+        let id = c.path.rsplit('/').next().unwrap().to_string();
+        if c.path.contains("/health/") {
+            return Answer::Status(if self.node { 200 } else { 404 });
+        }
+        if c.method == "DELETE" {
+            if c.path.contains("/nodes/") {
+                self.node = false;
+                self.children.clear();
+            } else {
+                self.children.remove(&id);
+            }
+            return Answer::Status(204);
+        }
+        let body: Value = serde_json::from_slice(c.body.as_ref().unwrap()).unwrap();
+        let id = body["data"]["id"].as_str().unwrap().to_string();
+        let held = if body["type"] == "node" {
+            std::mem::replace(&mut self.node, true)
+        } else {
+            !self.children.insert(id)
+        };
+        Answer::Status(if held { 200 } else { 201 })
+    }
+}
+
+/// Registries come and go in any order: listed or not, answering or not,
+/// forgetting what they held, also while a call is out. Whenever one that is
+/// listed has answered for as long as the longest wait, the Node is
+/// registered with one, and, where the registries share what they hold (a
+/// cluster, for which IS-04 has a heartbeat first at the next), all of it is
+/// there. Of single ones only the Node is asked: one that got half of it
+/// before says 200 to the heartbeat, until it drops that by itself.
+#[test]
+fn with_a_registry_that_answers_the_node_is_registered_in_the_end() {
+    const NAMES: [&str; 3] = ["a", "b", "c"];
+    let mut seen = [0u32; 2];
+    for seed in 1..=600u64 {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut roll = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let (mut r, all) = registrar();
+        r.set_seed(seed);
+        // Each its own store, or all the first.
+        let single = seed % 2 == 0;
+        let store = |i: usize| if single { i } else { 0 };
+        let mut held: [Held; 3] = Default::default();
+        let (mut listed, mut up) = ([false; 3], [false; 3]);
+        let mut now = secs(0);
+        let list = |r: &mut Registrar, listed: &[bool; 3]| {
+            let all = (0..3).filter(|&i| listed[i]);
+            r.set_registries(all.map(|i| reg(NAMES[i], i as u32)).collect());
+        };
+        let at = |c: &Call| NAMES.iter().position(|n| *n == c.registry).unwrap();
+        for _ in 0..12 {
+            for _ in 0..roll(12) {
+                let i = roll(3) as usize;
+                match roll(4) {
+                    0 | 1 => {
+                        listed[i] = !listed[i];
+                        list(&mut r, &listed);
+                    }
+                    2 => up[i] = !up[i],
+                    // Started again, empty.
+                    _ => held[store(i)] = Held::default(),
+                }
+                // Some calls, perhaps none, and time.
+                for _ in 0..roll(12) {
+                    let Some(c) = r.poll(now) else { break };
+                    if roll(6) == 0 {
+                        // The list changes with the call out.
+                        let i = roll(3) as usize;
+                        listed[i] = !listed[i];
+                        list(&mut r, &listed);
+                    }
+                    let i = at(&c);
+                    let a = if up[i] {
+                        held[store(i)].answer(&c)
+                    } else {
+                        Answer::Failed
+                    };
+                    r.answer(now, a);
+                }
+                now += Duration::from_millis(roll(4_000));
+                // One that has come back to the list since it last failed is
+                // asked at the next poll.
+                if roll(4) == 0 && !r.is_registered() {
+                    let i = roll(3) as usize;
+                    listed[i] = false;
+                    list(&mut r, &listed);
+                    (listed[i], up[i]) = (true, true);
+                    list(&mut r, &listed);
+                    let mut asked = false;
+                    for _ in 0..4 {
+                        let Some(c) = r.poll(now) else { break };
+                        asked |= at(&c) == i;
+                        let i = at(&c);
+                        let a = if up[i] {
+                            held[store(i)].answer(&c)
+                        } else {
+                            Answer::Failed
+                        };
+                        r.answer(now, a);
+                    }
+                    assert!(asked || r.is_registered(), "seed {seed}: {i} not asked");
+                }
+            }
+            // From here on nothing changes. The longest wait, and the
+            // heartbeats after it.
+            let end = now + BACKOFF_MAX + 3 * DEFAULT_HEARTBEAT;
+            let mut calls = 0;
+            while now < end {
+                while let Some(c) = r.poll(now) {
+                    let i = at(&c);
+                    let a = if up[i] {
+                        held[store(i)].answer(&c)
+                    } else {
+                        Answer::Failed
+                    };
+                    r.answer(now, a);
+                    calls += 1;
+                    assert!(calls < 5_000, "seed {seed}: a loop");
+                }
+                now += Duration::from_millis(250);
+            }
+            let well = (0..3).any(|i| listed[i] && up[i]);
+            assert_eq!(r.is_registered(), well, "seed {seed}");
+            seen[usize::from(well)] += 1;
+            if well {
+                let i = NAMES
+                    .iter()
+                    .position(|n| *n == r.registry().unwrap().name)
+                    .unwrap();
+                assert!(up[i] && listed[i] && held[store(i)].node, "seed {seed}");
+                if !single {
+                    assert_eq!(held[0].children.len(), all.len() - 1, "seed {seed}");
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 1_000), "{seen:?}");
+}
+
 #[test]
 fn when_every_registry_fails_it_backs_off_exponentially() {
     /// The waits of nine rounds of failure, from a seed (or the default).
