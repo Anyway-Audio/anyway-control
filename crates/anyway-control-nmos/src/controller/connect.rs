@@ -1689,6 +1689,10 @@ impl fmt::Display for Outcome {
                                 write!(f, " (another device, {})", is.device)?;
                             } else {
                                 match (&was.manifest, &is.manifest) {
+                                    (Some(was), Some(is)) if was.addr() == is.addr() => {
+                                        let file = is.target();
+                                        write!(f, " (with another transport file, {file})")?;
+                                    }
                                     (Some(was), Some(is)) if was.addr().addr == is.addr().addr => {
                                         write!(f, " ({})", OtherWay(was.addr(), is.addr()))?;
                                     }

@@ -1094,23 +1094,32 @@ fn another_way_to_the_same_address_is_not_called_another_address() {
         .to_string();
         assert!(said.ends_with(&format!("({words})")), "{said}");
     }
-    // A Sender's transport file too.
-    let by = |via| {
+    // A Sender's transport file too, and another file at the same place.
+    let file = |via, name: &str| {
         let from = At {
             addr: "192.0.2.5:80".parse().unwrap(),
             via,
         };
-        let link = link::check("http://192.0.2.44/sdp/mic1", Scheme::Http, from).unwrap();
+        let href = format!("http://192.0.2.44/sdp/{name}");
+        let link = link::check(&href, Scheme::Http, from).unwrap();
         let mut s = saw();
         s.manifest = Some(link::admit(link, &all).unwrap());
         s
     };
-    let said = changed(&by(heard(2, "192.0.2.6")), Some(&by(heard(3, "192.0.2.7"))));
-    let said = said.to_string();
-    assert!(
-        said.ends_with("(through another network card, 192.0.2.7)"),
-        "{said}"
-    );
+    let (one, other) = (heard(2, "192.0.2.6"), heard(3, "192.0.2.7"));
+    for (now, words) in [
+        (
+            file(other, "mic1"),
+            "(through another network card, 192.0.2.7)",
+        ),
+        (
+            file(one, "mic2"),
+            "(with another transport file, /sdp/mic2)",
+        ),
+    ] {
+        let said = changed(&file(one, "mic1"), Some(&now)).to_string();
+        assert!(said.ends_with(words), "{said}");
+    }
 }
 
 #[test]
