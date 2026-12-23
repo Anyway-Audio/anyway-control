@@ -22,7 +22,9 @@ use anyway_control_nmos::controller::sources::{Found, Limits, NotUsed, Sources, 
 use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::{TaiTime, Uuid};
-use anyway_control_nmos_net::controller::browse::{self, Choices, Door, LetIn, Look, TakenForOne};
+use anyway_control_nmos_net::controller::browse::{
+    self, Choices, Dns, Door, LetIn, Look, TakenForOne,
+};
 use anyway_control_nmos_net::controller::client::Network;
 use anyway_control_nmos_net::controller::order::{Ordered, Place};
 use anyway_control_nmos_net::controller::reader::Reader;
@@ -260,7 +262,10 @@ impl Session {
                 let mut dns = DnsBrowseConfig::default();
                 dns.servers = (!args.dns_server.is_empty()).then(|| args.dns_server.clone());
                 dns.domains = (!args.dns_domain.is_empty()).then(|| args.dns_domain.clone());
-                dns
+                Dns {
+                    config: dns,
+                    strict: !args.dns_registry_first(),
+                }
             });
             let started = Look::start(&mdns, dns, &door, reader, admits);
             let started = started.map_err(|e| e.to_string())?;

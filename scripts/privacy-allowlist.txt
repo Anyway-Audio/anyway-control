@@ -206,8 +206,8 @@ match fe80::5%3 crates/anyway-control-nmos/src/controller/link.rs 2 -- synthetic
 match fe80::9 crates/anyway-control-nmos/src/controller/link.rs 4 -- synthetic link-local address in the tests of the controller's link rules (the range and the zone are what is tested)
 match fe80::9%3 crates/anyway-control-nmos/src/controller/link.rs 1 -- synthetic link-local address in the tests of the controller's link rules (the range and the zone are what is tested)
 match fe80::9%4 crates/anyway-control-nmos/src/controller/link.rs 1 -- synthetic link-local address in the tests of the controller's link rules (the range and the zone are what is tested)
-match look-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 6 -- synthetic host name of a driver in the loopback multicast DNS tests
-match site-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 3 -- synthetic host name of a driver in the loopback multicast DNS tests
+match look-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 7 -- synthetic host name of a driver in the loopback multicast DNS tests
+match site-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 4 -- synthetic host name of a driver in the loopback multicast DNS tests
 match one-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match two-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match three-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests

@@ -76,6 +76,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyway-conformance"
+version = "0.1.0-beta.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f331a6ee00feb7dd91479c212c782b5b064d2f08d47f5e8c32969dcbe0e9e7a0"
+dependencies = [
+ "toml",
+]
+
+[[package]]
 name = "anyway-control-cli"
 version = "0.1.0-beta.11"
 dependencies = [
@@ -269,6 +278,7 @@ dependencies = [
 name = "anyway-nmos-control"
 version = "0.1.0-beta.11"
 dependencies = [
+ "anyway-conformance",
  "anyway-control-nmos",
  "anyway-control-nmos-net",
  "anyway-dns",

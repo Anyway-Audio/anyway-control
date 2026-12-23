@@ -189,9 +189,34 @@ impl Default for Door {
     }
 }
 
+/// How the DNS servers are asked for registries, and what they count for.
+#[derive(Clone, Debug, Default)]
+pub struct Dns {
+    /// Which servers, about which domains.
+    pub config: DnsBrowseConfig,
+    /// IS-04 v1.3 to the letter ("Discovery", "Unicast vs. Multicast
+    /// DNS-SD"): one order of priority for all that are found, and no browse
+    /// by multicast once a server has named one, whether it responds or not.
+    /// Then anybody on the network can take a site's own registry away, by
+    /// announcing one of priority 0, whenever multicast is browsed; and a
+    /// forgotten record leaves the site without one.
+    pub strict: bool,
+}
+
+impl From<DnsBrowseConfig> for Dns {
+    fn from(config: DnsBrowseConfig) -> Dns {
+        Dns {
+            config,
+            strict: false,
+        }
+    }
+}
+
 /// What one search knows.
 #[derive(Default)]
 struct Doorway {
+    /// [`Dns::strict`].
+    strict: bool,
     known: Registries,
     config: DnsBrowseConfig,
     /// Those that a person named: in whatever network, that person's word
@@ -245,6 +270,8 @@ impl Doorway {
             by_dns: false,
         });
         let found = self.known.list(now).into_iter().filter_map(|mut f| {
+            // (Strictly by its priority alone.)
+            f.by_dns &= !self.strict;
             match self.registries.which(now, f.addr.addr) {
                 Which::One(lead) => f.addr.via = lead.via(),
                 Which::Asks => f.not_used = Some(NotUsed::OtherCard),
@@ -474,6 +501,7 @@ struct Search {
     mdns: Mdns,
     admits: Admits,
     with_dns: bool,
+    strict: bool,
     door: Arc<Ordered<Doorway>>,
     by_dns: Option<DnsBrowse>,
     by_multicast: Option<BrowseHandle>,
@@ -489,15 +517,17 @@ impl Search {
     fn new(
         kind: &'static str,
         mdns: &Mdns,
-        dns: Option<DnsBrowseConfig>,
+        dns: Option<Dns>,
         door: &Door,
         admits: Admits,
     ) -> Search {
         let with_dns = dns.is_some();
+        let Dns { config, strict } = dns.unwrap_or_default();
         let way = Arc::new(Ordered::new(
             Place::Rules,
             Doorway {
-                config: dns.unwrap_or_default(),
+                config,
+                strict,
                 ..Doorway::default()
             },
         ));
@@ -507,6 +537,7 @@ impl Search {
             mdns: mdns.clone(),
             admits,
             with_dns,
+            strict,
             door: way,
             by_dns: None,
             by_multicast: None,
@@ -708,9 +739,19 @@ impl Search {
         }
     }
 
+    /// Whether a DNS server names a registry, of whatever use it is.
+    fn is_answered(&self) -> bool {
+        let domains = self.by_dns.as_ref().map(|b| b.state().domains);
+        let has = |s: &DomainState| matches!(s, DomainState::Has(_) | DomainState::Incomplete(_));
+        domains.unwrap_or_default().iter().any(|(_, s)| has(s))
+    }
+
     /// Whether multicast is to be asked: no registry that a DNS server names
     /// answers, and the servers have said what they have to say.
     fn wants_multicast(&self, now: Duration, live: &dyn Fn(SocketAddr) -> bool) -> bool {
+        if self.with_dns && self.strict && self.is_answered() {
+            return false;
+        }
         // (Where two cards have the address that a DNS server names, that server
         // may be the hotel's: what is announced there is wanted, too, until
         // one is in use.)
@@ -946,7 +987,7 @@ impl Look {
     /// The driver has stopped.
     pub fn start(
         mdns: &Mdns,
-        dns: Option<DnsBrowseConfig>,
+        dns: Option<Dns>,
         door: &Door,
         reader: Reader,
         admits: Admits,
@@ -1193,7 +1234,7 @@ impl ToRegister {
     /// The driver has stopped.
     pub fn start(
         mdns: &Mdns,
-        dns: Option<DnsBrowseConfig>,
+        dns: Option<Dns>,
         door: &Door,
         admits: Admits,
         live: impl Fn(SocketAddr) -> bool + Send + 'static,
@@ -1515,6 +1556,30 @@ mod tests {
             }
             println!("1,000 calls: {:?}", from.elapsed());
         }
+    }
+
+    #[test]
+    fn strictly_the_priority_alone_decides() {
+        let mut way = Doorway::default();
+        for (n, by, priority) in [(1, Way::DnsServer(at(53)), 20), (2, Way::Multicast, 10)] {
+            let said = Announcement {
+                label: String::new(),
+                addresses: vec![SocketAddr::from(([10, 0, 0, n], 80))],
+                offer: Offer {
+                    priority,
+                    not_used: None,
+                },
+            };
+            way.known.found(Duration::ZERO, &n.to_string(), by, said);
+        }
+        let mut first = |strict| {
+            way.strict = strict;
+            to_register(way.listed_now(Duration::ZERO), 1)[0]
+                .name
+                .clone()
+        };
+        assert_eq!(first(false), "10.0.0.1:80");
+        assert_eq!(first(true), "10.0.0.2:80");
     }
 
     #[test]

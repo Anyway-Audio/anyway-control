@@ -102,7 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mdns = Mdns::start(browse::config())?;
         let to = ToRegister::start(
             &mdns,
-            Some(DnsBrowseConfig::default()),
+            Some(DnsBrowseConfig::default().into()),
             &door,
             Arc::new(|_| true),
             {

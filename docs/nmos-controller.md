@@ -21,6 +21,7 @@ With no command it reads commands, one on each line.
 | `--interface ADDR` | look on the interface with this address only | all |
 | `--allow PREFIX` | call devices on this prefix too (repeatable) | the local subnets |
 | `--card CARD` | go by this network card alone: its name as the system shows it, or its own address | all |
+| `--conformance SPEC` | `strict`: IS-04's rules to the letter, below | `anyway` |
 | `--no-local-subnets` | call the `--allow` prefixes and `--registry` only: nothing in this computer's subnets, and no registry because a DNS server names it | off |
 | `--this-machine` | call this computer too | off: a registry's link never leads to a program here |
 | `--wait SECONDS` | how long a command waits for the list | 15 |
@@ -94,10 +95,14 @@ The program ends with 0 only when everything asked for is done.
 **The DNS server first.** The DNS servers this computer is set up with are
 asked for `_nmos-query._tcp` in its search domains. When they say that there
 is none, or nothing within 2 s, registries are looked for by multicast.
-While a registry that they name answers, no other is looked for. In one thing
+While a registry that they name answers, no other is looked for. In two things
 this departs from IS-04: when the one they name does not respond, multicast
 is asked all the same, or a forgotten DNS record would leave a site without
-its registry. With no search domain nothing is asked.
+its registry. And what the DNS server names comes before what announces
+itself, whatever the priorities: anyone in the room can announce a registry
+of priority 0, and nobody there may take the site's own away. With
+`--conformance strict` both are as IS-04 has them. With no search domain
+nothing is asked.
 
 **Where it may be.** A registry that the DNS server names is read at an
 address of a private network in any subnet (10/8, 172.16/12, 192.168/16,
