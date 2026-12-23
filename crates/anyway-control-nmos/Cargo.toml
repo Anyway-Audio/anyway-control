@@ -3,8 +3,8 @@ name = "anyway-control-nmos"
 description = "The AMWA NMOS data model with no I/O: IS-04 v1.3 resources (node, device, source, flow, sender, receiver) as their JSON, TAI version strings, name-based IDs, IS-05 v1.1 and v1.2 staged and active parameters for RTP with immediate, scheduled and bulk activation as a clock-free state machine, BCP-002-01 and BCP-002-02 tags, IS-08 audio channel mapping (a Device's API and a controller's side), and IS-09 system parameters (served and read)."
 edition.workspace = true
 rust-version.workspace = true
-# The code is AGPL-3.0-or-later; schemas/ holds AMWA's IS-04 JSON schemas,
-# unchanged, which are Apache-2.0 (their LICENSE and NOTICE are beside them).
+# The code is AGPL-3.0-or-later; schemas/ holds AMWA's IS-04 JSON schemas and
+# MS-05-02 models, unchanged, which are Apache-2.0 (their LICENSE and NOTICE are beside them).
 license = "AGPL-3.0-or-later AND Apache-2.0"
 version.workspace = true
 repository.workspace = true
@@ -20,7 +20,8 @@ exclude = ["tests"]
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+# raw_value: a resource is kept as the text it came in, never as a tree.
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 # Name-based (version 5) UUIDs, RFC 9562 section 5.5.
 sha1 = { version = "0.11", default-features = false }
 
@@ -29,11 +30,30 @@ sha1 = { version = "0.11", default-features = false }
 # Rust, MIT OR Apache-2.0.
 boon = { version = "0.6.1", optional = true }
 
+# Module ncp::net (feature is12-net) only: the WebSocket sessions.
+# Anyway Base's HTTP: the request read, refusals, writes under a time.
+anyway-http = { version = "0.1.0-beta.11", features = ["tokio"], optional = true }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "rt", "sync", "time"], optional = true }
+# The WebSocket protocol, handshake only: no client connect, no TLS. MIT.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
+# send and next on the WebSocket stream.
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"], optional = true }
+
 [features]
 default = []
 # Module registry: the IS-04 Registration API and Query API with no I/O,
 # and the AMWA IS-04 schemas of v1.0 to v1.3 compiled in.
 registry = ["dep:boon", "serde_json/raw_value"]
+# Module ncp: IS-12 (the NMOS Control Protocol) and the BCP-008 status
+# monitors with no I/O, and the AMWA class and datatype descriptors
+# compiled in.
+is12 = []
+# Module ncp::net: the sessions over WebSocket, with tokio. The one part of
+# this crate that does I/O; no other feature turns it on.
+is12-net = ["is12", "dep:anyway-http", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+# Module controller: the controller's side with no I/O (the mirror of a
+# registry or a Node, and what follows it).
+controller = []
 
 [dev-dependencies]
 # A JSON Schema validator (draft-04 to 2020-12) in Rust, MIT OR Apache-2.0:
@@ -43,6 +63,8 @@ boon = "0.6.1"
 # Runs the multicast pattern this crate advertises, to check it admits
 # what the hand-written check admits (tests/multicast_pattern.rs).
 regex = "1.13.2"
+# The sessions' test and example (feature is12-net).
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util", "time"] }
 
 [[test]]
 name = "registry"
@@ -51,6 +73,38 @@ required-features = ["registry"]
 [[test]]
 name = "registry_memory"
 required-features = ["registry"]
+
+[[test]]
+name = "ncp"
+required-features = ["is12"]
+
+[[test]]
+name = "ncp_loopback"
+required-features = ["is12-net"]
+
+[[test]]
+name = "ncp_memory"
+required-features = ["is12-net"]
+
+[[example]]
+name = "ncp_device"
+required-features = ["is12-net"]
+
+[[test]]
+name = "mirror"
+required-features = ["controller", "registry"]
+
+[[test]]
+name = "connect"
+required-features = ["controller"]
+
+[[test]]
+name = "mirror_memory"
+required-features = ["controller"]
+
+[[test]]
+name = "connect_memory"
+required-features = ["controller"]
 
 # As the other published crates.
 [package.metadata.docs.rs]

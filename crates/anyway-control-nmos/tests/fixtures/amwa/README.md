@@ -12,6 +12,7 @@ the Apache License 2.0 (each folder's `LICENSE`), with each repository's
 | `is-08-v1.0.1` | <https://github.com/AMWA-TV/is-08> | `v1.0.1` |
 | `is-09-v1.0.0` | <https://github.com/AMWA-TV/is-09> | `v1.0.0` |
 | `bcp-004-01-v1.0.0` | <https://github.com/AMWA-TV/bcp-004-01> | `v1.0.0` |
+| `is-12-v1.0.1` | <https://github.com/AMWA-TV/is-12> | `v1.0.1` |
 
 `schemas/` holds the repository's `APIs/schemas/` unchanged. The IS-04
 schemas are not here: they are part of the crate, in its `schemas/` folder

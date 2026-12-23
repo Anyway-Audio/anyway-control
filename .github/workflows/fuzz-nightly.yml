@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [ocp1_pdu, ocp1_value, device_session, controller_session, web_head, web_connection, stored_data, discovery, json, http_head, registry_query, registry_rql, registration, channel_mapping, channel_map_device]
+        target: [ocp1_pdu, ocp1_value, device_session, controller_session, web_head, web_connection, stored_data, discovery, json, http_head, registry_query, registry_rql, registration, ncp_message, channel_mapping, channel_map_device]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

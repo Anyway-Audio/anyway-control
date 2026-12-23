@@ -9,13 +9,71 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
+
+The nine crates on crates.io move to `0.1.0-beta.11` together, each requiring the others at exactly that version. `anyway-dns`, `anyway-http` and `anyway-trust`, crates of Anyway Base, are now required at `0.1.0-beta.11`.
+
+### What breaks, and what to change
+
+Nothing in the nine crates on crates.io: code that builds with `0.1.0-beta.10` builds with this release unchanged. `scripts/semver-report.sh` finds no breaking change against the last published version in any of them, and it now checks `anyway-control-nmos` with its feature `registry` on as well as with the defaults.
+
+One break, in a crate that is not on crates.io:
+
+1. `anyway-control-nmos-net`, **Breaking:** `announce::start` takes a new last argument, `system: bool`, whether to advertise a System API (`_nmos-system._tcp`). **Change:** pass `false` to advertise what you did before.
+
+### New
+
+In plain words:
+
+- **IS-12 and BCP-008:** a device can be watched. Each Receiver and Sender has a status monitor, and a controller reads it over IS-12. What a device does not measure is never shown as healthy.
+- **IS-08:** a device's audio channel map, which input channel feeds which output channel, can be read and changed through the Channel Mapping API, with every constraint checked.
+- **IS-09:** a program can serve its system settings (`/global`), and a device can read them at start.
+- **Taking other makers' devices:** the controller's side of NMOS exists as a library with no I/O: a mirror of what a registry or a Node holds, the IS-05 client, and `Take`, which changes many Receivers at once and says what was done. There is no network client in this release; a program brings its own.
+
+Each, in full:
+
+- **Added: IS-12 and BCP-008 status monitoring** (docs/design/nmos-is12.md). `anyway-control-nmos`, feature `is12`: module `ncp`, the MS-05-02 device model with a monitor for each Receiver (BCP-008-01) and Sender (BCP-008-02), and the IS-12 messages, with no I/O. What a program does not measure is never shown as healthy. Feature `is12-net`, the one part of the crate that does I/O (tokio): the WebSocket sessions, mounted on a program's own listener. A session may only read unless the program lets it do more. What waits for the sessions has a limit for each and one for all together (`ncp::net::Options`): at most 28.0 MB with the default limits, worked out from them, and 16.7 MB measured with everything full.
+- **Added** (`anyway-control-nmos`, feature `controller`): `controller::connect`, the IS-05 client with no I/O, and `controller::take::Take`. An `Operation` changes Receivers or Senders of one device: it reads each `/active`, sends one `PATCH` or one bulk request (at once, at a TAI time, or staged only), and reads the device's own `/active` again; a Receiver is `Active` only when that shows what was asked. Refused (with the status and the device's words, cleaned and cut), no answer, "accepted, not done" and "changed since it was held" are each said for each Receiver. `undo` puts back what was active before. `Take` groups held changes by device and reports how many of how many were done, those not done first, and how old the list was that was decided on when that is 10 s or more. Nothing is called before `poll`. A Receiver's change that names a Sender carries that Sender as a person saw it (`connect::Shown`: ID, label, Device, and where its transport file is): it stops, unsent, as "Changed meanwhile: was X, is now Y" when the Sender is no longer that, or when its transport file, read again at that moment, names another stream. "Active" is said only when the legs the device shows are the stream's groups, ports and sources. Undo is held to what each device last showed, puts nothing back blind (`Undo::unread`), leaves what another controller set (`Undo::left`), and names a pending scheduled change, which `When::Cancel` cancels. A scheduled change is not sent once its time has passed. Links are called only through the caller's peer filter (`link::PeerFilter`, `link::Admitted`).
+- **Added** (`anyway-control-nmos`, feature `controller`): `controller::mirror::Mirror`, a copy of what one registry's Query API or one Node's Node API holds, with no I/O. By subscriptions (one for each kind; the first Grain is the sync and has a bound of its own, 16 MiB) or, where there are none or the Grains are too large, by polling: an ask for what changed every 5 s, and a full walk for what is gone at an interval that grows with what a walk cost. It says when it is stale, why, and since when, keeps what it held, and syncs again after a backoff. After a loss, the same registry (by its Grains' `source_id`) is believed at once; with another, or one that cannot be told, what the new sync does not hold is kept for 30 s, not confirmed, so a registry that restarts does not empty the screen, and a link that flaps cannot keep a ghost. `Config::small()` for a small device, with `Mirror::set_pinned` for what the device itself uses (taken over the budget up to a byte cap of its own, read by ID at once and before every full walk), and one first Grain in memory at a time. `Mirror::as_of` says how old what is held may be; a walk has one deadline; a copy whose update was not taken is marked `Entry::outdated` and is not confirmed. What a walk of a polled registry does not hold waits 30 s before it goes; a full mirror syncs again when there is room; devices registered at v1.0 to v1.2 are asked for (`query.downgrade`). Bounded against the source: resources and bytes held (what is over is left out and counted), one resource too large is passed over and counted without losing the rest, pages in a walk, changes held for the caller. A resource is kept as its text: 2,400 Receivers cost 1.19 bytes of memory for a byte held (measured). `controller::link` reads every link a source gives: an address literal only, no userinfo, no loopback unless the source is on loopback, and a `ws_href` only at its registry's address; no `Link` header is followed. The bound is on memory: `Config::most_memory`, 69.4 MiB (3.4 MiB small) whatever a registry sends; 1,024 devices of 34 resources take 20.4 MiB, 24.7 MiB while they are first read. A polled registry is asked for a subscription again after an hour.
+- **Added** (`anyway-control-nmos`): `Verdict::only_packet_time_unknown` names the one doubt that reading the stream's SDP settles, and `StreamParams::set_packet_times` takes what the SDP says.
 - **Added: NMOS IS-08 and IS-09's server** (`anyway-control-nmos`; docs/design/plans/nmos-is08-is09.md).
   - `is08`: the audio channel map of a device (`Io`, `Action`, every constraint checked), the Channel Mapping API v1.0 as a request handler (`ChannelMapping`, `MapFace`), and a controller's side with no I/O (`is08::client`). `api::Api::set_other_apis` lists it under `/x-nmos/`. A platform whose Input got another identifier while it stayed the same can still take the old one (`MapFace::renamed`).
   - `is09::handle` serves a System API's `/global`; `is09::Reader` reads one at start, the next if it fails.
   - `anyway-nmos-registry --system FILE` serves a System API beside the registry, advertised as `_nmos-system._tcp` with `--announce`. `registry::Config` has a field `system`. **Breaking** (`anyway-control-nmos-net`, not published): `announce::start` takes whether to advertise one.
   - `registration::Registrar`: a call is given up after 5 s at most, however long the heartbeat interval, and a registry that forgets the Node under a longer interval is sent heartbeats every 5 s again. `registration::Registry::from_txt`: the first of a repeated TXT key counts (RFC 6763).
+
+### Changed
+
+- Anyway Base `0.1.0-beta.11` (`anyway-dns`, `anyway-http`, `anyway-trust`), required on purpose, not by the range that admitted it.
+- Docs: the share of the session table that one IPv6 /64 gets (three quarters of `Limits::max_sessions`, growing with it) and what a site with every controller in one /64 sets to have all of it. No change in behaviour.
+
+### NMOS: what can be used in this release
+
+- From crates.io, `anyway-control-nmos` `0.1.0-beta.11`: what `0.1.0-beta.10` had, and, by features, `is12` (the device model and the IS-12 messages, with no I/O), `is12-net` (the WebSocket sessions, which need tokio and `anyway-http`; `anyway-control-nmos` without this feature pulls in no tokio), `controller` (the mirror, `connect` and `take`, with no I/O), and, with no feature needed, `is08` and `is09`.
+- Not on crates.io, so only from a checkout of this repository at the tag `v0.1.0-beta.11`: `anyway-control-nmos-net` and the program `anyway-nmos-registry` (now with `--system FILE`).
+- Tested against the AMWA NMOS Testing Tool and on loopback only, as the design notes record (docs/design/nmos-is12.md): the controller's side (the mirror, `connect`, `take`), IS-08, IS-09 and IS-12 have not yet been run against another maker's device or controller.
+- Not in this release: a network client for the controller's side (a program wires the mirror, `connect` and `take` to its own HTTP and WebSocket), IS-10, and IS-04 and IS-05 for a device of `anyway-control-face` out of the box.
+
+### For contributors
+
+- `scripts/semver-report.sh` also checks `anyway-control-nmos` with the feature `registry`.
+- Fuzz targets `ncp_message`, `channel_mapping` and `channel_map_device`, in CI and the nightly run.
+- `scripts/privacy-allowlist.txt` has entries for the synthetic link-local addresses of the controller's link tests.
+
+## 0.1.0-beta.10 (2026-12-22), the NMOS registry's memory
+
+Only `anyway-control-nmos` changes; the nine crates on crates.io move to `0.1.0-beta.10` together, each requiring the others at exactly that version. Nothing breaks: code that builds with `0.1.0-beta.9` builds with this release unchanged (`scripts/semver-report.sh` finds no breaking change in any crate). Anyone who runs the registry (`anyway-control-nmos` with feature `registry`, or the program `anyway-nmos-registry`, which is not on crates.io) should move to this release: `0.1.0-beta.8` and `0.1.0-beta.9` have the fault below.
+
+### Security
+
 - **Security** (`anyway-control-nmos`, feature `registry`, on crates.io in `0.1.0-beta.8` and `0.1.0-beta.9`; the program `anyway-nmos-registry`): the registry counted a resource as its JSON text, but holds it as values, which can take a hundred times as much. A Node of 211 kB with an attribute of its own made of many small objects was accepted and took 20.4 MB, so the limit of 64 MiB for all resources stood for about 6 GB (calculated from that one). Any peer that may register could do it. What is held is now counted as well (`Registry::held_bytes`), with a limit for all resources (`Config::max_held_bytes`, 512 MiB, past it 503) and for one (`Config::max_resource_held_bytes`, 4 MiB, past it 413). The limits on the text stay as they were. Ordinary resources are counted at 4.9 times their text (a Device) to 12.6 (a Receiver with BCP-004-01 Constraint Sets), so a store of resources above about 8 times is now full before it reaches 64 MiB of text. 1,500 Nodes with 51,000 resources in all are counted at 364 MB and take 325 MB, and none is refused; a Receiver of 250 kB, nearly all Constraint Sets, is still taken. The changes waiting in a subscription are held as text, as they were counted, and a list or a first Grain no longer copies a whole kind as values.
 - **Security** (`anyway-control-nmos`): a request body is weighed before it is read, and one that would take more than 8 MiB of memory is answered 413: a registration, an IS-05 `PATCH` and a bulk request (`SenderPatch::from_json`, `ReceiverPatch::from_json`, `parse_bulk`). In earlier releases with IS-05 a body of 256 KiB could take about 25 MB (calculated) for as long as it was read; nothing of it stayed.
+
+### NMOS: what can be used in this release
+
+- From crates.io, `anyway-control-nmos` `0.1.0-beta.10`: what `0.1.0-beta.9` had, with the fixes above. It is a library with no I/O.
+- Not on crates.io, so only from a checkout of this repository at the tag `v0.1.0-beta.10`: `anyway-control-nmos-net` and the program `anyway-nmos-registry`, as in `0.1.0-beta.9`.
+- Not in this release: IS-12, which is not released yet.
 
 ## 0.1.0-beta.9 (2026-12-22), level meters, BCP-004-01 Receiver constraint sets
 

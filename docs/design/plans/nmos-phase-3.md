@@ -33,13 +33,13 @@ A registry, a Node and every answer they give are untrusted input.
 | It can | Bound | Then |
 |---|---|---|
 | Send an answer of any size | Every HTTP answer is read under a byte limit set by its call (a page of resources 1 MiB; an IS-05 answer 256 KiB; an SDP 64 KiB) and a deadline for the whole answer | The call fails; nothing of it is kept. For a page, see "One resource too large" |
-| Hold one resource too large to read (five of 250 KB fill a 1 MiB page; one Node's fault must not blind every controller) | A page is asked for with `paging.limit` 16. A page over its byte limit is asked for again with half the limit, down to 1. A page of one that is still over the limit is one resource over the bound: it is passed over by the `X-Paging-Until` of that answer's head (the head is read before the body, and the body is dropped), and counted. In a Grain, a resource over the limit for one resource (256 KiB) is left out and counted, and the rest of the Grain is kept | "N too large, left out", per source; everything else is shown |
-| Send a Grain of any size | Two limits, set before the handshake. The **first** Grain of a subscription is the registry's whole state for that kind (measured in review, 12-22: 2,400 Receivers made 2.35 MB), so it has its own bound: 16 MiB by default, 1 MiB for a small device. A **later** Grain is a change: 1 MiB. A first Grain over its bound does not start a resync (the next would be as large, for ever): that source is read by pages instead (polled mode, below), and says so. A later Grain over its bound closes the connection and resyncs once; if the resync's later Grains are too large again, polled mode | Never a loop: "read by polling: the registry's answers are too large" |
-| Hold any number of resources | A count limit and a byte limit **for all sources together** (piece C owns the budget and gives each mirror its share; a mirror alone has the whole): 65,536 resources and 64 MiB of resource text on a desktop, 4,096 and 4 MiB in the small-device configuration (`Config::small()`). And a byte limit for one resource (256 KiB; 64 KiB small). The limit counts the text kept. What a byte of text costs in memory is measured in piece M and written beside the limit; the review's figure for the first draft was about 9 to 1, so the store keeps each resource as its text once, with only the label and the references the screens sort by taken out, and the measured ratio is a test (at most 2 to 1) | The mirror stops taking new resources, keeps what it has, and says "full: N left out" for the user. It never evicts what a route uses |
+| Hold one resource too large to read (five of 250 KB fill a 1 MiB page; one Node's fault must not blind every controller) | A page is asked for with `paging.limit` 100 (16 until the fifth review: 52,000 resources at 120 ms a page could not be walked in five minutes; a registry gives as many as it will). A page over its byte limit is asked for again with half the limit, down to 1. A page of one that is still over the limit is one resource over the bound: it is passed over by the `X-Paging-Until` of that answer's head (the head is read before the body, and the body is dropped), and counted. In a Grain, a resource over the limit for one resource (256 KiB) is left out and counted, and the rest of the Grain is kept | "N too large, left out", per source; everything else is shown |
+| Send a Grain of any size | Two limits, set before the handshake. The **first** Grain of a subscription is the registry's whole state for that kind (measured in review, 12-22: 2,400 Receivers made 2.35 MB), so it has its own bound: 16 MiB by default, 512 KiB for a small device. A **later** Grain is a change: 2 MiB. A first Grain over its bound does not start a resync (the next would be as large, for ever): that source is read by pages instead (polled mode, below), and says so. A later Grain over its bound closes the connection and resyncs once; if the resync's later Grains are too large again, polled mode | Never a loop: "read by polling: the registry's answers are too large" |
+| Hold any number of resources | A count limit and a byte limit **for all sources together** (piece C owns the budget and gives each mirror its share; a mirror alone has the whole): 65,536 resources in 48 MiB of memory on a desktop, 4,096 in 2 MiB in the small-device configuration (`Config::small()`). And a byte limit for one resource (256 KiB; 64 KiB small). (Changed 12-22: the limit counted the text kept, and many tiny resources cost several times their text.) It counts what each takes: its text, its label and a fixed cost for its place (`RESOURCE_COST`). The whole of a mirror, with the pins, the changes that wait and the Grain being read, is `Config::most_memory`: 69.4 MiB, and 3.4 MiB small. `tests/mirror_memory.rs` holds it against an allocator that counts, for registries that send tiny resources, long labels, deep nesting, `{"":0}` by the thousand and keys with escapes, subscribed and polled: at most 64.0 MiB and 2.5 MiB. A Grain or a page that would cost the reader far more than its text is taken as one too large. **The site it is made for**: 1,024 devices of 34 resources (34,816; 14.7 MiB of text) held in 20.4 MiB, 24.7 MiB at the peak while the first Grains are read; a month of 300 devices all changed each week, 6.0 MiB held at the end of every week, 8.1 MiB at the peak | The mirror stops taking new resources, keeps what it has, and says "full: N left out" for the user. It never evicts what a route uses |
 | Send resources faster than they can be shown | Grains are applied as they come; the events given out are merged per resource, and their list is bounded | A resource changed 1,000 times is one event |
 | Page for ever (a `Link` that never ends, or goes in circles) | A limit on pages for one sync (from the count limit and the page size), and each `next` must move on | The sync fails |
-| Point links anywhere, to aim this program at somebody (`ws_href`, a Node's `href` and `api.endpoints`, a Device's `controls[].href`, a Sender's `manifest_href`, a `Link`) | One function reads every link, whatever it is for. It is used only when: its scheme is `http` or `ws`; it has no userinfo (`user@`); it has no control character, space or backslash anywhere; its host is an address literal the peer filter admits (no name is ever looked up for it); and **its host is not a loopback address unless the source it came from was itself reached on loopback** (the peer filter's standing yes to loopback is for who may call us, not for where a stranger may send us). No redirect is followed. A `ws_href` must be at the registry's own address and port. A `Link` header is never followed: paging goes by `paging.since` built here. **Nothing is fetched on sight.** A `manifest_href` (the SDP) and a `controls[].href` (IS-05, IS-08) are called only when the person acts on that Sender, Receiver or Device (opens it, holds or takes a connection); until then the packet time is "not known" and `bcp004` says so (`Verdict::Unknown`) | The call is not made, and the reason is kept and shown: "link refused: loopback", "userinfo", "not an address", "outside the allowed networks" |
-| Answer slowly, or never | One deadline for a whole call; one deadline for a whole sync; pings on the WebSocket and a limit on silence | Stale |
+| Point links anywhere, to aim this program at somebody (`ws_href`, a Node's `href` and `api.endpoints`, a Device's `controls[].href`, a Sender's `manifest_href`, a `Link`) | One function reads every link, whatever it is for. It is used only when: its scheme is `http` or `ws`; it has no userinfo (`user@`); it has only printable ASCII, no space and no backslash; its host is the address literal of one host (no group, no broadcast, no zone) that the peer filter admits (no name is ever looked up for it); and **its host is not a loopback address unless the source it came from was itself reached on loopback** (the peer filter's standing yes to loopback is for who may call us, not for where a stranger may send us). No redirect is followed. A `ws_href` must be at the registry's own address (any port: other makers' registries serve their WebSockets on a port of their own). A `Link` header is never followed: paging goes by `paging.since` built here. **Nothing is fetched on sight.** A `manifest_href` (the SDP) and a `controls[].href` (IS-05, IS-08) are called only when the person acts on that Sender, Receiver or Device (opens it, holds or takes a connection); until then the packet time is "not known" and `bcp004` says so (`Verdict::Unknown`) | The call is not made, and the reason is kept and shown: "link refused: loopback", "userinfo", "not an address", "outside the allowed networks" |
+| Answer slowly, or never | One deadline for a whole call; one deadline for a whole sync; one deadline for a whole walk of a polled source (5 min: a registry that answers every page just inside the call's time cannot keep a walk going for hours; the kinds read whole by then are acted on: what they no longer hold goes after the grace time, counted from the walk's failing, so a registry too large to walk in time still loses what has left; fifth review). What a walk reads has no cap in bytes (fourth review: 51,000 resources passed a 16 MiB cap every time, and a small device was stale for good): what is HELD is bounded, and what is not held is counted; pings on the WebSocket and a limit on silence | Stale ("the walk took too long"). And a mirror says **as of when** what it holds was read (`Mirror::as_of`): for a polled mirror the start of its last finished walk, for changes and for removals each; for a subscribed one, now less the update rate it asked for |
 | Send text that is shown to a person | Labels, descriptions and error texts are cut to a length and stripped of control characters before they are given out | Shown cut |
 | Send IDs twice, references to nothing, a Sender of one Node under a Device of another | Kept as sent (a mirror shows what is there), and counted; a reference that leads nowhere is "not found", never a panic | Shown, and marked |
 | Cost more to remove than to add | Removal and resync cost what is removed, with a budget for one call, as the registry's expiry does | The rest at the next poll |
@@ -53,19 +53,44 @@ Every limit is a field of the piece's `Config`, with its default written in
 Added 12-22 after the review of this plan.
 
 **A registry that restarts.** It answers with nothing until its Nodes
-come back, which they do one heartbeat later. IS-04 gives a registry no
-identity to compare, so the sign is the order of events: a connection
-lost (refused or reset, or silence past the limit), then a sync that
-lacks what was held. So after **any** loss, what the new sync does not
-hold is not removed: it is kept, marked "not confirmed since" the loss,
-for a grace time (30 s by default: two of IS-04's 12 s expiry and a
-margin). What comes back in that time is as it was, with no event but its
-own change, if any. What has not come back when the time ends is removed
-then, as one batch under the removal budget. A sync with no loss before it
-removes at once. The person sees "the registry restarted? N not
-confirmed", not an empty matrix and a full one a moment later. A route in
-use is not touched by any of this: the mirror reports, it connects and
-disconnects nothing.
+come back, which they do one heartbeat later. (Changed 12-22 after the
+second review.)
+
+- *Which registry it is.* Every Grain carries the `source_id` of the
+  Query API instance that made it. The mirror keeps the one of its last
+  whole sync. After a loss, a first Grain with **the same** `source_id`
+  is the same instance, which lost nothing: what that Grain does not hold
+  is removed at once, as in any sync. A first Grain with **another**
+  `source_id`, or with none, may be a registry that has just started:
+  what it does not hold is kept, marked "not confirmed since" the loss,
+  for the grace time. A polled source has no Grains and so no identity:
+  after a loss it always has the grace time.
+- *The grace time* is 30 s by default (two of IS-04's 12 s expiry and a
+  margin), and **starts at the first whole sync after the loss**, not at
+  the loss: a registry that was away for long still gets all of it.
+- *It never starts again for an item that is already waiting.* Each sync
+  after a loss has its own deadline, for what that sync was the first
+  not to hold. A link that flaps every 20 s therefore cannot keep a ghost
+  for ever: an item absent since the first sync goes when the first
+  deadline comes, whatever was lost and found again meanwhile, and
+  whether the mirror is live or stale at that moment.
+- *A second loss does not end it early.* When the link drops again and
+  the next first Grain is from the same instance as the last, what
+  already waits keeps its deadline (third review, 12-22: it went at
+  once, 27 s early).
+- *A polled registry that began again between two walks* gave no failed
+  call, and nothing in its answers says so (with one Node back before
+  the walk, even its newest update time is newer than before). So
+  **every removal by a full walk of a polled registry waits the grace
+  time** (fourth review, 12-22): what the walk did not hold is not
+  confirmed for 30 s, then goes. A removal in a polled registry is
+  therefore seen one walk and 30 s late. A Node's own Node API is the
+  Node's word, and what is not in its lists goes at once.
+- What comes back before its deadline is as it was, with no event but
+  its own change, if any. The person sees "the registry restarted? N not
+  confirmed", not an empty matrix and a full one a moment later. A route
+  in use is not touched by any of this: the mirror reports, it connects
+  and disconnects nothing.
 
 **Polled mode** (no subscriptions, or Grains too large). Two walks:
 
@@ -83,19 +108,107 @@ disconnects nothing.
 A Node's own Node API has no paging and no subscriptions: it is one read
 per kind, under the page's byte limit, on the same growing interval.
 
+**A registry without paging** (IS-04 lets a Query API leave it out: it
+then answers a list whole, with no `X-Paging-Until`). An answer with
+resources and without that header is taken as the whole list of its
+kind. There is then nowhere to go on from, so there is no ask for what
+changed: such a registry is read by full walks only, and a change is
+seen as late as a deletion (the freshness says the interval). A whole
+list over the page's byte limit cannot be asked for in halves: that kind
+is not read, what was held of it stays, it is counted ("N too large"),
+and the other kinds are read.
+
+**An old copy is said to be old** (third review). When an update of a
+resource that is held is not taken (the mirror is full, or the update is
+over the bound for one resource), the copy held stays and is marked
+`outdated`, with one event; `is_confirmed` is false for it. It is never
+shown as the registry's.
+
+**A subscribed mirror reads nothing by ID** (fourth review, 12-22: a
+late answer brought back what a Grain had removed). Dropping the answer
+when a Grain touched that ID meanwhile is not enough: the property test
+found that a registry sends no Grain at all for a resource added and
+removed within one update interval, so the answer cannot be put in
+order with the Grains. A first Grain can. So when something is first
+pinned that a live subscribed mirror does not hold, it syncs once more
+(the pin is taken over the budget as it is met), by the same rule and
+timing as filling up, below: within 30 s of its last whole sync at the
+soonest. A polled mirror reads by ID, and there nothing else is read
+while that call is out; its answer never puts an older `version` over a
+newer one.
+
+**A full mirror fills up again.** When something is removed while
+something was left out, and there is room, a subscribed mirror syncs
+once more (not live meanwhile: "filling up"), no sooner than 30 s after
+its last whole sync, and with a wait that doubles to 5 min while such
+syncs follow one another. A polled mirror meets what it left out at
+every full walk.
+
+**Older devices.** A v1.3 Query API leaves out what is registered at
+v1.0 to v1.2 unless asked, so every read and every subscription asks
+with `query.downgrade=v1.0`. A registry that refuses that (400 or 501)
+is asked once more without, and the mirror says that older devices are
+not read (`Mirror::reads_older_versions`). Which versions a device
+speaks is in its Node (`controller::node_versions`).
+
 **Too large.** The rows "one resource too large" and "a Grain of any
 size" in the table above. The test of each is that the mirror goes on
 showing everything else, and says what it left out.
+
+## A small device against a large registry
+
+Added 12-22 after the second review. 300 devices of ours are about
+10,200 resources; `Config::small()` holds 4,096 and 2 MiB. So a small
+device will often be full, read by polling (the first Grain of a kind is
+over its 512 KiB), and say "full: N left out". That is the right outcome
+for a list a person scrolls; it is not acceptable for what the device
+itself uses. So:
+
+- **What its own routes use is pinned** (`Mirror::set_pinned`, at most
+  256 resources: the Senders it receives from, their Flows, Sources,
+  Devices and Nodes). A pinned resource is not left out for fullness: it
+  is taken over the budget, up to a cap of the pins' own (4 MiB of
+  memory; 512 KiB small: 256 times the bound for one resource would be 16.7 MB
+  against a small device's 2 MiB). A pin past the cap is left out and
+  said (`Mirror::pinned_left_out`).
+- **Pinned resources of a polled registry are read by ID**
+  (`GET .../senders/<id>`): at once when one is first pinned that a live
+  mirror does not hold, and all of them at the start of every full walk,
+  before any page: a walk of 10,200 resources at 100 a page is
+  102 calls, and what a route uses must not wait for its turn in it. The
+  answer is taken only under the ID asked for. Any answer but 200 (404:
+  gone; 409: registered at another version) is passed over and fails
+  nothing; no answer is asked for again 5 s later.
+- **The six first Grains are taken one at a time**: the mirror asks for
+  the next kind's subscription only when the first Grain of the one
+  before has been applied, so only one first Grain is ever in memory
+  (16 MiB at most by default, 512 KiB small), not six.
+- What is left out is left out in the order met, and nothing held is put
+  out for it: the list does not flicker between two halves of a registry.
+
+## The packet time, not known
+
+SDPs are fetched only when a person acts (the table above, links). So
+before that, every Receiver that constrains the packet time, ours
+included, gives `bcp004::Verdict::Unknown` with one entry: the packet
+time, not known. Shown like any other doubt, most of a matrix would look
+doubtful for no fault of anyone. So the screens get a state of its own
+for exactly that verdict: **"nothing failed; only the packet time isn't
+known"**, light, next to "compatible", and resolved to a yes or a no
+when the person selects the cell (the SDP is then read). Every other
+`Unknown` (an unknown parameter or keyword, a set that cannot be read)
+keeps the doubtful state with its words. Route's page agent
+(a671644fce6550593) was told on 12-22.
 
 ## Pieces
 
 | # | Piece | Where | Proof | State |
 |---|---|---|---|---|
 | A | (Reworked 12-22 after review: see below the table.) `bcp004::evaluate` says, when no enabled set fits, which parameter failed first in the nearest set (media type, sample rate, channel count, sample depth, packet time, transport, in that order), what the stream had and what the set takes, and whether a set that is not enabled would fit | `bcp004.rs` | unit tests for each of the screens' lines of words | done: `Verdict::NotSatisfied(Unmet)`, with `Unmet::nearest` and `Unmet::disabled_fit`. Transport ("unicast only") is not a Constraint Set parameter: it is compared in piece D, from the Sender's and the Receiver's `transport` |
-| B | The mirror, no I/O: one source (a registry's Query API, or one Node's Node API) feeding a store of the six resource lists. **Subscribe first**: six subscriptions, and the first Grain of each replaces all that the mirror holds of that kind; no page walk beside it. Polled mode, a restart of the registry, and what is too large: the section "The mirror's three hard cases". `stale` with its reason and since when, per source; resync after a loss with backoff; events merged per resource; the bounds above | `controller/mirror.rs` | unit tests with made-up answers; a property test: after any sequence of Grains the store equals a fresh sync; the review's cases as tests (2,400 Receivers in a first Grain; five resources of 250 KB; a registry that restarts empty) | paused 12-22 for the review of this plan; a first draft is on `feat/nmos-phase3` and is reworked to this text |
+| B | The mirror, no I/O: one source (a registry's Query API, or one Node's Node API) feeding a store of the six resource lists. **Subscribe first**: six subscriptions, and the first Grain of each replaces all that the mirror holds of that kind; no page walk beside it. Polled mode, a restart of the registry, and what is too large: the section "The mirror's three hard cases". `stale` with its reason and since when, per source; resync after a loss with backoff; events merged per resource; the bounds above | `controller/mirror.rs` | unit tests with made-up answers; a property test: after any sequence of Grains the store equals a fresh sync; the review's cases as tests (2,400 Receivers in a first Grain; five resources of 250 KB; a registry that restarts empty) | done on `feat/nmos-phase3`, to this text. `controller::mirror::Mirror`, and `controller::link` (the one reader of links, used for `ws_href` now and for every other link in pieces D and G). Measured (`tests/mirror_memory.rs`, 2,400 Receivers of about 940 bytes, first Grain 2.38 MB): memory held 1.19 to 1 of the text, and 1.23 to 1 at the peak while the Grain is read (a resource is kept as its text; no tree of the Grain is built). Decided here: a later Grain too large syncs again once, and a second within ten minutes turns to polling; an ask for what changed costs one call a kind when nothing changed (it reads until an empty page, since a registry may give fewer than asked); a Node API list too large is passed over for that kind and counted, and the Node's other kinds are read. The peer filter on a link's address is piece G's (this crate has no interfaces to look at). After the second review: the registry's identity (`source_id`), a deadline for each sync after a loss, `Mirror::set_pinned`, one first Grain at a time, and a registry without paging, as the sections above say. After the third review (12-22, points 1 to 5): pins are read by a queue of their own (no place in the walk to lose), a refusal of one is passed over, the walk's deadline and byte cap, `Mirror::as_of`, `Entry::outdated`, the grace kept over a second loss, a polled restart seen by the newest update going backwards, the pins' byte cap; and a property test over random delays, losses, restarts, refusals and pins (40 runs of 400 steps, subscribed and polled): what is shown as live and confirmed was the registry's truth no longer ago than `as_of` says. Then from points 6 and 9: the backoff begins at the first again only after 60 s live (a registry that drops after every sync got 79 syncs in a minute), and `query.downgrade`. Fourth review (12-22): the four paragraphs above marked so, the turnover run as a test (short in the gates, a month of 300 devices by hand), and the property test extended with a read by ID racing a removal or a change, and a registry partly back after a restart. What that test's registry lacked: its answers were instant (no answer on its way while Grains arrive), a restart brought back all or nothing, and it checked only that what is shown is true, never that what should stay is still shown. Extended, it found two things more: that no Grain is sent for a resource added and removed within one update interval (so a subscribed mirror reads nothing by ID), and that with more removals waiting than there were places, one took over an older one's deadline and went early (now a newer one takes the newest's place, and no deadline ever moves earlier). The rest of the third review (12-22): a Grain or page is given up after 4,096 items that cannot be read (16 MB of `1,1,1` took 4.4 s); a polled registry is asked for a subscription again after an hour, with the pages going on until one is given, and half as often each time that ends in polling again (1, 3, 7, 15 h); a later Grain may be 2 MiB; a link is refused for a zone of its own, a group, broadcast or old IPv4-in-IPv6 address and any character that is not ASCII, and an IPv6 link-local one gets the zone its source was reached on; a label's bidirectional and invisible characters are shown as U+FFFD |
 | C | Several sources at once: registries by priority (the best used, the others "standing by", two at one priority both read and joined by ID with one warning), and peer-to-peer Nodes when no registry is used; which source each resource came from. Joined by ID, **the copy with the newest `version` wins** (a tie: the source found first), and **a resource goes only when it is gone from every source that held it**. The memory budget of all sources is here | `controller/sources.rs` | unit tests of each row of the screens' "two registries at once" table | to do |
-| D | The IS-05 client, no I/O: for one Receiver or Sender, read `constraints`, `staged`, `active` and `transporttype`; stage; activate at once, at an absolute or a relative time; bulk for one device; the answer read into a result per Receiver; undo as a request that puts back what `active` held before | `controller/connect.rs` | unit tests against this crate's own `is05` model as the Node (the two halves written against each other) | to do |
-| E | Take: several changes, grouped into one bulk request per device with one absolute TAI time; the check that a Receiver has not changed since it was held; a result that lists what was not done first, each with its reason in the screens' words (400, 423, 401 and 403, 404, 5xx, no answer, "accepted, not done"), and never a single "done" when one failed | `controller/take.rs` | unit tests: five Receivers, one refuses; one device does not answer; one changed meanwhile | to do |
+| D | The IS-05 client, no I/O: for one Receiver or Sender, read `constraints`, `staged`, `active` and `transporttype`; stage; activate at once, at an absolute or a relative time; bulk for one device; the answer read into a result per Receiver; undo as a request that puts back what `active` held before | `controller/connect.rs` | unit tests against this crate's own `is05` model as the Node (the two halves written against each other) | done: `controller::connect::Operation`. Three rules from the start: nothing is sent before a person acts; `Staged` and `Active` only when the device's own `/staged` or `/active`, read after the request, shows what was asked (a 200 alone is `Accepted`); an outcome for each Receiver. Each change reads `/active` first (kept for undo, compared with what was held), sends, reads again. Decided: a relative-time activation is not offered (an absolute time is the same for every device); a value asked as `auto` is not compared in `/active`; a request with no answer is followed by a read of `/active`, and is `Active` if the device shows the change; what is kept of a device is at most 2 x 16 KiB of text a Receiver. The list's age is said with a result once it is 10 s or more |
+| E | Take: several changes, grouped into one bulk request per device with one absolute TAI time; the check that a Receiver has not changed since it was held; a result that lists what was not done first, each with its reason in the screens' words (400, 423, 401 and 403, 404, 5xx, no answer, "accepted, not done"), and never a single "done" when one failed | `controller/take.rs` | unit tests: five Receivers, one refuses; one device does not answer; one changed meanwhile | done: `controller::take::Take` and its `Report` ("4 of 5 done, 1 not done", then each line). No default lead time: the caller gives it, until it is measured. Added 12-22 (Route had played the wrong device when an address or a name was reused): a change goes with the Sender as the person saw it, `connect::Shown` (ID, label, Device ID, Device label), and `Operation::compare` / `Take::compare` end it as `SenderChanged` ("Changed meanwhile: was X, is now Y") when any of these is no longer so, up to the moment its request goes out; a Receiver's change that names a Sender and carries no `Shown` cannot be made (`SenderNotShown`), and `Operation::new` and `Take::new` take the lookup, so the comparison cannot be forgotten. A Sender held and not confirmed counts as held, so a lost registry stops no Take. A saved set (Route's F3) keeps a `Shown` for each Sender: one that names a Sender long gone compares as gone, and never binds to another by its label alone. **Fifth review, 12-22 (changes needed, all done):** (1) "active" needs the stream: the groups, ports and sources of the transport file sent are compared with the legs in `/active`, and with the file the device shows, so a device that took the Sender's ID and plays the old stream is "accepted, not done". (2) Undo overwrites nobody: each item is held to what the device last showed; one never read afterwards is in `Undo::unread` (read it, show it, then `undo_as_read`); and, found by the property test, one that last showed neither what was before nor what was asked is another controller's and goes to `Undo::left`. (3) The Sender's transport file is read again when the change is to be sent and must name the stream of the file held (paths and formats; a session version that only counts up is the same stream), else `StreamChanged` ("Changed meanwhile: the stream was X, is now Y"). (4) One Receiver twice in a Take, by whatever links: `TakeFault::Duplicate`. (5) `When::At` carries its time on the caller's clock too: a request not out by then is `TooLate`; an accepted change not yet shown is in `Undo::pending` and is cancelled with `When::Cancel`; one not shown after its time while `/staged` still holds the activation is `NotConfirmed` ("not confirmed; it may still switch"). (6) A change for at once is read again for 2 s, 250 ms apart. Low: the first read must have the shape of an IS-05 `/active`; a link is called only as `link::Admitted`, which only the caller's `PeerFilter` makes. Property test (`active_is_what_the_device_shows_and_undo_touches_only_what_we_set`, 300 seeds): devices that refuse, ignore, take half, answer late, lose answers or run a slow clock, and a second controller, around a Take and its undo. **Read again with fresh eyes before the push, 12-22 (each seen failing first):** "active" was still said of a leg the device shows switched off, of a second leg still on the old stream (IS-05: a leg the file has no path for is off), of an old source filter under a stream that has none, and of a group still joined under a unicast stream; undo took a change of `transport_params` alone for ours whatever it showed (now every difference from "before" must be one this operation asked for, else `Undo::left`); a scheduled change whose answer was lost was not in `Undo::pending`, and ended as "the device does not show it" while it could still switch; a cancel would have cancelled another controller's activation (now `/staged` is read first and must hold the time that is ours, else `ChangedMeanwhile`), and said "cancelled" of one that had switched (`AlreadySwitched`); a cancel item run with "now" would have activated whatever was staged (`NotACancel`). And what a device's answer takes in memory while it is read is bounded, not only its text (`tests/connect_memory.rs`: at most 351 kB for a 16 KiB answer; `{"":0}` repeated took about 100 times its text). **A Take across many devices (12-22):** at most 16 devices are being read or sent to at once (`DEVICES_AT_ONCE`); one that only waits for the Take's time holds no place, or the 17th would always be too late. A change that is over keeps its outcome, the `/active` before it when an undo needs that, and a digest of the last one shown. Measured, 300 devices of one Receiver with two-path streams, and their undo: 1.4 MB at most, 0.5 MB when it is over; with every answer as large as it may be, 5.0 MB and 2.3 MB. A device of which nothing is heard for 500 ms (`SILENT_AFTER`) gives its place up and waits beside, at most 64 of them (`BESIDE`); it has a place again when its answer comes, and those known not to answer go last (`Take::silent_last`). So 40 dead devices at the front of 300, with 2 s of lead time, leave the other 260 done (a test). The limit: with more than 80 dead ones at the front that nobody knew of, the rest wait for the first time-outs (5 s), and at a set time that comes sooner are not sent (`TooLate`), never late. **The review of 7624010 (12-23, all done):** (1) the request waited for every item's reads, so a check could be 5 s old and more when it was used, and another controller's change since then was overwritten: now each change goes out when its own reads are in (what is ready within 250 ms goes together), a read older than 1 s is made again right before sending, both must still say what the first said, and undo keeps the last `/active` read before the request. At a common time too each is sent when ready, and none starts before the time. A silent Sender's device is asked once for all its files. (2) A transport file with no Sender named is refused (`StreamWithoutSender`); `Item::connect_pasted_sdp` is for a file a person gave. (3) A cancel compares `/active` with what was asked: `AlreadySwitched`, or `NothingWaits` ("not known whether it switched"). (4) Honest devices: session-level source filters by their group, several sources in one filter, a device with fewer legs on any of the paths, a device that shows only its own path in its file. (5) The second read of the file compares the `o=` address; an undo leaves a leg where anything nobody asked for has changed but what follows from the rest (RTCP and FEC ports and addresses), and asks for the old Sender: gone is `OldSenderGone` (`Item::though_gone` when the person says so), another stream is `StreamChanged`. The random test's own fault (seed 1482) is mended; 100,000 seeds pass. Left open: IS-05 has no conditional request, so a change that reaches the device after our last read (at most 1 s, and the way of the request) is overwritten unnoticed, and an undo then puts back what was there before it |
 | F | The two switches, no I/O: **look** (browse and read) and **show** (serve, register, advertise), each on or off while running; what each asks of the network when it changes (start or stop a browse, a listener, the registration with its unregistering, the advertisement with its goodbye) | `controller/switches.rs`, and `registration::Registrar` gains a restart after `shutdown` | unit tests: every order of the four changes leaves nothing announced that is off | to do |
 | G | The HTTP client: one call, HTTP/1.1, under a byte limit and one deadline, to an address literal only, no redirects; the head read by the reader the listener uses | `anyway-control-nmos-net`, `client.rs` | unit tests over loopback against a server that answers too much, too slowly, and with a redirect | to do |
 | H | The WebSocket client for a subscription, and the task that runs a mirror: makes its calls, feeds its answers, wakes it at its deadlines | `anyway-control-nmos-net`, `mirror.rs` | loopback tests against this repository's own registry: a Node registers, changes, expires; the registry is stopped and started | to do |
@@ -144,6 +257,8 @@ network, then G to J, then K, L, M. C comes after B and before J.
    Raspberry Pis: a run that needs them is written out as commands.
 
 ## Not in phase 3
+
+- The listeners' move onto `anyway-http` (waits for its beta.11, and is done once), and with it the second review's point about places: a newcomer's connection protected for a short time, and evictions limited a second, so that one host with ever new addresses cannot throw an honest client's idle connection out each time.
 
 - Anything in Anyway Route: the engine, the page, the screens.
 - IS-08 (the per-channel columns), BCP-008 and IS-12 status (grey stays
