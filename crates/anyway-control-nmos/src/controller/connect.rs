@@ -77,10 +77,12 @@ pub struct Config {
     /// The time for one call.
     pub call_timeout: Duration,
     /// The most bytes read of one `/staged`, `/active` or `/constraints`,
-    /// and of the answer to one `PATCH`. What is kept of an item is at
-    /// most twice this (its `/active` before and after).
+    /// and of the answer to one `PATCH`. What is kept of an item that
+    /// is over is at most one of these (its `/active` before, for an
+    /// undo) and its outcome.
     pub resource_bytes: usize,
-    /// The most bytes read of a Sender's transport file.
+    /// The most bytes read of a Sender's transport file. One larger is
+    /// not sent either.
     pub sdp_bytes: usize,
     /// The most Receivers or Senders in one [`Operation`].
     pub max_items: usize,
@@ -786,13 +788,79 @@ impl fmt::Display for Shown {
     }
 }
 
+/// An `/active` to compare with, but for its `activation`.
+#[derive(Clone, Debug, PartialEq)]
+enum Held {
+    /// As it was given: not looked at yet.
+    Text(Box<str>),
+    /// Of one read: equal for two that say the [`same`].
+    Digest([u8; 20]),
+    /// One that cannot be read: everything differs from it.
+    Unreadable,
+}
+
+/// The digest of a text, for [`Held::Digest`]: `None` for one that is no
+/// object within the limit.
+fn digest(text: &str, limit: usize) -> Option<[u8; 20]> {
+    object(text, limit).map(digest_of)
+}
+
+/// Equal for two that say the same but for `activation`: numbers by
+/// value (`5004` and `5004.0`), strings without regard to ASCII case (an
+/// ID or an IPv6 address written in capitals), as [`same`] compares.
+fn digest_of(m: Map<String, Value>) -> [u8; 20] {
+    use sha1::{Digest, Sha1};
+    fn add(h: &mut Sha1, v: &Value) {
+        match v {
+            Value::Null => h.update(b"n"),
+            Value::Bool(b) => h.update([b'b', u8::from(*b)]),
+            Value::Number(n) => {
+                // By value, and minus nought is nought.
+                let n = n.as_f64().unwrap_or(f64::NAN);
+                h.update(b"d");
+                h.update((if n == 0.0 { 0.0 } else { n }).to_bits().to_be_bytes());
+            }
+            Value::String(t) => add_text(h, &t.to_ascii_lowercase()),
+            Value::Array(a) => {
+                h.update(b"[");
+                h.update(a.len().to_string());
+                h.update(b":");
+                a.iter().for_each(|v| add(h, v));
+            }
+            Value::Object(m) => {
+                h.update(b"{");
+                h.update(m.len().to_string());
+                h.update(b":");
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort_unstable();
+                for k in keys {
+                    add_text(h, k);
+                    add(h, &m[k.as_str()]);
+                }
+            }
+        }
+    }
+    fn add_text(h: &mut Sha1, t: &str) {
+        h.update(b"s");
+        h.update(t.len().to_string());
+        h.update(b":");
+        h.update(t);
+    }
+    let mut m = m;
+    m.remove("activation");
+    let mut h = Sha1::new();
+    add(&mut h, &Value::Object(m));
+    h.finalize().into()
+}
+
 /// One Receiver's or Sender's part of an [`Operation`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     /// The Receiver or Sender.
     pub id: Uuid,
-    patch: Map<String, Value>,
-    held: Option<Box<str>>,
+    /// JSON text: a tree of values takes many times as much.
+    patch: Box<str>,
+    held: Option<Held>,
     shown: Option<Shown>,
     /// Made by an undo: it puts back what a device had, and names no
     /// Sender that a person picked.
@@ -828,7 +896,7 @@ impl Item {
         patch.remove("activation");
         Item {
             id,
-            patch,
+            patch: Value::Object(patch).to_string().into(),
             held: None,
             shown: None,
             restore: false,
@@ -871,13 +939,13 @@ impl Item {
     /// larger than [`Config::resource_bytes`] or that is not JSON counts
     /// as differing.
     pub fn held(mut self, active: &str) -> Item {
-        self.held = Some(active.into());
+        self.held = Some(Held::Text(active.into()));
         self
     }
 
     /// The patch, without `activation`.
-    pub fn patch(&self) -> &Map<String, Value> {
-        &self.patch
+    pub fn patch(&self) -> Map<String, Value> {
+        object(&self.patch, usize::MAX).unwrap_or_default()
     }
 }
 
@@ -1194,6 +1262,18 @@ enum Phase {
     Done,
 }
 
+/// Whether an item's change can be put back, by what its device last
+/// showed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Back {
+    /// It is as it was before.
+    Nothing,
+    /// It shows something that this operation did not set.
+    NotOurs,
+    /// It shows what this operation set, whole or in part.
+    Ours,
+}
+
 /// The second reading of the Sender's transport file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Manifest {
@@ -1211,7 +1291,11 @@ struct Slot {
     phase: Phase,
     outcome: Outcome,
     before: Option<Box<str>>,
+    /// What the device last showed; its digest once it is over.
     after: Option<Box<str>>,
+    last: Option<[u8; 20]>,
+    /// Once it is over: whether its change can be put back.
+    back: Option<Back>,
     /// Why it is not to be sent, found while a read of its own was
     /// under way: its outcome once that read is in.
     changed: Option<Outcome>,
@@ -1227,6 +1311,74 @@ impl Slot {
     /// Whether it is still before its request.
     fn unsent(&self) -> bool {
         matches!(self.phase, Phase::Before(_) | Phase::Ready)
+    }
+
+    /// Whether what a device last showed (`shown`) can be put back.
+    fn back(&self, shown: &str) -> Back {
+        // (Every text here was within its limit when it was read.)
+        let (Some(before), Some(now)) = (
+            self.before.as_deref().and_then(|t| object(t, usize::MAX)),
+            object(shown, usize::MAX),
+        ) else {
+            return Back::NotOurs;
+        };
+        let same = |m: &Map<String, Value>, n: &Map<String, Value>| {
+            digest_of(m.clone()) == digest_of(n.clone())
+        };
+        if same(&before, &now) {
+            return Back::Nothing;
+        }
+        if ours(&self.item.patch(), &before, &now) {
+            Back::Ours
+        } else {
+            Back::NotOurs
+        }
+    }
+
+    /// It is over: what is kept is its outcome, and what an undo needs.
+    fn shrink(&mut self) {
+        let unknown = matches!(
+            self.outcome,
+            Outcome::NoAnswer {
+                stage: Stage::Request | Stage::After,
+                ..
+            }
+        );
+        let sent = unknown
+            || matches!(
+                self.outcome,
+                Outcome::Active { .. } | Outcome::AcceptedNotShown { .. }
+            );
+        self.back = match self.after.take() {
+            Some(after) if sent => {
+                self.last = digest(&after, usize::MAX);
+                Some(self.back(&after))
+            }
+            _ => None,
+        };
+        // Never read afterwards: `undo_as_read` needs all of it.
+        if !(unknown && self.back.is_none()) {
+            self.item.patch = "{}".into();
+            if self.back != Some(Back::Ours) {
+                self.before = None;
+            }
+        }
+        self.item.held = None;
+        self.item.shown = None;
+    }
+
+    /// What puts back what was there before, held to `held`.
+    fn put_back(&self, held: Held) -> Option<Item> {
+        let mut before = object(self.before.as_deref()?, usize::MAX)?;
+        before.remove("activation");
+        Some(Item {
+            id: self.item.id,
+            patch: Value::Object(before).to_string().into(),
+            held: Some(held),
+            shown: None,
+            restore: true,
+            cancels: None,
+        })
     }
 }
 
@@ -1288,6 +1440,8 @@ pub struct Operation {
     in_flight: usize,
     no_bulk: bool,
     bulk_call: Option<CallId>,
+    /// Whether it has asked for anything yet.
+    started: bool,
     list_age: Option<Duration>,
 }
 
@@ -1322,12 +1476,13 @@ impl Operation {
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut slots = Vec::with_capacity(items.len());
-        for item in items {
+        for mut item in items {
             if !seen.insert(item.id) {
                 return Err(OperationFault::Duplicate(item.id));
             }
-            let named = item
-                .patch
+            let patch = item.patch();
+            let sdp = sdp_of(&patch).map(str::len);
+            let named = patch
                 .get("sender_id")
                 .and_then(Value::as_str)
                 .map(|s| s.parse::<Uuid>().ok());
@@ -1337,7 +1492,7 @@ impl Operation {
                     if named != Some(Some(shown.sender)) {
                         return Err(OperationFault::ShownOtherSender(item.id));
                     }
-                    if sdp_of(&item.patch).is_some() {
+                    if sdp.is_some() {
                         if shown.manifest.is_none() {
                             return Err(OperationFault::NoTransportFile(item.id));
                         }
@@ -1353,15 +1508,32 @@ impl Operation {
             if item.cancels.is_some() != (when == When::Cancel) {
                 return Err(OperationFault::NotACancel(item.id));
             }
-            slots.push(Slot {
+            if let Some(Held::Text(t)) = &item.held {
+                item.held =
+                    Some(digest(t, config.resource_bytes).map_or(Held::Unreadable, Held::Digest));
+            }
+            let mut slot = Slot {
                 item,
                 phase: Phase::Before(None),
                 outcome: Outcome::Waiting,
                 before: None,
                 after: None,
+                last: None,
+                back: None,
                 changed: None,
                 manifest,
-            });
+            };
+            if sdp.is_some_and(|len| len > config.sdp_bytes) {
+                // It would not be read again whole, so it is not sent.
+                Self::finish(
+                    &mut slot,
+                    Outcome::NoAnswer {
+                        stage: Stage::Sender,
+                        failure: Failure::TooLarge,
+                    },
+                );
+            }
+            slots.push(slot);
         }
         let mut op = Operation {
             control,
@@ -1373,6 +1545,7 @@ impl Operation {
             in_flight: 0,
             no_bulk: false,
             bulk_call: None,
+            started: false,
             list_age: None,
         };
         op.compare(is);
@@ -1462,15 +1635,10 @@ impl Operation {
     }
 
     /// The `/active` of an item as it was before anything was sent (its
-    /// JSON text), once read.
+    /// JSON text): once read, and until it is over; after that only for
+    /// one that an undo would put back or read again.
     pub fn before(&self, id: Uuid) -> Option<&str> {
         self.slot(id).and_then(|s| s.before.as_deref())
-    }
-
-    /// The `/staged` or `/active` of an item as last read after the
-    /// request.
-    pub fn after(&self, id: Uuid) -> Option<&str> {
-        self.slot(id).and_then(|s| s.after.as_deref())
     }
 
     fn slot(&self, id: Uuid) -> Option<&Slot> {
@@ -1482,7 +1650,15 @@ impl Operation {
         self.slots.iter().all(|s| s.phase == Phase::Done)
     }
 
+    /// Whether it is reading what is there, or sending: from its first
+    /// call to the answer of its request, and in every read after that,
+    /// but not while it waits for its time.
+    pub(super) fn is_busy(&self) -> bool {
+        self.in_flight > 0 || (self.started && self.slots.iter().any(Slot::unsent))
+    }
+
     fn call_id(&mut self) -> CallId {
+        self.started = true;
         let id = CallId(self.next_call);
         self.next_call += 1;
         id
@@ -1505,15 +1681,15 @@ impl Operation {
     }
 
     /// The body of one item's `PATCH`: its patch and the activation.
-    fn body(&self, i: usize) -> Value {
-        let mut m = self.slots[i].item.patch.clone();
+    fn body(&self, i: usize) -> String {
+        let mut m = self.slots[i].item.patch();
         if let Some(a) = self.when.activation() {
             m.insert(
                 "activation".into(),
                 serde_json::to_value(a).unwrap_or(Value::Null),
             );
         }
-        Value::Object(m)
+        Value::Object(m).to_string()
     }
 
     /// Whether any item's reads before the request are still to come.
@@ -1527,6 +1703,13 @@ impl Operation {
 
     /// The next call to make, if any is due at `now`.
     pub fn poll(&mut self, now: Duration) -> Option<Call> {
+        if matches!(self.when, When::At { due, .. } if now >= due) {
+            // Its time has come. What is not out is not sent: a device
+            // would refuse it, or switch at once and alone.
+            for slot in self.slots.iter_mut().filter(|s| s.unsent()) {
+                Self::stop(slot, Outcome::TooLate);
+            }
+        }
         if self.in_flight >= self.config.parallel.max(1) {
             return None;
         }
@@ -1571,30 +1754,18 @@ impl Operation {
         // 3. The request, once every read is in: one bulk request for
         // several, a `PATCH` for one (or for each, on a device without
         // bulk).
-        let mut ready: Vec<usize> = (0..self.slots.len())
+        let ready: Vec<usize> = (0..self.slots.len())
             .filter(|i| self.slots[*i].phase == Phase::Ready)
             .collect();
-        if !self.reads_to_come() && matches!(self.when, When::At { due, .. } if now >= due) {
-            // Its time has come, and it is not out: sent now, a device
-            // would refuse it, or switch at once and alone.
-            for i in ready.drain(..) {
-                Self::finish(&mut self.slots[i], Outcome::TooLate);
-            }
-        }
         if !self.reads_to_come() && !ready.is_empty() {
             let id = self.call_id();
             self.in_flight += 1;
             let (method, target, body, limit) = if ready.len() >= 2 && !self.no_bulk {
-                let body: Vec<Value> = ready
+                let body: Vec<String> = ready
                     .iter()
                     .map(|i| {
-                        let mut m = Map::new();
-                        m.insert(
-                            "id".into(),
-                            Value::String(self.slots[*i].item.id.to_string()),
-                        );
-                        m.insert("params".into(), self.body(*i));
-                        Value::Object(m)
+                        let id = self.slots[*i].item.id;
+                        format!(r#"{{"id":"{id}","params":{}}}"#, self.body(*i))
                     })
                     .collect();
                 for i in &ready {
@@ -1604,7 +1775,7 @@ impl Operation {
                 (
                     "POST",
                     format!("{}bulk/{}", self.control.base, self.side.plural()),
-                    Value::Array(body),
+                    format!("[{}]", body.join(",")),
                     self.config.bulk_bytes(ready.len()),
                 )
             } else {
@@ -1622,7 +1793,7 @@ impl Operation {
                 addr: self.control.addr,
                 method,
                 target,
-                body: Some(body.to_string().into_bytes()),
+                body: Some(body.into_bytes()),
                 limit,
                 timeout: self.config.call_timeout,
             });
@@ -1721,6 +1892,7 @@ impl Operation {
         slot.phase = Phase::Done;
         slot.outcome = outcome;
         slot.changed = None;
+        slot.shrink();
     }
 
     /// Ends an item that is not to be sent: at once, or, while a read
@@ -1804,11 +1976,11 @@ impl Operation {
             slot.phase = Phase::Ready;
             match read {
                 Ok(t) => {
-                    let changed = slot
-                        .item
-                        .held
-                        .as_deref()
-                        .is_some_and(|held| !same_but_activation(held, &t, limit));
+                    let changed = match &slot.item.held {
+                        None => false,
+                        Some(Held::Digest(held)) => digest(&t, limit) != Some(*held),
+                        Some(_) => true,
+                    };
                     let waiting = slot.item.cancels.map(|time| (time, waits(&t, limit)));
                     slot.before = Some(t);
                     match waiting {
@@ -1840,7 +2012,7 @@ impl Operation {
             let sdp_bytes = self.config.sdp_bytes;
             let slot = &mut self.slots[i];
             slot.manifest = Manifest::Same;
-            let held = sdp_of(&slot.item.patch).unwrap_or("").to_owned();
+            let held = sdp_of(&slot.item.patch()).unwrap_or("").to_owned();
             let no_answer = |failure| Outcome::NoAnswer {
                 stage: Stage::Sender,
                 failure,
@@ -2008,7 +2180,7 @@ impl Operation {
                 Ok(still_scheduled(t, self.slots[i].item.cancels, limit))
             }
             Ok(t) => Ok(differences(
-                &self.slots[i].item.patch,
+                &self.slots[i].item.patch(),
                 t,
                 place,
                 self.config.max_differences,
@@ -2170,13 +2342,13 @@ impl Operation {
                 | Outcome::NoAnswer {
                     stage: Stage::Request | Stage::After,
                     ..
-                } => match s.after.as_deref() {
-                    Some(after) => match Self::restore(s, after, self.config.resource_bytes) {
-                        Restore::Item(item) => undo.items.push(*item),
-                        Restore::NotOurs => undo.left.push(s.item.id),
-                        Restore::Nothing => {}
-                    },
-                    None => undo.unread.push(s.item.id),
+                } => match (s.back, s.last) {
+                    (Some(Back::Ours), Some(last)) => {
+                        undo.items.extend(s.put_back(Held::Digest(last)));
+                    }
+                    (Some(Back::Nothing), _) => {}
+                    (Some(_), _) => undo.left.push(s.item.id),
+                    (None, _) => undo.unread.push(s.item.id),
                 },
                 _ => {}
             }
@@ -2193,46 +2365,13 @@ impl Operation {
         if !self.undo().unread.contains(&id) {
             return None;
         }
-        match Self::restore(self.slot(id)?, active, self.config.resource_bytes) {
-            Restore::Item(item) => Some(*item),
-            _ => None,
-        }
+        let slot = self.slot(id)?;
+        let limit = self.config.resource_bytes;
+        let held = Held::Digest(digest(active, limit)?);
+        (slot.back(active) == Back::Ours)
+            .then(|| slot.put_back(held))
+            .flatten()
     }
-
-    /// What puts back an item that last showed `shown`.
-    fn restore(slot: &Slot, shown: &str, limit: usize) -> Restore {
-        let Some(before_text) = slot.before.as_deref() else {
-            return Restore::Nothing;
-        };
-        if same_but_activation(before_text, shown, limit) {
-            // As it was before: there is nothing to put back.
-            return Restore::Nothing;
-        }
-        let (Some(mut before), Some(now)) = (object(before_text, limit), object(shown, limit))
-        else {
-            return Restore::NotOurs;
-        };
-        if !ours(&slot.item.patch, &before, &now) {
-            return Restore::NotOurs;
-        }
-        before.remove("activation");
-        Restore::Item(Box::new(Item {
-            id: slot.item.id,
-            patch: before,
-            held: Some(shown.into()),
-            shown: None,
-            restore: true,
-            cancels: None,
-        }))
-    }
-}
-
-enum Restore {
-    /// It is as it was before.
-    Nothing,
-    /// It shows something that this operation did not set.
-    NotOurs,
-    Item(Box<Item>),
 }
 
 /// Whether a text is the `/active` of an IS-05 Receiver or Sender: its
@@ -2349,16 +2488,6 @@ fn same(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
-}
-
-/// Whether two `/active` texts say the same but for `activation`.
-fn same_but_activation(a: &str, b: &str, limit: usize) -> bool {
-    let read = |t: &str| {
-        let mut m = object(t, limit)?;
-        m.remove("activation");
-        Some(Value::Object(m))
-    };
-    matches!((read(a), read(b)), (Some(x), Some(y)) if same(&x, &y))
 }
 
 /// Whether every difference between what a device showed `before` and
@@ -2651,17 +2780,27 @@ mod tests {
         assert!(!same(&v("5004"), &v(r#""5004""#)));
         assert!(!same(&v("true"), &v("false")));
         assert!(!same(&v("null"), &v("false")));
-        assert!(same_but_activation(
-            r#"{"a":1,"activation":{"mode":null}}"#,
-            r#"{"activation":{"mode":"activate_immediate"},"a":1.0}"#,
-            1024
-        ));
-        assert!(!same_but_activation(r#"{"a":1}"#, r#"{"a":2}"#, 1024));
-        assert!(
-            !same_but_activation(r#"{"a":1}"#, r#"{"a":1}"#, 4),
-            "over the limit"
+        let d = |t: &str| digest(t, 1024);
+        assert!(d("{}").is_some());
+        assert_eq!(
+            d(r#"{"a":1,"B":"FE80::1","activation":{"mode":null}}"#),
+            d(r#"{"activation":{"mode":"activate_immediate"},"B":"fe80::1","a":1.0}"#),
         );
-        assert!(!same_but_activation("x", "x", 1024), "not JSON");
+        for other in [
+            r#"{"a":2}"#,
+            r#"{"a":"1"}"#,
+            r#"{"b":1}"#,
+            r#"{"a":[1]}"#,
+            r#"{"a":true}"#,
+            r#"{"a":null}"#,
+            r#"{"a":1,"b":null}"#,
+        ] {
+            assert_ne!(d(r#"{"a":1}"#), d(other), "{other}");
+        }
+        assert_ne!(d(r#"{"a":["bc","d"]}"#), d(r#"{"a":["b","cd"]}"#));
+        assert_ne!(d(r#"{"a":[[1],2]}"#), d(r#"{"a":[[1,2]]}"#));
+        assert_eq!(digest(r#"{"a":1}"#, 4), None, "over the limit");
+        assert_eq!(d("x"), None, "not JSON");
     }
 
     #[test]

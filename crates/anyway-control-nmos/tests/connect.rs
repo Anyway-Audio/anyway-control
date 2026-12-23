@@ -562,11 +562,9 @@ fn a_click_is_a_patch_and_the_devices_own_active_read_after_it() {
         active["transport_params"][0]["multicast_ip"],
         json!("239.69.1.2")
     );
-    // What was there before, and what is there now, are kept as text.
+    // What was there before is kept, for an undo.
     let before: Value = serde_json::from_str(o.before(id).unwrap()).unwrap();
     assert_eq!(before["sender_id"], Value::Null);
-    let after: Value = serde_json::from_str(o.after(id).unwrap()).unwrap();
-    assert_eq!(after, active);
 }
 
 #[test]
@@ -1948,6 +1946,76 @@ fn a_scheduled_change_is_not_sent_once_its_time_has_passed() {
     }
     assert_eq!((n.sent("PATCH"), n.sent("POST")), (0, 0));
     assert!(o.undo().is_empty());
+}
+
+#[test]
+fn sixteen_devices_at_a_time_and_a_dead_one_gives_its_place_back() {
+    let nodes: Vec<Node> = (0..40u8)
+        .map(|n| node_at(&format!("192.0.2.{}:80", n + 100), n))
+        .collect();
+    let now = secs(10);
+    let of = |when| {
+        let mut n = 0;
+        let entries = nodes
+            .iter()
+            .map(|node| {
+                n += 1;
+                let mut e = entries(node, &[0]).remove(0);
+                // (Two of the salts give the same IDs.)
+                e.item = connect(Uuid::new_v4([n; 16]));
+                e
+            })
+            .collect();
+        Take::new(entries, when, None, &Config::default(), &still).unwrap()
+    };
+    // None answers: 16 are asked, the next 16 when those have failed.
+    let asked = |take: &mut Take, at| {
+        let mut devices = BTreeSet::new();
+        let mut calls = Vec::new();
+        while let Some(call) = take.poll(at) {
+            assert_eq!(call.method, "GET");
+            if call.addr != host_addr() {
+                devices.insert(call.addr);
+            }
+            calls.push(call.id);
+        }
+        (devices, calls)
+    };
+    let mut take = of(When::Now);
+    let mut met = BTreeSet::new();
+    for (round, count) in [(0, 16), (1, 16), (2, 8)] {
+        let at = now + secs(5 * round);
+        let (devices, calls) = asked(&mut take, at);
+        assert_eq!(devices.len(), count);
+        assert_eq!(take.wake_at(at), None, "only answers are awaited");
+        met.extend(devices);
+        for id in calls {
+            take.answer(at + secs(5), id, Reply::Failed(Failure::Timeout));
+        }
+    }
+    assert_eq!(met.len(), 40);
+    assert!(take.is_done());
+    assert_eq!(take.report().not_done.len(), 40);
+    // At a time that comes while the first 16 still say nothing: the
+    // others are never asked, and nothing goes out late.
+    let mut take = of(When::At {
+        tai: tai(now + secs(2)),
+        due: now + secs(2),
+    });
+    let (devices, calls) = asked(&mut take, now);
+    assert_eq!(devices.len(), 16);
+    for id in calls {
+        take.answer(now + secs(5), id, Reply::Failed(Failure::Timeout));
+    }
+    let (devices, _) = asked(&mut take, now + secs(5));
+    assert!(devices.is_empty() && take.is_done());
+    let late = take
+        .report()
+        .not_done
+        .iter()
+        .filter(|l| l.outcome == Outcome::TooLate)
+        .count();
+    assert_eq!(late, 24);
 }
 
 #[test]

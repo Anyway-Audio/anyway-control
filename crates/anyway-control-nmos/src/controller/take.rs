@@ -20,6 +20,12 @@
 //! use, and the caller gives it. A change that is not out when its time
 //! has come is not sent.
 //!
+//! At most [`DEVICES_AT_ONCE`] devices are being read or sent to at a
+//! time, however many there are; one whose request is answered and that
+//! waits for the Take's time gives its place to the next. What is kept
+//! of a change that is over is its outcome and what an undo needs, and
+//! what may be kept of each is less in a large Take ([`KEPT_BYTES`]).
+//!
 //! A Receiver or Sender is in a Take once: the same one by two links (a
 //! device's Connection API at two versions) is refused.
 
@@ -47,6 +53,16 @@ pub struct Entry {
 
 /// The most devices (and sides) in one [`Take`].
 pub const MAX_DEVICES: usize = 1_024;
+
+/// The most devices (and sides) that are being read or sent to at a
+/// time.
+pub const DEVICES_AT_ONCE: usize = 16;
+
+/// What the changes of a Take share of texts from devices: each may keep
+/// its part of this of its `/active`, and carry as large a transport
+/// file, at most [`Config::resource_bytes`] and [`Config::sdp_bytes`]
+/// and never less than 4 KiB (a real one is 1 to 2 KiB).
+pub const KEPT_BYTES: usize = 2 << 20;
 
 /// Why a [`Take`] cannot be made. Nothing was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +186,10 @@ impl Take {
         config: &Config,
         is: &dyn Fn(Uuid) -> Option<Shown>,
     ) -> Result<Take, TakeFault> {
+        let mut config = config.clone();
+        let part = (KEPT_BYTES / entries.len().max(1)).max(4 << 10);
+        config.resource_bytes = config.resource_bytes.min(part);
+        config.sdp_bytes = config.sdp_bytes.min(part);
         let mut groups: Vec<(Control, Side, Vec<Item>)> = Vec::new();
         let mut order = Vec::with_capacity(entries.len());
         let mut ids = std::collections::BTreeSet::new();
@@ -225,8 +245,12 @@ impl Take {
     /// gives `None`.
     pub fn poll(&mut self, now: Duration) -> Option<Call> {
         let n = self.operations.len();
+        let full = self.is_full();
         for step in 0..n {
             let at = (self.next + step) % n;
+            if full && !self.operations[at].is_busy() {
+                continue;
+            }
             if let Some(call) = self.operations[at].poll(now) {
                 // The next poll begins at the device after: no device
                 // waits for another's calls.
@@ -247,7 +271,17 @@ impl Take {
 
     /// When to poll next if nothing is answered first.
     pub fn wake_at(&self, now: Duration) -> Option<Duration> {
-        self.operations.iter().filter_map(|o| o.wake_at(now)).min()
+        let full = self.is_full();
+        self.operations
+            .iter()
+            .filter(|o| !full || o.is_busy())
+            .filter_map(|o| o.wake_at(now))
+            .min()
+    }
+
+    /// Whether no other device may be called before an answer comes.
+    fn is_full(&self) -> bool {
+        self.operations.iter().filter(|o| o.is_busy()).count() >= DEVICES_AT_ONCE
     }
 
     /// Whether every change has a final outcome.
