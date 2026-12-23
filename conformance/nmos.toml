@@ -35,7 +35,7 @@ answer = "https://github.com/Anyway-Audio/anyway-control/issues"
 
 [[identification]]
 item = "Implementation and version"
-answer = "Anyway Control after 0.1.0-beta.11: `anyway-control-nmos`, `anyway-control-nmos-net` and the program `anyway-nmos-control`"
+answer = "Anyway Control 0.1.0-beta.12: `anyway-control-nmos`, `anyway-control-nmos-net` and the program `anyway-nmos-control`"
 
 [[identification]]
 item = "Protocol"

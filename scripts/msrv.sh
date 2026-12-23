@@ -90,6 +90,19 @@ skip() {
 }
 # Captured first: under pipefail, `grep -q` ending a pipe early can fail it.
 installed="$(rustup toolchain list 2>/dev/null || true)"
+# The name under which a toolchain of this version is installed: `1.95.0` or
+# `1.95` (rustup lets either name it), found by what `rustc --version` says.
+# Empty when there is none.
+installed_as() {
+    local want="$1" name
+    for name in "$want" "${want%.*}"; do
+        grep -q "^$name" <<<"$installed" || continue
+        if [ "$(rustc "+$name" --version 2>/dev/null | cut -d' ' -f2)" = "$want" ]; then
+            echo "$name"
+            return
+        fi
+    done
+}
 # The lock file resolved for the declared version, then put back.
 saved="$(mktemp "${TMPDIR:-/tmp}/anyway-control-msrv.XXXXXX")"
 cp Cargo.lock "$saved"
@@ -97,11 +110,12 @@ trap 'mv "$saved" Cargo.lock' EXIT
 CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update --quiet
 for row in "${table[@]}"; do
     IFS='|' read -r crate toolchain _ args <<<"$row"
-    if ! grep -q "^$toolchain" <<<"$installed"; then
+    name="$(installed_as "$toolchain")"
+    if [ -z "$name" ]; then
         skip "Rust $toolchain not installed; $crate ${args:-(default features)} not checked on it"
         continue
     fi
     echo "msrv: $crate ${args:-(default features)} on $toolchain"
     # shellcheck disable=SC2086
-    cargo "+$toolchain" check -p "$crate" $args
+    cargo "+$name" check -p "$crate" $args
 done

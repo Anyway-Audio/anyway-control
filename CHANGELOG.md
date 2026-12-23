@@ -9,8 +9,22 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
-- **Breaking** (`anyway-control-nmos`, feature `controller`; on crates.io in `0.1.0-beta.11`): the last argument of `Operation::new` and of `Take::new`, and the one of `compare`, is now `&dyn Now` (a trait) where it was `&dyn Fn(Uuid) -> Option<Shown>`. **Change:** pass `&AsHeld { held, peers }` (`held`: the mirror or all sources, `peers`: the filter of addresses that may be called) for what a mirror holds; for anything else, implement `Now` (`sender` and `target`). Both are in `controller::connect`.
-- **Breaking** (`anyway-control-nmos`, feature `is12`): `ncp::monitor::Observation` has a new field, `taken`: another number at every activation, also one that changed nothing. **Change:** give a count of the activations; with a constant, only those that change something are seen.
+- **Fixed** `anyway-nmos-control` and `anyway-control-nmos` (feature `controller`): the words where a Take stops because something changed meanwhile. A device that is reached through another network card was said to be "at another address", with the same address behind it; now the card is named by its address. A sender whose transport file is another one at the same place is said to have that, with the file's path.
+- **Fixed** `anyway-nmos-control`: `list` with a `--wait` under 6 s said that no registry and no Node was found where two were there and a person had to choose. It says that now.
+
+## 0.1.0-beta.12 (2026-12-23), an NMOS controller for a terminal, the secure transport in a WebSocket, every IS-12 change told
+
+The nine crates on crates.io move to `0.1.0-beta.12` together, each requiring the others at exactly that version. They require `anyway-http` at `0.1.0-beta.14`, `anyway-dns` at `0.1.0-beta.13` and `anyway-trust` at `0.1.0-beta.11`, crates of Anyway Base.
+
+### What breaks, and what to change
+
+Two breaks, both in `anyway-control-nmos` and behind a feature that is not on by default (`controller` and `is12`). `scripts/semver-report.sh` cannot see them: it checks the default features and `registry`.
+
+1. **Breaking** (`anyway-control-nmos`, feature `controller`; on crates.io in `0.1.0-beta.11`): the last argument of `Operation::new` and of `Take::new`, and the one of `compare`, is now `&dyn Now` (a trait) where it was `&dyn Fn(Uuid) -> Option<Shown>`. **Change:** pass `&AsHeld { held, peers }` (`held`: the mirror or all sources, `peers`: the filter of addresses that may be called) for what a mirror holds; for anything else, implement `Now` (`sender` and `target`). Both are in `controller::connect`.
+2. **Breaking** (`anyway-control-nmos`, feature `is12`): `ncp::monitor::Observation` has a new field, `taken`: another number at every activation, also one that changed nothing. **Change:** give a count of the activations; with a constant, only those that change something are seen.
+
+### Changes
+
 - **Fixed** (`anyway-control-nmos-net`, feature `registry`): the first connection after all places were taken and then let go is answered. It was refused with 503.
 - **Fixed** (`anyway-control-net`, features `web` and `websocket`; `anyway-control-nmos`, feature `is12-net`; `anyway-control-nmos-net`, feature `registry`): a peer whose connection is ended while it still sends reads what was said last. The connection was closed with its bytes unread, which resets it, and on Windows a reset takes away what was not read yet. Measured there: of 240 AES70 WebSockets closed for a message that is too long or is not OCP.1, whose page read only after it had sent, none was told why; of those that read all the time 235 were. The server now ends its sending side and reads on until the peer closes, for at most 1 s and 1 MiB (`anyway_http::goodbye`), with the session's place free meanwhile. For AES70 over TCP and TLS too, whose last words are Exception notifications.
 - **Fixed** (`anyway-control-nmos`, feature `is12-net`; `anyway-control-nmos-net`, feature `registry`): a client's own close of a WebSocket is answered with one (RFC 6455 section 5.5.1), which it was not.
