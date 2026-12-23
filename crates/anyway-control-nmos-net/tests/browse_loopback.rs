@@ -130,31 +130,34 @@ async fn registries_and_nodes_are_found_and_looking_announces_nothing() {
     assert!(from.elapsed() >= NODES_AFTER);
     wait("the closed one is counted", || look.nodes_not_usable() == 1);
 
-    // A registry comes: it alone is read.
+    // A registry is announced, and does not answer: it is tried, and takes
+    // nothing away.
     let q = announce(&theirs, QUERY_TYPE, "Hall A", 49110, &GOOD);
-    wait("the registry is read", || read(&r) == [at(49110)]);
-    // The browse for Nodes has ended with it, and what it counted.
-    wait("no Nodes are looked for", || look.nodes_not_usable() == 0);
+    let both = [at(49110), at(49101)];
+    wait("the registry is tried", || read(&r) == both);
     assert_eq!(look.label(at(49110)).as_deref(), Some("Hall A"));
     assert!(look.others_like_it().is_empty());
     let q2 = announce(&theirs, QUERY_TYPE, "Hall B", 49111, &GOOD);
-    wait("the other is known", || {
-        look.others_like_it() == [at(49111)]
-    });
-    assert_eq!(read(&r), [at(49110)]);
+    wait("the other is known", || !look.others_like_it().is_empty());
+    let now = read(&r);
+    assert!(now.len() == 2 && now[1] == at(49101), "{now:?}");
+    assert_eq!(look.nodes_not_usable(), 1);
 
-    // A person names one that nobody announces; and takes it back.
+    // A person names one that nobody announces: it alone is read, and no
+    // Nodes are looked for. And takes it back.
     look.set_named(&[at(49120)]);
     wait("the named one is read", || read(&r) == [at(49120)]);
+    wait("no Nodes are looked for", || look.nodes_not_usable() == 0);
     look.set_named(&[]);
-    wait("one that was found is read", || {
-        read(&r).first().is_some_and(|a| a.port() < 49120)
+    wait("one that was found is tried, and the Node read", || {
+        let read = read(&r);
+        read.len() == 2 && read[0].port() < 49120 && read[1] == at(49101)
     });
 
-    // Both say goodbye, and never answered: the Nodes again.
+    // Both say goodbye, and never answered.
     q.unregister();
     q2.unregister();
-    wait("the Node is read again", || read(&r) == [at(49101)]);
+    wait("the Node alone is read", || read(&r) == [at(49101)]);
     // The Node goes too.
     node.unregister();
     wait("nothing is read", || read(&r).is_empty());

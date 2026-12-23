@@ -89,6 +89,13 @@ impl Reader {
         shared.set.notify_one();
     }
 
+    /// Whether Nodes are to be read themselves now
+    /// ([`Sources::wants_nodes`]).
+    pub fn wants_nodes(&self) -> bool {
+        let now = self.0.shared.now();
+        self.with(|s| s.wants_nodes(now))
+    }
+
     /// What this program uses itself ([`Sources::set_pinned`]).
     pub fn set_pinned(&self, pinned: &[(Kind, Uuid)]) {
         self.0.shared.lock().set_pinned(pinned);

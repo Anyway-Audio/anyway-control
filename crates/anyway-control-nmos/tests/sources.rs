@@ -487,6 +487,82 @@ fn many_better_ones_announced_do_not_push_out_the_one_that_is_read() {
 }
 
 #[test]
+fn a_registry_that_never_answers_takes_no_node_away() {
+    // The review of db52fc4: one announcement of a registry that is not
+    // there emptied the list of the Nodes, for good.
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.put(reg(50), 5, Some(1));
+    n.put(reg(51), 6, Some(1));
+    n.s.set_nodes(n.now, &[reg(50), reg(51)]);
+    n.pass(2);
+    n.down(reg(1), true);
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    for _ in 0..200 {
+        n.pass(1);
+        assert_eq!(n.labels(), ["node 5 at 1", "node 6 at 1"]);
+        assert!(n.s.iter(Kind::Node).all(|(_, s)| s.confirmed));
+        assert_eq!(n.s.trying(), Some(reg(1)));
+        assert!(n.s.wants_nodes(n.now));
+    }
+    // It answers: it alone is read.
+    n.put(reg(1), 7, Some(1));
+    n.down(reg(1), false);
+    n.pass(70);
+    assert_eq!(
+        (n.labels(), n.s.trying()),
+        (vec!["node 7 at 1".into()], None)
+    );
+    assert_eq!(n.s.mirrors().count(), 1);
+    assert!(!n.s.wants_nodes(n.now));
+    // It is out for a while: nothing changes. Then the Nodes are read
+    // beside it, and what it had stays, not confirmed.
+    n.down(reg(1), true);
+    n.pass(20);
+    assert_eq!(n.labels(), ["node 7 at 1"]);
+    assert!(!n.s.wants_nodes(n.now));
+    n.pass(20);
+    assert_eq!(n.labels(), ["node 5 at 1", "node 6 at 1", "node 7 at 1"]);
+    let confirmed: Vec<bool> = n.s.iter(Kind::Node).map(|(_, s)| s.confirmed).collect();
+    assert_eq!(confirmed, [true, true, false]);
+    n.down(reg(1), false);
+    n.pass(70);
+    assert_eq!(n.labels(), ["node 7 at 1"]);
+}
+
+#[test]
+fn dead_registries_do_not_keep_the_right_one_out() {
+    // The review of db52fc4: sixteen of a better or the same priority, there
+    // first. And more than are listed.
+    for dead in [16, 40] {
+        let mut n = Net::new(Config::default());
+        half(&mut n, reg(200), 1, 10);
+        let mut all: Vec<Found> = (1..=dead).map(|k| found(k, 5)).collect();
+        for k in 1..=dead {
+            n.down(reg(k), true);
+        }
+        n.s.set_registries(n.now, &all);
+        n.pass(5);
+        all.push(found(200, 5));
+        // A browse gives its whole list again and again.
+        let from = n.now;
+        while n.s.reading().map(|f| f.addr) != Some(reg(200))
+            || n.standings().iter().all(|s| *s != LIVE)
+        {
+            n.s.set_registries(n.now, &all);
+            n.pass(1);
+            assert!(n.now < from + secs(900), "{dead}: never");
+        }
+        println!("{dead} dead ones: read after {:?}", n.now - from);
+        for _ in 0..100 {
+            n.s.set_registries(n.now, &all);
+            n.pass(1);
+            assert_eq!(taken(&n, 10), Ok(()));
+        }
+    }
+}
+
+#[test]
 fn a_successor_that_never_was_there_takes_nothing_away() {
     let mut n = Net::new(Config::default());
     half(&mut n, reg(1), 1, 10);
