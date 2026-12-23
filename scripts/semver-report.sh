@@ -220,6 +220,11 @@ check anyway-control-net --default-features --features controller,device,websock
 check anyway-control-web --default-features
 check_if_published anyway-control-discovery --default-features --features net,server,server-web
 check_if_published anyway-control-nmos --default-features
+# The module registry is the part of the crate that a program runs (the
+# program anyway-nmos-registry), and the one the default features leave out.
+# Features the last published version does not have (is12, is12-net,
+# controller) add to the API and cannot break it, so they are not named here.
+check_if_published anyway-control-nmos --default-features --features registry
 check_if_published anyway-control-face --default-features --features std,engine
 
 {
