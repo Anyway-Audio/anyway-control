@@ -13,6 +13,7 @@ note were written under the old names and stay as written.
   - A client that offers this subprotocol beside `AES70-OCP.1` now gets the secure one, where it got the plain one.
   - A server with several secure listeners has one set of places for their handshakes, where each listener had its own.
 - **Added** (`anyway-control-net`, features `secure` and `controller`): `secure::controller::prove_over` and `ask_over`, which are `connect_unverified` and `ask_to_pair` over a stream already connected.
+- **Security** (`anyway-control-net`, features `websocket` and `web`): a WebSocket that sends pings, pongs or empty messages without end is closed with 1008. Each ping is answered, so that a few connections could slow every session of a device. A connection has 60 of them when it is new (`ws::IDLE_FRAMES`) and 10 more each second, of which it keeps up to 600: a client that pings ten times a second notices nothing. The same holds for a controller's WebSocket to a device.
 
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 
