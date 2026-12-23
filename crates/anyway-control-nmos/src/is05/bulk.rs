@@ -16,12 +16,14 @@ use crate::json_memory::check_body;
 /// its element).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct BulkItem {
     /// The Sender or Receiver.
     pub id: Uuid,
     /// Its `PATCH /staged` body.
     pub params: Value,
 }
+crate::serde_util::object_only!(BulkItem);
 
 /// One element of a bulk answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
