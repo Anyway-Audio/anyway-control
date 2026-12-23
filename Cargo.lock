@@ -198,9 +198,11 @@ dependencies = [
  "futures-util",
  "httparse",
  "if-addrs",
+ "libc",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -238,9 +240,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "468f90727f60f2e54b335b6d5bf7d8fcbad60b23223c5d6cf9f010964a8ce66f"
+checksum = "b206299af158d0ef0dae3240eda8c84afd69dabaffa7ece6e6ec71cedc82eb3b"
 dependencies = [
  "if-addrs",
  "libc",
@@ -271,6 +273,7 @@ dependencies = [
  "anyway-dns",
  "anyway-http",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

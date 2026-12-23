@@ -12,6 +12,29 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+/// Tells of each Ctrl-C. One for as long as they are waited for: a new one
+/// for each would miss what is pressed between two.
+pub struct Presses(
+    #[cfg(unix)] tokio::signal::unix::Signal,
+    #[cfg(windows)] tokio::signal::windows::CtrlC,
+);
+
+impl Presses {
+    /// From now on, on this runtime.
+    pub fn new() -> std::io::Result<Presses> {
+        #[cfg(unix)]
+        let presses = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
+        #[cfg(windows)]
+        let presses = tokio::signal::windows::ctrl_c();
+        presses.map(Presses)
+    }
+
+    /// The next one. `false`: there are no more.
+    pub async fn next(&mut self) -> bool {
+        self.0.recv().await.is_some()
+    }
+}
+
 /// How often Ctrl-C was pressed.
 static PRESSED: AtomicU32 = AtomicU32::new(0);
 /// How often when the last command began.
@@ -34,7 +57,10 @@ pub fn end_at_the_second() {
             .enable_io()
             .build();
         let Ok(own) = own else { return };
-        while own.block_on(tokio::signal::ctrl_c()).is_ok() {
+        let Ok(mut presses) = own.block_on(async { Presses::new() }) else {
+            return;
+        };
+        while own.block_on(presses.next()) {
             let pressed = PRESSED.fetch_add(1, Ordering::SeqCst) + 1;
             if pressed.wrapping_sub(BEFORE.load(Ordering::SeqCst)) >= 2 {
                 std::thread::sleep(TO_SAY_SO);

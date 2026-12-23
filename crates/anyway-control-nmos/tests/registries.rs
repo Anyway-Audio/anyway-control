@@ -67,6 +67,7 @@ fn ranked(b: &Registries, now: Duration) -> Vec<(SocketAddr, u32)> {
 }
 
 const NOBODY: fn(SocketAddr) -> bool = |_| false;
+const ALL: fn(SocketAddr) -> bool = |_| true;
 const ELSEWHERE: Option<NotUsed> = Some(NotUsed::AnotherNetwork);
 
 #[test]
@@ -89,7 +90,7 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     // The hotel. While the old connection lasts it goes on, and no new one
     // is made; then it is only shown.
     b.review(s(90_002), &|a| a == at(1));
-    b.moved(s(90_003), true);
+    b.moved(s(90_003), &NOBODY, &ALL);
     assert_eq!(listed(&b), [(at(1), None)]);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     assert_eq!(b.unconfirmed_since(at(1)), Some(s(90_003)));
@@ -100,14 +101,14 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     let mut c = Registries::default();
     c.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
     c.review(s(2), &|a| a == at(1));
-    c.moved(s(3), false);
+    c.moved(s(3), &NOBODY, &NOBODY);
     assert_eq!(listed(&c), [(at(1), ELSEWHERE)]);
     c.review(s(4), &|a| a == at(1));
     assert_eq!(listed(&c), [(at(1), ELSEWHERE)]);
     // Let in, its answers count again.
     assert!(c.let_in(at(1)));
     c.review(s(5), &|a| a == at(1));
-    c.moved(s(6), true);
+    c.moved(s(6), &NOBODY, &ALL);
     assert_eq!(listed(&c), [(at(1), None)]);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     assert_eq!(b.label(at(1)), Some("Hall"));
@@ -125,11 +126,11 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     assert!(b.let_in(at(1)) && !b.let_in(at(7)));
     assert_eq!(listed(&b), [(at(1), None), (at(2), None)]);
     assert_eq!(b.host(at(1).ip()), Host::ByDns);
-    b.moved(s(200_010), true);
+    b.moved(s(200_010), &NOBODY, &ALL);
     assert_eq!(listed(&b), [(at(1), ELSEWHERE), (at(2), ELSEWHERE)]);
     // Back. The same address is no proof that this is the studio: it is not
     // called before the server has named it again.
-    b.moved(s(200_020), true);
+    b.moved(s(200_020), &NOBODY, &ALL);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     b.found(s(200_021), "hall", SERVER, said("Hall", &[at(1)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
@@ -146,9 +147,9 @@ fn the_new_networks_own_word_counts() {
     // The same address there is another registry's; and the very same one is
     // reached through a VPN.
     let mut b = Registries::default();
-    b.moved(s(0), true);
+    b.moved(s(0), &NOBODY, &ALL);
     b.found(s(1), "hall.studio", SERVER, said("Hall", &[at(1), at(2)]));
-    b.moved(s(2), true);
+    b.moved(s(2), &NOBODY, &ALL);
     b.found(s(3), "desk.van", SERVER, said("Desk", &[at(1)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
     assert_eq!(b.host(at(1).ip()), Host::ByDns);
@@ -157,7 +158,7 @@ fn the_new_networks_own_word_counts() {
     assert_eq!(listed(&b), [(at(1), None), (at(2), None)]);
     assert_eq!(b.not_the_same(at(1), &[at(2), at(3)]), [at(3)]);
     // A person's word is on the one address that was given.
-    b.moved(s(5), true);
+    b.moved(s(5), &NOBODY, &ALL);
     assert!(b.let_in(at(2)));
     assert_eq!(listed(&b), [(at(1), ELSEWHERE), (at(2), None)]);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
@@ -185,7 +186,7 @@ fn what_answers_is_not_taken_away_and_what_is_kept_is_bounded() {
     assert_eq!(listed(&b), []);
 
     b.found(s(6_000), "good", SERVER, said("", &[at(1)]));
-    b.moved(s(6_001), true);
+    b.moved(s(6_001), &NOBODY, &ALL);
     b.review(s(6_002), &|a| a == at(1));
     for n in 0..200u8 {
         b.found(s(7_000), &n.to_string(), SERVER, said("", &[at(n.max(2))]));
@@ -226,7 +227,7 @@ fn a_public_address_is_a_persons_to_name() {
 fn one_that_announces_itself_is_held_to_the_same() {
     // The same laptop, and a registry on the studio's own switch.
     let mut b = Registries::default();
-    b.moved(s(0), true);
+    b.moved(s(0), &NOBODY, &ALL);
     b.found(s(1), "hall", Way::Multicast, said("Hall", &[at(1)]));
     assert_eq!(
         (b.host(at(1).ip()), b.way(at(1))),
@@ -235,9 +236,9 @@ fn one_that_announces_itself_is_held_to_the_same() {
     b.review(s(2), &|a| a == at(1));
     // The cable was out for a moment, and the address is the same again: that
     // is no proof. It goes on when it announces itself again.
-    b.moved(s(3), false);
+    b.moved(s(3), &NOBODY, &NOBODY);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
-    b.moved(s(4), false);
+    b.moved(s(4), &NOBODY, &NOBODY);
     b.review(s(5), &|a| a == at(1));
     assert_eq!(
         (listed(&b), b.host(at(1).ip())),
@@ -252,7 +253,7 @@ fn one_that_announces_itself_is_held_to_the_same() {
     assert_eq!(b.unconfirmed_since(at(1)), None);
 
     // The hotel: its goodbye, or an interface that went, is no word on it.
-    b.moved(s(10), false);
+    b.moved(s(10), &NOBODY, &NOBODY);
     b.lost(s(10), "hall");
     b.lost_all(s(11), |way| way == Way::Multicast);
     b.review(s(12), &|a| a == at(1));
@@ -272,7 +273,7 @@ fn one_that_announces_itself_is_held_to_the_same() {
 
     // Back in the studio, where it says goodbye: gone, but for the two
     // minutes that one that is started again has.
-    b.moved(s(9_010), false);
+    b.moved(s(9_010), &NOBODY, &NOBODY);
     b.found(s(9_011), "hall", Way::Multicast, said("Hall", &[at(1)]));
     b.review(s(9_012), &|a| a == at(1));
     b.lost_all(s(9_013), |way| way == Way::Multicast);
@@ -498,8 +499,9 @@ fn whatever_happens_nobody_is_called_in_another_network() {
         };
         let mut b = Registries::default();
         let (mut now, mut here) = (s(1), 0u64);
-        // Where each address was found or let in last, by a reading of our own.
-        let mut good: std::collections::BTreeSet<(u64, u8)> = Default::default();
+        // Those found or let in since the link that leads to them was lost, by
+        // a reading of our own.
+        let mut good: std::collections::BTreeSet<u8> = Default::default();
         let mut live: Option<u8> = None;
         for _ in 0..400 {
             now += [Duration::ZERO, s(1), s(30), s(500)][below(4) as usize];
@@ -510,19 +512,24 @@ fn whatever_happens_nobody_is_called_in_another_network() {
             match below(9) {
                 0 => {
                     here += 1;
-                    let last = below(2) == 0;
-                    b.moved(now, last);
+                    let (leads, goes_on) = (below(64), below(64));
+                    let of = |some: u64, a: SocketAddr| {
+                        (1..=6).any(|n| a == at(n) && some >> (n - 1) & 1 == 1)
+                    };
+                    b.moved(now, &|a| of(leads, a), &|a| of(goes_on, a));
+                    good.retain(|n| of(leads, at(*n)));
+                    let last = live.is_some_and(|n| of(goes_on, at(n)));
                     live = live.filter(|_| last);
                 }
                 1 | 2 => {
                     b.found(now, &name, way, said("", &[at(n)]));
-                    good.insert((here, n));
+                    good.insert(n);
                 }
                 3 => b.lost(now, &name),
                 4 => b.in_doubt(now, &name),
                 5 => b.lost_all(now, |w| w == way),
                 6 if b.let_in(at(n)) => {
-                    good.insert((here, n));
+                    good.insert(n);
                 }
                 // (It answers only where it may be called.)
                 7 if b.host(at(n).ip()) >= Host::Here => live = Some(n),
@@ -532,7 +539,7 @@ fn whatever_happens_nobody_is_called_in_another_network() {
             let list = b.list(now);
             for n in 1..=6 {
                 let host = b.host(at(n).ip());
-                let may = good.contains(&(here, n));
+                let may = good.contains(&n);
                 assert!(
                     host < Host::Here || may,
                     "seed {seed}: {n} after {here} moves"
@@ -569,4 +576,29 @@ fn a_server_that_says_for_development_takes_away_none_that_is_in_use() {
     // Of two that can be used the server's word counts.
     b.found(s(5), "hall", SERVER, with_priority("Hall", &[at(1)], 50));
     assert_eq!(ranked(&b, s(6)), [(at(1), 50)]);
+}
+
+#[test]
+fn what_happens_to_another_link_counts_for_nothing() {
+    // One by each of two links, and Wi-Fi goes: it led to the second.
+    let mut b = Registries::default();
+    b.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
+    b.found(s(1), "room", Way::Multicast, said("Room", &[at(2)]));
+    b.review(s(2), &|a| a == at(1));
+    let cable = |a: SocketAddr| a == at(1);
+    b.moved(s(3), &cable, &cable);
+    // It is in use, and may be called, though the DNS server is silent now.
+    assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
+    assert_eq!(b.host(at(2).ip()), Host::Elsewhere);
+    assert_eq!(b.unconfirmed_since(at(1)), Some(s(3)));
+    b.review(s(90_000), &NOBODY);
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
+    // A VPN takes the way there, and the connection goes on by its own link.
+    b.review(s(90_001), &cable);
+    b.moved(s(90_002), &NOBODY, &cable);
+    assert_eq!(listed(&b)[0], (at(1), None));
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
+    b.review(s(90_100), &NOBODY);
+    assert_eq!(listed(&b)[0], (at(1), ELSEWHERE));
 }

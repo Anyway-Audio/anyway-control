@@ -36,7 +36,7 @@ With no command it reads commands, one on each line.
 | `take now` | sends all that is held, each as soon as it can be |
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
 | `allow PREFIX` | calls devices in this prefix too, until the program ends |
-| `use ADDR:PORT` | the registry there is the one that was found before this computer was moved |
+| `use ADDR:PORT` | the registry there is the one that was found before the link to it was lost |
 | `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since. The take of another run of the program is named first, and it asks |
 | `undo yes` | the same without asking, for a file of commands |
 
@@ -107,24 +107,28 @@ there and who says so.
 
 **In another network.** What was found in the studio is not called in the
 hotel, where its address is somebody else's. A registry that was found,
-through a DNS server or by multicast, is called only if it was found **since
-this computer was last moved, or may have been**: since it lost a link or an
-address, got another address or another DNS server, or slept. Until then it
-stays in the list, with when it was last confirmed. Where it really is there
-that takes a second or two: it announces itself again when it is asked, or the
-DNS server names it again. Having the same address again is no proof: many
-laptops have one fixed address for every show. If the DNS server is silent
-after a cable was out, and you know that this is the place, say `use
-ADDR:PORT`; that counts for this one address, until the next move.
+through a DNS server or by multicast, is called while **the link that leads to
+it** is the one it was found by: this computer's own address and card on the
+way there. Once that link or its address was lost, or another one leads there,
+or this computer slept, the registry stays in the list, with when it was last
+confirmed, and is called when it is found again. Where it really is there that
+takes a second or two: it announces itself again when it is asked, or the DNS
+server names it again. Having the same address again is no proof: many laptops
+have one fixed address for every show. If the DNS server is silent after a
+cable was out, and you know that this is the place, say `use ADDR:PORT`; that
+counts for this one address, until that link is lost again.
 
-A connection that is there goes on when a VPN comes; it ends with the address
-or the link. **A registry that you named with `--registry` is contacted in
-every network, and in whatever subnet it is.** With `--no-local-subnets`
-nothing else is called but the `--allow` prefixes, whatever a DNS server says.
+What happens to another card changes nothing: Wi-Fi beside a cable may come
+and go, also when the DNS server that named the registry was behind it. A
+connection that is there goes on when a VPN comes; it ends with the link it was
+made from. **A registry that you named with `--registry` is contacted in every
+network, and in whatever subnet it is.** With `--no-local-subnets` nothing else
+is called but the `--allow` prefixes, whatever a DNS server says.
 
 What it cannot see: that the switch this computer is plugged into was itself
-carried to another network, with nothing else changed; and on macOS and
-Windows a cable that was out for less than a second.
+carried to another network, with nothing else changed; that a virtual machine
+was stopped and started somewhere else; and on macOS and Windows a cable that
+was out for less than a second.
 
 A registry that is found takes over from devices that answer only after it
 has been live for 10 s without a break. What was there and is not in it stays

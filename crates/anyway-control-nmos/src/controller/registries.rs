@@ -13,14 +13,15 @@
 //! **In which network it was found counts.** `10.1.2.3` is the registry in
 //! the studio, and somebody else's machine in the hotel. So what was found
 //! stays in the list with the time it was last confirmed, and **a new
-//! connection is made to it only if it was found since this computer was
-//! last moved** ([`Registries::moved`], [`Registries::host`]), or may have
-//! been. Until then it is [`NotUsed::AnotherNetwork`]: until it is found
-//! again (the same address is enough), or a person says so for that one
-//! ([`Registries::let_in`]). A connection that is there goes on, unless this
-//! computer has lost an address or a link it had: then it cannot, and what
-//! it still seems to say for some seconds is not believed. One that a person
-//! *named* is not in here: it is that person's word, in every network.
+//! connection is made to it only if the link that leads to it is the one it
+//! was found by, and was there all the while** ([`Registries::moved`],
+//! [`Registries::host`]). Otherwise it is [`NotUsed::AnotherNetwork`]: until
+//! it is found again (the same address is enough), or a person says so for
+//! that one ([`Registries::let_in`]). What happens to another link counts
+//! for nothing. A connection that is there goes on while its own link does;
+//! then it cannot, and what it still seems to say for some seconds is not
+//! believed. One that a person *named* is not in here: it is that person's
+//! word, in every network.
 //!
 //! **Where it may be.** One that announces itself is where the caller lets
 //! it be: on the local subnets. One that a DNS server names is mostly in
@@ -69,8 +70,9 @@ pub enum Way {
 pub enum Host {
     /// Nothing: the program's own rules decide.
     Unknown,
-    /// A registry that was found before this computer was moved, or may have
-    /// been: it is not called, though it may be in a subnet of this computer.
+    /// A registry that was not found since the link that leads to it was
+    /// lost, or is another: it is not called, though it may be in a subnet of
+    /// this computer.
     Elsewhere,
     /// A registry that announces itself here: the program's own rules
     /// decide.
@@ -87,8 +89,6 @@ struct Known {
     /// What was said of it when it could be used and answered.
     good: Option<Offer>,
     way: Way,
-    /// After how many moves it was found.
-    network: u64,
     /// It is found now, where this computer is.
     confirmed: bool,
     /// When it last did.
@@ -98,11 +98,22 @@ struct Known {
     last_live: Option<Duration>,
     /// It answers now: the connection may go on.
     live: bool,
-    /// Its connection went with an address of this computer.
+    /// Its connection went with the link it was made from.
     cut: bool,
-    /// The addresses at which a person said that it is this one, since the
-    /// last move.
-    let_in: BTreeSet<SocketAddr>,
+    /// Those of its addresses that another link leads to than when it was
+    /// found, or that a lost one did.
+    elsewhere: BTreeSet<SocketAddr>,
+}
+
+impl Known {
+    fn is_here(&self, addr: SocketAddr) -> bool {
+        !self.elsewhere.contains(&addr)
+    }
+
+    fn is_anywhere_here(&self) -> bool {
+        let all = &self.said.addresses;
+        all.is_empty() || all.iter().any(|a| self.is_here(*a))
+    }
 }
 
 /// Whether it answered within [`KEPT_FOR`].
@@ -113,25 +124,29 @@ fn kept(k: &Known, now: Duration) -> bool {
 /// The registries that are found.
 #[derive(Clone, Debug, Default)]
 pub struct Registries {
-    /// How often this computer was moved.
-    network: u64,
     known: BTreeMap<String, Known>,
     /// How many were found at another address than before.
     readdressed: u64,
 }
 
 impl Registries {
-    /// This computer was moved to another network, or may have been: it lost
-    /// a link or an address, got another one or another DNS server, or slept.
-    /// Nothing that was found is confirmed, or called, until the browse,
-    /// begun anew, tells of it ([`found`](Self::found)). `connections_last`:
-    /// this computer still has every address it had, and had it all the while
-    /// (a VPN came, or the DNS server is another).
-    pub fn moved(&mut self, now: Duration, connections_last: bool) {
-        self.network += 1;
+    /// Something of this computer's network is another: a link, an address,
+    /// the DNS servers; or it slept. The browses begin anew, and nothing that
+    /// was found is confirmed until one tells of it ([`found`](Self::found)).
+    /// `leads`: whether the link that leads to this address is the one that
+    /// did when it was found, and was there all the while: if not, it is
+    /// called no more before that. `goes_on`: whether the link that the
+    /// connection to it was made from was there all the while.
+    pub fn moved(
+        &mut self,
+        now: Duration,
+        leads: &dyn Fn(SocketAddr) -> bool,
+        goes_on: &dyn Fn(SocketAddr) -> bool,
+    ) {
         for k in self.known.values_mut() {
-            k.let_in.clear();
-            if !connections_last {
+            let gone = k.said.addresses.iter().filter(|a| !leads(**a));
+            k.elsewhere.extend(gone);
+            if !k.said.addresses.iter().any(|a| goes_on(*a)) {
                 (k.live, k.cut) = (false, true);
             }
         }
@@ -174,12 +189,11 @@ impl Registries {
                 live: same.is_some_and(|k| k.live),
                 said,
                 way,
-                network: self.network,
                 confirmed: true,
                 at: now,
                 gone: false,
                 cut: false,
-                let_in: BTreeSet::new(),
+                elsewhere: BTreeSet::new(),
             },
         );
         self.bound();
@@ -207,10 +221,10 @@ impl Registries {
     }
 
     /// It is said that it is not there: by the server, by its goodbye. What
-    /// is said after a move counts for what was found after it.
+    /// is said in another network is no word on it.
     pub fn lost(&mut self, now: Duration, name: &str) {
-        let network = self.network;
-        if let Some(k) = self.known.get_mut(name).filter(|k| k.network == network) {
+        let k = self.known.get_mut(name);
+        if let Some(k) = k.filter(|k| k.is_anywhere_here()) {
             if k.confirmed {
                 (k.confirmed, k.at) = (false, now);
             }
@@ -236,7 +250,7 @@ impl Registries {
     pub fn review(&mut self, now: Duration, live: &dyn Fn(SocketAddr) -> bool) {
         for k in self.known.values_mut() {
             // (Of one that is called again here, what it says counts.)
-            k.cut &= k.let_in.is_empty();
+            k.cut &= !k.is_anywhere_here();
             k.live = !k.cut && k.said.addresses.iter().any(|a| live(*a));
             if k.live {
                 k.last_live = Some(now);
@@ -249,22 +263,18 @@ impl Registries {
     }
 
     /// A person says that the one at this address is the one that was found
-    /// before, until this computer is moved again. It counts for this address
-    /// alone, and not for another one of the same registry. `false`: none
+    /// before, until the link that leads to it is lost. It counts for this
+    /// address alone, and not for another one of the same registry. `false`: none
     /// such is listed.
     pub fn let_in(&mut self, addr: SocketAddr) -> bool {
         let mut any = false;
         for k in self.known.values_mut() {
             if k.said.addresses.contains(&addr) {
-                k.let_in.insert(addr);
+                k.elsewhere.remove(&addr);
                 any = true;
             }
         }
         any
-    }
-
-    fn is_here(&self, k: &Known, addr: SocketAddr) -> bool {
-        k.network == self.network || k.let_in.contains(&addr)
     }
 
     /// What is known of the host at an address.
@@ -273,7 +283,7 @@ impl Registries {
             let at = k.said.addresses.iter();
             at.filter(|a| same_host(a.ip(), ip))
                 .map(|a| match k.way {
-                    _ if !self.is_here(k, *a) => Host::Elsewhere,
+                    _ if !k.is_here(*a) => Host::Elsewhere,
                     Way::DnsServer(_) if is_private(ip) => Host::ByDns,
                     _ => Host::Here,
                 })
@@ -295,7 +305,7 @@ impl Registries {
                 _ => k.said.offer,
             };
             for addr in &k.said.addresses {
-                let here = self.is_here(k, *addr);
+                let here = k.is_here(*addr);
                 let elsewhere = (!here && !k.live).then_some(NotUsed::AnotherNetwork);
                 let by_dns = matches!(k.way, Way::DnsServer(_));
                 let public = by_dns && !is_private(addr.ip());
@@ -334,7 +344,7 @@ impl Registries {
             let offer = &k.said.offer;
             let by_dns = matches!(k.way, Way::DnsServer(_));
             (
-                !self.is_here(k, addr),
+                !k.is_here(addr),
                 offer.not_used.is_some() || offer.priority >= DEVELOPMENT_PRIORITY,
                 !by_dns,
                 offer.priority,

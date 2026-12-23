@@ -58,7 +58,7 @@ one with spaces):
                             it must be longer than the slowest device needs
   allow PREFIX              call devices in this prefix too (10.2.3.0/24)
   use ADDRESS:PORT          the registry there is the one that was found before
-                            this computer was moved
+                            the link to it was lost
   undo                      put back what the last take or connect changed, or
                             cancel it if its time has not come; not what
                             somebody else has changed since. In a new run of the
@@ -444,7 +444,7 @@ impl Session {
                         "no registry at {addr} was found; name it with --registry"
                     ));
                 }
-                println!("{addr} is used, until this computer is moved or its link is down again");
+                println!("{addr} is used, until the link that leads to it is lost again");
                 Ok(true)
             }
             ["help"] => {
@@ -552,8 +552,8 @@ impl Session {
                         .to_string()
                 }
                 Standing::NotUsed(NotUsed::AnotherNetwork) => format!(
-                    "found before this computer was moved or its link was down, and not again: not \
-                     called; if it is this one: use {}",
+                    "not found again since the link that leads to it was lost: not called; if it is \
+                     this one: use {}",
                     found.addr
                 ),
                 Standing::NotUsed(why) => format!("not used ({why:?})"),

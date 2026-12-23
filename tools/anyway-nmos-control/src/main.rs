@@ -110,8 +110,9 @@ async fn run(args: Args) -> Result<bool, String> {
     let command = args.command.clone();
     interrupt::end_at_the_second();
     let (told, pressed) = watch::channel(0);
+    let mut presses = interrupt::Presses::new().map_err(|e| format!("Ctrl-C: {e}"))?;
     tokio::spawn(async move {
-        while tokio::signal::ctrl_c().await.is_ok() {
+        while presses.next().await {
             told.send_modify(|n| *n += 1);
         }
     });

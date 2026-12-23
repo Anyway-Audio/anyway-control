@@ -5,7 +5,7 @@
 //! its own connection counts more. A registry or a Node that answered in
 //! the last two minutes, and could be used before, is still listed, and is
 //! not said to be unusable. And a registry that was not found
-//! since this computer was moved is not called, unless a person let it in.
+//! since the link that leads to it was lost is not called, unless a person let it in.
 
 #![no_main]
 
@@ -30,7 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let mut now = Duration::from_secs(1);
     // When each last answered while it was listed as usable.
     let mut answered: BTreeMap<SocketAddr, Duration> = BTreeMap::new();
-    // Those found, or let in, since this computer was moved last.
+    // Those found, or let in, since the link that leads to them was lost.
     let mut may: BTreeSet<SocketAddr> = BTreeSet::new();
     while !script.is_over() {
         let key = (format!("n{}", script.below(6)), script.below(2) as u32);
@@ -78,9 +78,11 @@ fuzz_target!(|data: &[u8]| {
             2 => b.lost(now, &name(&key)),
             3 => b.in_doubt(now, &key.0),
             4 => {
-                b.moved(now, script.byte() & 1 != 0);
-                may.clear();
-                answered.clear();
+                let (leads, goes_on) = (script.byte(), script.byte());
+                let of = |some: u8, addr| (0..6).any(|n| some & (1 << n) != 0 && at(n) == addr);
+                b.moved(now, &|a| of(leads, a), &|a| of(goes_on, a));
+                may.retain(|a| of(leads, *a));
+                answered.retain(|a, _| of(leads, *a));
             }
             5 => {
                 let addr = at(script.below(6));
@@ -113,7 +115,7 @@ fuzz_target!(|data: &[u8]| {
             let called = b.host(addr.ip()) > Host::Elsewhere;
             assert!(
                 !called || may.contains(&addr),
-                "not found since it was moved"
+                "not found since its link was lost"
             );
         }
         let usable = usable(&a, &b, now);

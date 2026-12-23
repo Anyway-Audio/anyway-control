@@ -185,13 +185,14 @@ cat >"$work/dns.py" <<'P'
 # A DNS server with one registry, at 0 s to live as dnsmasq gives it.
 import socket, struct, sys
 def name(n): return b"".join(bytes([len(l)]) + l.encode() for l in n.split(".")) + b"\0"
+registry, port = (sys.argv[2:] + ["10.77.0.5"])[0], int((sys.argv[3:] + ["8010"])[0])
 hall = "Hall._nmos-query._tcp.studio.example"
 txt = b"".join(bytes([len(t)]) + t for t in [b"api_proto=http", b"api_ver=v1.3", b"api_auth=false", b"pri=10"])
 zone = {
     (name("_nmos-query._tcp.studio.example"), 12): name(hall),
-    (name(hall), 33): struct.pack("!HHH", 0, 0, 8010) + name("registry.studio.example"),
+    (name(hall), 33): struct.pack("!HHH", 0, 0, port) + name("registry.studio.example"),
     (name(hall), 16): txt,
-    (name("registry.studio.example"), 1): socket.inet_aton("10.77.0.5"),
+    (name("registry.studio.example"), 1): socket.inet_aton(registry),
 }
 # The same registry, to register with.
 register = "Hall._nmos-register._tcp.studio.example"
@@ -272,7 +273,7 @@ on 1 ip route add default via 192.0.2.20
 printf 'nameserver 192.0.2.10\nsearch studio.example\n' >"$work/resolv.conf"
 wait "$laptop"
 cat "$work/7"
-has "$work/7" "registry \"Hall\" at 10.77.0.5:8010: found before this computer was moved or its link was down, and not again: not called; if it is this one: use 10.77.0.5:8010 (found by DNS server 192.0.2.10, last confirmed" "in the hotel it is shown as found elsewhere"
+has "$work/7" "registry \"Hall\" at 10.77.0.5:8010: not found again since the link that leads to it was lost: not called; if it is this one: use 10.77.0.5:8010 (found by DNS server 192.0.2.10, last confirmed" "in the hotel it is shown as found elsewhere"
 lacks "$work/stranger1" CALLED "and the stranger at its address is not called"
 has "$work/stranger" CALLED "until a person says that it is this one"
 tail -n 8 "$work/7" >"$work/7b"
@@ -320,7 +321,7 @@ wait "$laptop"
 cat "$work/8"
 head -n 1 "$work/8" >"$work/8a"
 has "$work/8a" 'at 192.0.2.5:8010: read, live' "a registry that announces itself is read in the studio"
-has "$work/8" "at 192.0.2.5:8010: found before this computer was moved or its link was down, and not again: not called; if it is this one: use 192.0.2.5:8010 (last confirmed" "in the hotel it is shown as found elsewhere, in the same words"
+has "$work/8" "at 192.0.2.5:8010: not found again since the link that leads to it was lost: not called; if it is this one: use 192.0.2.5:8010 (last confirmed" "in the hotel it is shown as found elsewhere, in the same words"
 lacks "$work/stranger8b" CALLED "and the stranger at its address is not called"
 has "$work/stranger8" CALLED "until a person says that it is this one"
 tail -n 3 "$work/8" >"$work/8c"
@@ -409,20 +410,126 @@ replug switch 0.1
 wait "$laptop"
 cat "$work/10"
 fixed='registry "[^"]*" at 10.77.0.6:8010:'
-grep "$fixed" "$work/10" | sed 's/^.*8010: //; s/,.*//; s/ before.*//' | tr '\n' ' ' >"$work/10c"
+grep "$fixed" "$work/10" | sed 's/^.*8010: //; s/,.*//; s/^not found again.*/found/' | tr '\n' ' ' >"$work/10c"
 has "$work/10c" "read found read found read" "with a fixed address: read in the studio, not in the hotel, and again when back, by itself"
 lacks "$work/stranger10" CALLED "and the stranger at the registry's address is not called, not once"
 umount /etc/resolv.conf
 
-# 11. 800 receivers, a registry that is found, and one list after another for a
+# 11. A second card, as Wi-Fi beside a cable, that comes and goes: a registry
+# that the first one leads to stays in use, in every list, found by multicast or
+# by a DNS server that the second one led to.
+ip link add side type bridge mcast_snooping 0
+ip link set side up
+computer 52 side 172.16.9.10/24
+ip link add port50b type veth peer name eth1 netns "${holder[50]}"
+ip link set port50b master side up
+on 50 ip addr add 172.16.9.50/24 dev eth1
+on 50 ip link set eth1 up
+on 51 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8011 >"$work/registry11" 2>&1 &
+lists() { # SECONDS
+    local until=$((SECONDS + $1))
+    while [ "$SECONDS" -lt "$until" ]; do echo list; sleep 0.2; done
+}
+beside() { # NAME REGISTRY WHAT
+    lists 24 | on 50 unshare --mount sh -c 'mount -t sysfs sysfs /sys && exec "$@"' sh \
+        timeout 90 "$bin/anyway-nmos-control" --undo-folder "$work/undo50" --wait 8 >"$work/$1" 2>&1 &
+    laptop=$!
+    sleep 9
+    [ -z "${dns-}" ] || kill $(pgrep -f "dns.py 172.16.9.10")
+    sleep 1
+    ip link set port50b down
+    sleep 0.3
+    ip link set port50b up
+    sleep 5
+    ip link set port50b down
+    wait "$laptop"
+    local all used
+    all=$(grep -c "at $2:" "$work/$1")
+    used=$(grep -c "at $2: read, live" "$work/$1")
+    if [ "$all" -ge 30 ] && [ "$used" = "$all" ] && ! grep -q '^error' "$work/$1"; then
+        ok "$3: in use in all of $all lists"
+    else
+        bad "$3: in use in $used of $all lists"
+        uniq "$work/$1" | head -n 20
+    fi
+    ip link set port50b up
+}
+mount --bind "$work/empty" /etc/resolv.conf
+beside 11a 10.77.0.6:8010 "a second card comes and goes, a registry found by multicast"
+umount /etc/resolv.conf
+printf 'nameserver 172.16.9.10\nsearch studio.example\n' >"$work/resolv.conf"
+mount --bind "$work/resolv.conf" /etc/resolv.conf
+on 52 python3 -I "$work/dns.py" 172.16.9.10 10.77.0.6 8011 &
+sleep 1
+dns=yes beside 11b 10.77.0.6:8011 "the same, found by a DNS server behind it that is silent then"
+umount /etc/resolv.conf
+
+# 12. Nodes that announce themselves, and no registry: a stranger at a Node's
+# address is called while the link holds (so that it would be seen here), and
+# not once after a cable that was out for a moment.
+kill $(pgrep -f "^$bin/anyway-nmos-registry --listen 10.77.0.6")
+mount --bind "$work/empty" /etc/resolv.conf
+computer 60 switch 10.77.0.60/24
+computer 61 hotel 10.77.0.60/24
+cat >"$work/stranger.py" <<'P'
+import socket
+s = socket.create_server(("10.77.0.60", 80))
+while True:
+    c, peer = s.accept()
+    print("CALLED by", peer[0], flush=True)
+    c.close()
+P
+on 61 python3 -I "$work/stranger.py" >"$work/stranger12" &
+nodes() { # NAME
+    lists 26 | on 50 unshare --mount sh -c 'mount -t sysfs sysfs /sys && exec "$@"' sh \
+        timeout 90 "$bin/anyway-nmos-control" --undo-folder "$work/undo50" --wait 8 >"$work/$1" 2>&1 &
+    laptop=$!
+}
+on 60 "$bin/examples/mock-node" 10.77.0.60:80 Alone --announce >"$work/node60" 2>&1 &
+sleep 1
+nodes 12a
+sleep 14
+has "$work/12a" 'In 1 on Alone' "a Node that announces itself is read"
+kill -KILL $(pgrep -f "^$bin/examples/mock-node 10.77.0.60")
+sleep 0.2
+on 60 python3 -I "$work/stranger.py" >"$work/stranger12a" &
+wait "$laptop"
+has "$work/stranger12a" CALLED "a stranger at its address is called while the link holds"
+kill $(pgrep -f "stranger.py" | head -n 1)
+kill $(pgrep -f "stranger.py") 2>/dev/null
+on 61 python3 -I "$work/stranger.py" >"$work/stranger12" &
+sleep 1
+on 60 "$bin/examples/mock-node" 10.77.0.60:80 Alone --announce >"$work/node60" 2>&1 &
+sleep 1
+nodes 12b
+sleep 14
+has "$work/12b" 'In 1 on Alone' "the Node is read again"
+replug hotel 0.1
+wait "$laptop"
+lacks "$work/stranger12" CALLED "and not once after the cable was out for a moment"
+on 50 python3 -I -c 'import socket; socket.create_connection(("10.77.0.60", 80), 5)'
+sleep 0.5
+has "$work/stranger12" CALLED "though it is there, and can be reached"
+umount /etc/resolv.conf
+replug switch 0.1
+
+# 13. 800 receivers, a registry that is found, and one list after another for a
 # minute, while the search goes on: nothing waits for ever.
 mount --bind "$work/empty" /etc/resolv.conf
 for n in 11 12 13 14; do node "$n" "Rack $n" --receivers 200 --register 192.0.2.5:8010; done
 sleep 8
 {
-    until=$((SECONDS + 60))
-    while [ "$SECONDS" -lt "$until" ]; do echo list; sleep 0.1; done
-} | on 1 timeout 150 "$bin/anyway-nmos-control" --undo-folder "$work/undo" >"$work/11" 2>&1
+    # (The next one only when the last one is there: however slow it is.)
+    until=$((SECONDS + 60)) sent=0
+    while [ "$SECONDS" -lt "$until" ]; do
+        echo list
+        sent=$((sent + 1))
+        for _ in $(seq 600); do
+            [ "$(grep -c '^registry ' "$work/11" 2>/dev/null || echo 0)" -ge "$sent" ] && break
+            sleep 0.05
+        done
+    done
+} | on 1 "$bin/anyway-nmos-control" --undo-folder "$work/undo" >"$work/11" 2>&1
 ended=$?
 lists=$(grep -c '^registry .*192.0.2.5:8010: read, live' "$work/11")
 receivers=$(grep -c '^receiver ' "$work/11")
