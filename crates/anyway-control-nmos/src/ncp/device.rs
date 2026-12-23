@@ -380,7 +380,7 @@ impl Device {
                         let result = if size >= self.max_response {
                             refuse(
                                 Status::BufferOverflow,
-                                "the answer is too large: send fewer commands in one message",
+                                "answer full, not carried out: send it again in a message of its own",
                             )
                         } else {
                             c.call

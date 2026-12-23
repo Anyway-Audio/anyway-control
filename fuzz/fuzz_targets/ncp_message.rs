@@ -70,7 +70,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(!out.is_empty(), "no answer");
         for (n, (to, text)) in out.iter().enumerate() {
             assert_eq!(*to, session);
-            assert!(text.len() <= 300_000, "{}", text.len());
+            assert!(text.len() <= 330_000, "{}", text.len());
             let v: Value = serde_json::from_str(text).expect("JSON");
             let kind = v["messageType"].as_u64();
             assert!(

@@ -145,7 +145,7 @@ or Windows while the address stays.
 | | |
 |---|---|
 | A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
-| One answer | 256 KiB of results and the one that passes it; commands after it answer 413 and are not carried out |
+| One answer | 256 KiB of results and the one that passes it; commands after it answer 413, are not carried out, and are told to be sent again in a message of their own. One command is always answered whole: 4,000 monitors asked for recursively are over 512 KiB in one answer |
 | Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most. The last 2 places are for this computer (loopback); a quarter of a table of less than 8 |
 | Pings and pongs | 1,000 in a second, then the session is closed |
 | Waiting for one controller | 64 messages or 4 MiB, then it is closed; 5 s for one write, the answer to a ping included, before anything more is read |
@@ -230,6 +230,10 @@ With every session open, none reading, and each sending large questions
 (`tests/ncp_memory.rs`, which fails past the budget): 23.5 MB at most with
 the default limits (budget 32 MB); 2.3 MB with 4 sessions, 256 KiB for each,
 1 MiB for all and answers of 64 KiB (budget 3 MB).
+
+**Answers.** The largest answer to the testing tool in IS-12-01 was 30 KB
+(the datatypes) of 697 answers, 893 when invasive, and none was cut. How
+much other makers' controllers ask for at once is not known: none was tried.
 
 **Fuzzing**: target `ncp_message`, 284,844 runs in 301 s, no finding.
 

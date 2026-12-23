@@ -570,12 +570,38 @@ fn a_small_message_does_not_get_an_endless_answer() {
         &mut NoLabels,
     );
     let out = b.device.take_outgoing();
-    assert!(out[0].1.len() < 300_000, "{}", out[0].1.len());
+    // The limit, the result that passes it, and 256 short refusals.
+    assert!(out[0].1.len() < 330_000, "{}", out[0].1.len());
     let v: Value = serde_json::from_str(&out[0].1).unwrap();
     let r = v["responses"].as_array().unwrap();
     assert_eq!(r.len(), MAX_COMMANDS);
     assert_eq!(r[0]["result"]["status"], 200);
-    assert_eq!(r[MAX_COMMANDS - 1]["result"]["status"], 413);
+    let last = &r[MAX_COMMANDS - 1]["result"];
+    assert_eq!(last["status"], 413);
+    let how = last["errorMessage"].as_str().unwrap();
+    assert!(how.contains("again in a message of its own"), "{how}");
+}
+
+/// One command is answered whole, whatever its size: the members of a very
+/// large device, asked for at once and recursively.
+#[test]
+fn one_large_answer_is_given_whole() {
+    let mut b = Bench::new();
+    let all: Vec<Monitored> = (0..4_000u32)
+        .map(|n| {
+            let mut random = [0; 16];
+            random[..4].copy_from_slice(&n.to_be_bytes());
+            Monitored {
+                id: Uuid::new_v4(random),
+                direction: Direction::Receiver,
+                label: format!("Out {n}"),
+            }
+        })
+        .collect();
+    b.device.set_monitors(&all);
+    let r = b.call(1, 2, 1, json!({"recurse": true}));
+    assert_eq!(r["value"].as_array().unwrap().len(), 4 + 4_000);
+    assert!(r.to_string().len() > 2 * 256 * 1024);
 }
 
 #[test]
