@@ -189,6 +189,7 @@ version = "0.1.0-beta.7"
 dependencies = [
  "anyway-control-nmos",
  "anyway-dns",
+ "anyway-http",
  "futures-util",
  "httparse",
  "if-addrs",
@@ -224,6 +225,31 @@ dependencies = [
  "libc",
  "socket2 0.5.10",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "anyway-http"
+version = "0.1.0-beta.11"
+dependencies = [
+ "base64ct",
+ "httparse",
+ "if-addrs",
+ "ring",
+ "tokio",
+]
+
+[[package]]
+name = "anyway-nmos-control"
+version = "0.1.0-beta.7"
+dependencies = [
+ "anyway-control-nmos",
+ "anyway-control-nmos-net",
+ "anyway-dns",
+ "anyway-http",
+ "clap",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -650,6 +650,16 @@ pub enum ReadFault {
     Unreadable,
 }
 
+impl fmt::Display for ReadFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReadFault::Status(status) => write!(f, "refused ({status})"),
+            ReadFault::Failed(failure) => write!(f, "no answer ({failure})"),
+            ReadFault::Unreadable => f.write_str("the answer could not be read"),
+        }
+    }
+}
+
 /// Reads the answer to a [`read`]: `is05::Response<ReceiverStaged>` or
 /// `Response<SenderStaged>` for `/staged` and `/active` of an RTP
 /// Receiver or Sender, `is05::Constraints`, a `String` for
@@ -1610,12 +1620,7 @@ impl fmt::Display for Outcome {
                     Stage::After => "accepted, then no answer; not known whether it is done",
                     Stage::Sender => "the sender's device did not answer; nothing was sent",
                 })?;
-                f.write_str(match failure {
-                    Failure::NoConnection => " (no connection)",
-                    Failure::Timeout => " (timed out)",
-                    Failure::TooLarge => " (the answer was too large)",
-                    Failure::Unreadable => " (the answer could not be read)",
-                })
+                write!(f, " ({failure})")
             }
             Outcome::ChangedMeanwhile => f.write_str("changed since it was held; left as it is"),
             Outcome::AnotherDevice { is: Some(is), .. } => {
@@ -1726,6 +1731,41 @@ pub enum OperationFault {
     /// others, and they are for nothing else: with another [`When`] such an item would activate whatever
     /// is staged.
     NotACancel(Uuid),
+}
+
+impl fmt::Display for OperationFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OperationFault::TooMany => f.write_str("too many changes for one device"),
+            OperationFault::Duplicate(id) => write!(f, "{id} is in it twice"),
+            OperationFault::ShownOtherSender(id) => {
+                write!(f, "{id}: it connects another sender than the one shown")
+            }
+            OperationFault::SenderNotShown(id) => {
+                write!(f, "{id}: it does not say which sender was seen")
+            }
+            OperationFault::TargetNotShown(id) => {
+                write!(f, "{id}: it does not say what was seen of it")
+            }
+            OperationFault::OtherTarget(id) => {
+                write!(f, "{id}: what was seen is another one, or elsewhere")
+            }
+            OperationFault::TargetInDoubt(id, doubt) => write!(f, "{id}: {doubt}"),
+            OperationFault::SenderInDoubt(id, doubt) => write!(f, "{id}: its sender: {doubt}"),
+            OperationFault::NoTransportFile(id) => {
+                write!(f, "{id}: its sender has no transport file to read")
+            }
+            OperationFault::StreamWithoutSender(id) => {
+                write!(f, "{id}: it names a stream and no sender")
+            }
+            OperationFault::NotACancel(id) => {
+                write!(
+                    f,
+                    "{id}: a cancel is for what an undo gives, and for that alone"
+                )
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

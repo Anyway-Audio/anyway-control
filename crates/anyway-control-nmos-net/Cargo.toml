@@ -27,6 +27,8 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 if-addrs = "=0.16.0"
 # DNS-SD advertisement (feature announce): AGPL-3.0-or-later.
 anyway-dns = { version = "0.1.0-beta.4", features = ["std"], optional = true }
+# The HTTP client under bounds (feature client): AGPL-3.0-or-later.
+anyway-http = { version = "0.1.0-beta.11", features = ["client"], optional = true }
 
 [features]
 default = []
@@ -40,6 +42,8 @@ announce = ["registry", "dep:anyway-dns"]
 # Module controller: the tasks that read registries and Nodes and carry
 # out a Take, over a transport given to them.
 controller = ["anyway-control-nmos/controller"]
+# Module controller::client: that transport over real sockets.
+client = ["controller", "dep:anyway-http", "dep:tokio-tungstenite", "dep:futures-util"]
 # Module controller::browse: finds registries and Nodes by multicast DNS
 # for the controller, and announces nothing.
 browse = ["controller", "dep:anyway-dns"]
@@ -57,6 +61,10 @@ required-features = ["registry"]
 [[test]]
 name = "controller"
 required-features = ["controller", "registry"]
+
+[[test]]
+name = "client_loopback"
+required-features = ["client", "registry"]
 
 [[test]]
 name = "browse_loopback"

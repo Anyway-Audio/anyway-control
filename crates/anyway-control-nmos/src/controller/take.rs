@@ -89,6 +89,16 @@ pub enum TakeFault {
     Operation(OperationFault),
 }
 
+impl fmt::Display for TakeFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TakeFault::TooManyDevices => write!(f, "more than {MAX_DEVICES} devices"),
+            TakeFault::Duplicate(id) => write!(f, "{id} is in it twice"),
+            TakeFault::Operation(fault) => fault.fmt(f),
+        }
+    }
+}
+
 /// What happened to one change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
