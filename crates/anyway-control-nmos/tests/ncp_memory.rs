@@ -391,6 +391,7 @@ fn faulty(receivers: usize) -> Device {
     let look = |alive: u64, reading: Reading| Observation {
         active: true,
         activation: 1,
+        taken: 0,
         alive,
         link: reading.clone(),
         connection: reading.clone(),
@@ -464,7 +465,17 @@ async fn many_changes(what: &str, o: &Options, descriptors: usize, result: usize
                 r#"{{"handle":1,"oid":{FIRST},"methodId":{{"level":1,"index":2}},"arguments":{{"id":{{"level":1,"index":6}},"value":"{n}"}}}}"#
             )
         });
-        for (which, (n, text)) in [("resets", resets), ("labels", labels)] {
+        let settings = as_many(o, MAX_COMMANDS, |n| {
+            let delay = 4 + n % 2;
+            format!(
+                r#"{{"handle":1,"oid":{FIRST},"methodId":{{"level":1,"index":2}},"arguments":{{"id":{{"level":3,"index":3}},"value":{delay}}}}}"#
+            )
+        });
+        for (which, (n, text)) in [
+            ("resets", resets),
+            ("labels", labels),
+            ("settings", settings),
+        ] {
             // What one session is told.
             let mut device = faulty(receivers);
             let s = device.connect();
@@ -483,9 +494,11 @@ async fn many_changes(what: &str, o: &Options, descriptors: usize, result: usize
             if which == "resets" {
                 assert_eq!(count("propertyId"), 9 * n);
                 assert!(longest <= 16 * 1024 + 2, "{longest}");
+            } else if which == "settings" {
+                assert_eq!(count("propertyId"), n);
             } else {
-                // The last label, and the members once.
-                assert_eq!(count("propertyId"), 2);
+                // Each label, and the members once.
+                assert_eq!(count("propertyId"), n + 1);
                 assert_eq!(count(&format!("\"userLabel\":\"{}\"", n - 1)), 1);
             }
             drop((device, out));
