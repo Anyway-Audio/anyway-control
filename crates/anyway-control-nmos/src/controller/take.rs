@@ -35,11 +35,12 @@
 
 use core::fmt;
 use core::time::Duration;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 
 use super::connect::{
     Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Shown, Side,
-    When,
+    When, FILE_EVERY,
 };
 use crate::id::Uuid;
 
@@ -65,8 +66,9 @@ pub const DEVICES_AT_ONCE: usize = 16;
 /// How long a device may say nothing before it gives up its place.
 pub const SILENT_AFTER: Duration = Duration::from_millis(500);
 
-/// The most silent devices that wait beside those that have a place.
-pub const BESIDE: usize = 64;
+/// The most silent devices that wait beside those that have a place. They
+/// hold nothing but their questions.
+pub const BESIDE: usize = 256;
 
 /// What the changes of a Take share of texts from devices: each may keep
 /// its part of this of its `/active`, and carry as large a transport
@@ -176,6 +178,7 @@ pub struct Take {
     /// For each entry, in the order given: its operation and its ID.
     order: Vec<(usize, Uuid)>,
     list_age: Option<Duration>,
+    files: Files,
     /// The operations in the order they are begun, and whose turn it is.
     turns: Vec<usize>,
     next: usize,
@@ -204,7 +207,7 @@ impl Take {
         config.sdp_bytes = config.sdp_bytes.min(part);
         let mut groups: Vec<(Control, Side, Vec<Item>)> = Vec::new();
         let mut order = Vec::with_capacity(entries.len());
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for e in entries {
             if !ids.insert((e.side, e.item.id)) {
                 return Err(TakeFault::Duplicate(e.item.id));
@@ -237,6 +240,7 @@ impl Take {
         }
         let list_age = operations.first().and_then(Operation::list_age_to_show);
         Ok(Take {
+            files: Files::default(),
             turns: (0..operations.len()).collect(),
             operations,
             order,
@@ -275,7 +279,24 @@ impl Take {
             if full && !op.is_busy() {
                 continue;
             }
-            if let Some(call) = op.poll(now) {
+            while let Some(call) = op.poll(now) {
+                if op.is_file(call.id) {
+                    match self.files.read(now, self.turns[turn], &call) {
+                        // It goes out.
+                        Shared::Out => {}
+                        // It is out already, for another device.
+                        Shared::Waits(asked) => {
+                            op.file_asked(call.id, asked);
+                            continue;
+                        }
+                        // It was read just now.
+                        Shared::Read(asked, reply) => {
+                            op.file_asked(call.id, asked);
+                            op.answer(now, call.id, reply);
+                            continue;
+                        }
+                    }
+                }
                 // The next poll begins at the device after: no device
                 // waits for another's calls.
                 self.next = (turn + 1) % n;
@@ -309,6 +330,11 @@ impl Take {
 
     /// Takes what came of a call.
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
+        for (at, id) in self.files.answered(id, &reply) {
+            if let Some(op) = self.operations.get_mut(at) {
+                op.answer(now, id, reply.clone());
+            }
+        }
         let at = usize::try_from(id.0 / CALLS_EACH).unwrap_or(usize::MAX);
         if let Some(op) = self.operations.get_mut(at) {
             op.answer(now, id, reply);
@@ -422,6 +448,114 @@ impl Take {
                     item,
                 })
             })
+    }
+}
+
+/// The Senders' transport files as the devices of one Take read them: a
+/// file that many Receivers need is read once for all of them, and at most
+/// once in [`FILE_EVERY`].
+#[derive(Clone, Debug, Default)]
+struct Files(BTreeMap<(SocketAddr, String), File>);
+
+#[derive(Clone, Debug)]
+struct File {
+    asked: Duration,
+    /// While it is out: its call, and those of the others that wait.
+    call: Option<CallId>,
+    waiting: Vec<(usize, CallId)>,
+    reply: Option<Reply>,
+}
+
+enum Shared {
+    Out,
+    Waits(Duration),
+    Read(Duration, Reply),
+}
+
+impl Files {
+    /// The operation at `at` wants to make this call for a file.
+    fn read(&mut self, now: Duration, at: usize, call: &Call) -> Shared {
+        self.0
+            .retain(|_, f| f.call.is_some() || now < f.asked + FILE_EVERY);
+        let key = (call.addr, call.target.clone());
+        if let Some(file) = self.0.get_mut(&key) {
+            if file.call.is_some() {
+                file.waiting.push((at, call.id));
+                return Shared::Waits(file.asked);
+            }
+            if let Some(reply) = &file.reply {
+                return Shared::Read(file.asked, reply.clone());
+            }
+        }
+        let file = File {
+            asked: now,
+            call: Some(call.id),
+            waiting: Vec::new(),
+            reply: None,
+        };
+        self.0.insert(key, file);
+        Shared::Out
+    }
+
+    /// A call was answered: who else waits for it.
+    fn answered(&mut self, id: CallId, reply: &Reply) -> Vec<(usize, CallId)> {
+        let Some(file) = self.0.values_mut().find(|f| f.call == Some(id)) else {
+            return Vec::new();
+        };
+        file.call = None;
+        file.reply = Some(reply.clone());
+        core::mem::take(&mut file.waiting)
+    }
+}
+
+/// How long a device that did not answer is remembered as [`Silent`].
+pub const SILENT_FOR: Duration = Duration::from_secs(300);
+
+/// The devices that did not answer in the Takes so far, for as long as
+/// whoever makes them keeps this (a page's session): the next Take puts
+/// them last. One is forgotten when anything is heard from its address,
+/// by whatever ([`heard`](Self::heard)), and after [`SILENT_FOR`].
+///
+/// ```text
+/// let take = Take::new(..)?.silent_last(&|ip| silent.contains(now, ip));
+/// ... it runs ...
+/// silent.learn(now, &take);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Silent(BTreeMap<IpAddr, Duration>);
+
+impl Silent {
+    /// None yet.
+    pub fn new() -> Silent {
+        Silent::default()
+    }
+
+    /// Whether the device there did not answer when it was last asked.
+    pub fn contains(&self, now: Duration, ip: IpAddr) -> bool {
+        self.0.get(&ip).is_some_and(|at| now < *at + SILENT_FOR)
+    }
+
+    /// Something was heard from this address: an answer to anything, a
+    /// mirror's read of a Node included.
+    pub fn heard(&mut self, ip: IpAddr) {
+        self.0.remove(&ip);
+    }
+
+    /// Takes in how the devices of a Take did. One that answered anything
+    /// is no longer silent; one that was not asked stays as it was. At
+    /// most [`MAX_DEVICES`] are kept.
+    pub fn learn(&mut self, now: Duration, take: &Take) {
+        self.0.retain(|_, at| now < *at + SILENT_FOR);
+        for op in &take.operations {
+            let ip = op.control().addr.ip();
+            match op.device_answers() {
+                Some(true) => self.heard(ip),
+                Some(false) if self.0.len() < MAX_DEVICES => {
+                    self.0.insert(ip, now);
+                }
+                _ => {}
+            }
+        }
     }
 }
 

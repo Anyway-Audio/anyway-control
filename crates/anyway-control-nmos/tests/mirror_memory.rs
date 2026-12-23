@@ -404,6 +404,25 @@ fn what_a_mirror_costs_in_memory() {
             let over = " ".repeat(config.sync_grain_bytes + 1);
             hostile(&format!("{name}, polled"), config, &over, &page, &[], true);
         }
+        // The pinned, named over and over: their sum is not made anew
+        // each time (3.2 s for 16 MiB, before).
+        let mut n = 0u64;
+        let mut items = Vec::new();
+        let mut len = 0;
+        while len < config.sync_grain_bytes - 200 {
+            let id = format!("5a5a5a5a-0000-4000-8000-{:012x}", n % 256);
+            let one = format!(r#"{{"path":"{id}","post":{{"id":"{id}","n":{n}}}}}"#);
+            len += one.len() + 1;
+            items.push(one);
+            n += 1;
+        }
+        let text = format!(r#"{{"grain":{{"data":[{}]}}}}"#, items.join(","));
+        let from = std::time::Instant::now();
+        hostile(&format!("{which}, pinned"), config, &text, "[]", &[], false);
+        println!(
+            "{which}: {n} times a pinned one, read in {:?}",
+            from.elapsed()
+        );
         // Texts that cost the reader, not the store.
         let bytes = config.sync_grain_bytes;
         for (name, text) in [

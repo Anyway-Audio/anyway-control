@@ -133,6 +133,30 @@ fn device_of(call: &Call) -> usize {
     usize::from(a) * 250 + usize::from(b) - 1
 }
 
+/// A Take of one Receiver on each of `devices` devices, none asked yet.
+fn silent_take(devices: usize) -> Take {
+    let all = |_: IpAddr| true;
+    let from: IpAddr = "192.0.2.5".parse().unwrap();
+    let saw = |n: usize| {
+        let text = json!({"id": sender(n), "device_id": Uuid::new_v4([7; 16]),
+                          "manifest_href": format!("http://192.0.2.99/{n}.sdp")});
+        Shown::read(sender(n), &text.to_string(), "Mic", None, from, &all).unwrap()
+    };
+    let entries = (0..devices)
+        .map(|n| {
+            let device = json!({"controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
+                "href": format!("http://10.0.{}.{}/x-nmos/connection/v1.1/", n / 250, n % 250 + 1)}]});
+            Entry {
+                control: control_of(&device.to_string(), from, &all).unwrap(),
+                side: Side::Receiver,
+                item: Item::connect(sender(n), saw(n), &sdp(n)),
+            }
+        })
+        .collect();
+    let is = |id: Uuid| (0..devices).find(|n| sender(*n) == id).map(saw);
+    Take::new(entries, When::Now, None, &Config::default(), &is).unwrap()
+}
+
 /// A Take of one Receiver on each of `devices` devices, and its undo.
 /// Every device answers in its turn, `fill` of what may be read of it.
 /// Gives the most memory taken, and what the ended Take holds.
@@ -309,6 +333,29 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
         // texts themselves.
         assert!(most <= 2 * 8 * limit + 8 * limit, "{item}: {most}");
     }
+
+    // Devices that say nothing: 16 with a place and 256 beside, each
+    // with a question to itself and one to its Sender's device.
+    let before = NOW.load(Ordering::Relaxed);
+    let mut take = silent_take(300);
+    let made = NOW.load(Ordering::Relaxed) - before;
+    let mut calls = 0;
+    let mut now = Duration::ZERO;
+    for _ in 0..20 {
+        while take.poll(now).is_some() {
+            calls += 1;
+        }
+        now += Duration::from_millis(500);
+    }
+    let asked = NOW.load(Ordering::Relaxed) - before;
+    println!(
+        "272 silent devices, {calls} calls out: {made} bytes before the first, {asked} with all"
+    );
+    assert_eq!(calls, 2 * (16 + 256));
+    // (A quarter of a kB each: the list by which the devices of a Take
+    // share the reads of a Sender's file.)
+    assert!(asked < made + (96 << 10), "{asked}");
+    drop(take);
 
     // A Take of 300 Receivers on as many devices, and its undo.
     for scheduled in [false, true] {

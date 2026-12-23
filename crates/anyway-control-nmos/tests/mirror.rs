@@ -2460,6 +2460,39 @@ fn what_is_pinned_while_live_and_full_is_fetched() {
 }
 
 #[test]
+fn pinned_resources_named_again_and_again_cost_no_more_than_others() {
+    // The review of 5058ad3: a first Grain of 16 MiB that names the 256
+    // pinned over and over took 3.2 s, for the sum of the pinned was
+    // made anew each time. Counted here as it is kept: always right.
+    let mut config = Config::default();
+    config.max_resources = 0;
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    let pins: Vec<(Kind, Uuid)> = (0..200).map(|n| (Kind::Node, id_of(&thing(n)))).collect();
+    m.set_pinned(&pins);
+    let mut things: Vec<Value> = (0..300).map(thing).collect();
+    for n in 0..5_000u32 {
+        let mut t = thing(n % 200);
+        t["description"] = json!("d".repeat((n * 7 % 90) as usize));
+        things.push(t);
+    }
+    let sockets = sync_nodes(&mut m, secs(1), &things, None);
+    let sum = |m: &Mirror| -> usize {
+        m.iter(Kind::Node)
+            .map(|(_, e)| e.text.len() + e.label.len() + RESOURCE_COST)
+            .sum()
+    };
+    // Only the pinned fit: what is held is what they take.
+    assert_eq!((m.len(), m.memory()), (200, sum(&m)));
+    // Room for the pinned is counted by that sum: one more byte fits.
+    let del = |n: u32| json!({"path": thing(n)["id"], "pre": thing(n)});
+    m.grain(secs(2), sockets[0], &grain((0..200).map(del).collect()));
+    assert_eq!((m.len(), m.memory()), (0, 0));
+    let add = |n: u32| json!({"path": thing(n)["id"], "post": thing(n)});
+    m.grain(secs(2), sockets[0], &grain((0..200).map(add).collect()));
+    assert_eq!((m.len(), m.pinned_left_out()), (200, 0));
+}
+
+#[test]
 fn pins_have_a_byte_cap_of_their_own() {
     // 5: 256 pins of the largest resource are four times a small
     // device's whole budget.
