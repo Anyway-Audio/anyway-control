@@ -1552,3 +1552,40 @@ impl Sources {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parts_of_nodes_are_never_more_than_all_and_take_nothing_away() {
+        assert_eq!(parts(800, vec![]), Vec::<usize>::new());
+        assert_eq!(parts(800, vec![0]), [100], "an eighth, and no more");
+        assert_eq!(parts(800, vec![0; 16]), [50; 16]);
+        assert_eq!(parts(800, vec![500, 0]), [100, 100]);
+        let mut x = 1u64;
+        let mut below = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let all = 1 + below(5_000);
+            // What was held within the bound: each took from what was left.
+            let mut left = all;
+            let held: Vec<usize> = (0..below(40))
+                .map(|_| {
+                    let one = below(left + 1).min(all / 8);
+                    left -= one;
+                    one
+                })
+                .collect();
+            let got = parts(all, held.clone());
+            assert!(got.iter().sum::<usize>() <= all, "{all} {held:?} {got:?}");
+            for (part, had) in got.iter().zip(&held) {
+                assert!(part >= had && *part <= all / 8, "{all} {held:?} {got:?}");
+            }
+        }
+    }
+}
