@@ -65,6 +65,10 @@ name = "mirror_memory"
 required-features = ["controller"]
 
 [[test]]
+name = "switches"
+required-features = ["controller"]
+
+[[test]]
 name = "sources"
 required-features = ["controller"]
 
