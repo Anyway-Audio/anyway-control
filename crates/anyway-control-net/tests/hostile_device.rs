@@ -460,14 +460,85 @@ struct Good {
     stream: TcpStream,
     framer: Framer,
     next_handle: u32,
+    /// What G did, for the report of a failure (printed only then): when each
+    /// write returned, relative to `origin`, and what it was.
+    origin: Instant,
+    writes: Vec<(Duration, &'static str)>,
+    /// The latest answer or byte read from the device, and what G was doing.
+    last_read: Option<Duration>,
+    doing: String,
 }
 
 impl Good {
+    fn new(stream: TcpStream) -> Good {
+        Good {
+            stream,
+            framer: Framer::default(),
+            next_handle: 0,
+            origin: Instant::now(),
+            writes: Vec::new(),
+            last_read: None,
+            doing: String::from("starting"),
+        }
+    }
+
+    /// One write of G's, after which the time is kept. A failed write ends
+    /// the test with the record.
+    async fn send(&mut self, bytes: &[u8], what: &'static str) {
+        let result = self.stream.write_all(bytes).await;
+        self.writes.push((self.origin.elapsed(), what));
+        if let Err(e) = result {
+            self.fail(&format!("G's write ({what}) failed: {e:?}"));
+        }
+    }
+
+    /// Prints what G knows (the time of each of its last writes, the longest
+    /// gap between two, the time since the last write, the time since it
+    /// last read from the device) and ends the test.
+    fn fail(&self, what: &str) -> ! {
+        let now = self.origin.elapsed();
+        let mut longest = (Duration::ZERO, 0usize);
+        for (i, w) in self.writes.windows(2).enumerate() {
+            let gap = w[1].0 - w[0].0;
+            if gap > longest.0 {
+                longest = (gap, i + 1);
+            }
+        }
+        eprintln!("G failed: {what}");
+        eprintln!("  while: {}", self.doing);
+        eprintln!(
+            "  {} writes in {now:?}; longest gap between two {:?} (before write #{}, of the last {} kept)",
+            self.writes.len(),
+            longest.0,
+            longest.1,
+            self.writes.len()
+        );
+        match self.writes.last() {
+            Some((at, what)) => eprintln!(
+                "  since G's last write ({what}, at {at:?}): {:?}; the device closes a session silent for three promised seconds",
+                now - *at
+            ),
+            None => eprintln!("  G never wrote"),
+        }
+        match self.last_read {
+            Some(at) => eprintln!(
+                "  since G last read from the device (at {at:?}): {:?}",
+                now - at
+            ),
+            None => eprintln!("  G never read from the device"),
+        }
+        let from = self.writes.len().saturating_sub(24);
+        for (at, what) in &self.writes[from..] {
+            eprintln!("    write at {at:?}: {what}");
+        }
+        panic!("{what}");
+    }
+
     async fn call<P: Params, R: Params>(&mut self, ono: u32, method: MethodId, params: &P) -> R {
         self.next_handle += 1;
         let handle = self.next_handle;
         let pdu = commands(&mut (handle - 1), true, &[call(ono, method, params)]);
-        self.stream.write_all(&pdu).await.expect("G's write");
+        self.send(&pdu, "call").await;
         let mut buf = [0u8; 4096];
         loop {
             while let Some(pdu) = self.framer.next_pdu().expect("G's input frames") {
@@ -478,11 +549,13 @@ impl Good {
                     }
                 }
             }
-            let n = tokio::time::timeout(PATIENCE, self.stream.read(&mut buf))
-                .await
-                .expect("G was not answered")
-                .expect("G's read");
-            assert_ne!(n, 0, "G's connection was closed");
+            let n = match tokio::time::timeout(PATIENCE, self.stream.read(&mut buf)).await {
+                Err(_) => self.fail("G was not answered"),
+                Ok(Err(e)) => self.fail(&format!("G's read failed: {e:?}")),
+                Ok(Ok(0)) => self.fail("G's connection was closed"),
+                Ok(Ok(n)) => n,
+            };
+            self.last_read = Some(self.origin.elapsed());
             self.framer.push(&buf[..n]);
         }
     }
@@ -496,11 +569,7 @@ impl Good {
         loop {
             tokio::select! {
                 () = &mut work => return,
-                _ = beat.tick() => self
-                    .stream
-                    .write_all(&keep_alive(KeepAlive::Seconds(1)))
-                    .await
-                    .expect("G's heartbeat"),
+                _ = beat.tick() => self.send(&keep_alive(KeepAlive::Seconds(1)), "heartbeat").await,
             }
         }
     }
@@ -592,15 +661,9 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         .collect();
     let flood = commands(&mut 0, true, &flood_calls);
 
-    let mut good = Good {
-        stream: TcpStream::connect(addr).await.unwrap(),
-        framer: Framer::default(),
-        next_handle: 0,
-    };
-    good.stream
-        .write_all(&keep_alive(KeepAlive::Seconds(1)))
-        .await
-        .unwrap();
+    let mut good = Good::new(TcpStream::connect(addr).await.unwrap());
+    good.send(&keep_alive(KeepAlive::Seconds(1)), "first keep-alive")
+        .await;
     good.check(gain).await;
     let baseline = LIVE.load(Ordering::Relaxed);
 
@@ -619,12 +682,14 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         let kind = below(&mut rng, 5);
         kinds[kind] += 1;
         PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
+        good.doing = format!("round {round} (kind {kind})");
         good.beat_during(hostile_round(addr, kind, &pdus, &flood, &mut rng))
             .await;
         assert!(
             !run.is_finished(),
             "round {round} (kind {kind}): the server task ended"
         );
+        good.doing = format!("the check after round {round} (kind {kind})");
         good.check(gain).await;
         let peak = PEAK.load(Ordering::Relaxed) - baseline;
         assert!(
