@@ -31,8 +31,10 @@ Announcement and discovery
 (mDNS / DNS-SD) are in `anyway-control-discovery` with feature `net`: the
 `virtual-amp` example announces itself with it, and `anyway-control browse` and `anyway-control`
 by name find devices with it (run on loopback, against a simulated engine,
-and once on a wired network beside Avahi on Linux). Nothing here has been checked
-against the text of the standard, a real device or the AES70 compliance tool.
+and once on a wired network beside Avahi on Linux). The crates have been read
+against the text of AES70-1, AES70-2 and AES70-3 (2024), clause by clause (what was
+found is in the [CHANGELOG](../CHANGELOG.md)); no conformance is claimed, and no real
+maker's device has been tried.
 The device side has been driven by one outside controller, AES70py
 (`scripts/device-check.sh`); the controller side, through `anyway-control`, has read
 the public AES70 test devices (`scripts/controller-check.sh --outside`).
@@ -55,7 +57,7 @@ What the first beta promises, and what it does not.
   DNS on loopback. `anyway-control-web` runs as WebAssembly under Node in
   CI, and once in headless Firefox on loopback; its module's size is held
   under 200,000 bytes gzipped. `thumbv7em-none-eabihf` is built, never run.
-  Windows is never built or run. What has run outside CI, and what has not
+  On Windows CI runs the workspace's tests. What has run outside CI, and what has not
   run at all, is in [help-wanted.md](help-wanted.md).
 - **Trust.** Anyone who can reach a device's listener can control it: see
   [trust-and-security.md](trust-and-security.md).

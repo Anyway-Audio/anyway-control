@@ -497,3 +497,93 @@ The peer filter (`peer::PeerFilter`) and Control's AES70 listener filter
 `anyway-http` they become one (`IpPrefix`, the local subnets, admission by
 prefix). What `peer.rs` does with AES70's grants stays in Control.
 
+
+## 16. What Route needs: a full Node, and the controller of the approved screens
+
+Written 2026-12-22 against Route main `edfa539` and the screens the owner
+approved that day (the coordination note "NMOS in Route's screens, and
+saved sets"). Nothing here is built. Route is not changed before step 4 of
+section 15.
+
+### 16.1 Where Route is
+
+An engine started with `--nmos` already is a Node: the IS-04 v1.3 Node API
+and IS-05 v1.1 and v1.2 on its own port (3212), registration with failover,
+the peer-to-peer advertisement, on `anyway-control-nmos` `=0.1.0-beta.7`.
+Its listener is its own (`tools/anyway-route-cli/src/nmos.rs`, 1,595 lines,
+and `heads.rs`): one request per connection, its own head reader, Host rule
+and peer filter. The metrics listener has a second head reader and Host
+rule. The device core's WebSocket listener is `anyway-control-net`'s. Route
+has no controller side at all: it reads no registry and patches no other
+maker's device.
+
+### 16.2 Onto `anyway-http`
+
+| # | Change | Note |
+|---|---|---|
+| 1 | The NMOS listener's head reader, guard, peer filter and seats become `anyway-http`'s (`head`, `guard`, `peers`, `seats`, `io`); `heads.rs`'s NMOS half and the listener loop of `nmos.rs` go | Route's cases (`heads.rs` tests, the `nmos_head` fuzz target) move to `anyway-http` first, so nothing Route refuses today is let in |
+| 2 | **The Host rule gets stricter.** Route serves any IPv4 or IPv6 literal; `anyway-http` serves only private, link-local and loopback literals, `.local` names and `localhost` | The engine must list its `--interface` address when it is a routable one, and the computer's name, as it lists the name today. A plant on public addresses would otherwise get 403 from its own Node |
+| 3 | `--nmos-allow-origin *` becomes `Cors::Any`; a list becomes `Cors::Listed` | Unchanged for the user |
+| 4 | Keep-alive: `io::read_request` serves several requests on a connection; Route closes after one | Fewer connections from a registry or a controller that polls. The per-address seats bound it |
+| 5 | The metrics listener takes the same reader and Host rule | Its Host rule (loopback and private only) is already the strict one |
+| 6 | `IpPrefix` comes from `anyway-http::prefix`, not `anyway_control_net::device` | A rename |
+| 7 | Answers are offered to the socket in pieces of at most 64 KiB (`Pieces`, found on Windows in the registry) | Route's largest answer is small, but the rule is the listener's, not the handler's |
+| 8 | One listener for the process (architecture review R-arc-6): NMOS, metrics, the page's files and the device core's WebSocket on one port, by path | Needs mounts in `anyway-http`, which do not exist yet. Until then Route keeps its ports and only shares the rules |
+
+Needs first: `anyway-http` published once by hand; `anyway-control-nmos`
+moved to Base on it (section 15, step 2) and released; Control's net crate
+on it (step 3).
+
+### 16.3 A full Node: what is missing
+
+| Gap | What it takes | From |
+|---|---|---|
+| Receiver capabilities (BCP-004-01) | Each Receiver's constraint sets from what the engine can take: media types L16 and L24, the rates of the sound device, channel counts, packet times | `bcp004` (phase 2, on the branch `feat/nmos-phase2`) |
+| Node API v1.0 to v1.2 | Not served: the Node speaks IS-04 v1.3 only (sections 5 and 14). "By translation" would not be truthful for a Node: a Sender of ours that has no SDP yet has `manifest_href` null, which v1.3 allows and v1.0 to v1.2 do not, so such a Sender would have to be left out of the older versions, and a controller there would see a Node with Senders missing. A v1.2 controller reads our Node through a registry: ours passes such a Sender on, translated, as IS-04 allows a Query API to | None |
+| Unicast DNS-SD for registries | `--dns-server` and `--dns-domain` used to find `_nmos-register._tcp` | `anyway-dns` |
+| Staged parameters kept across a restart | In the patch file's folder, not in the patch | Route |
+| The second leg applied | An IS-05 activation sets the second path of a subscription | Route, with ST 2022-7 |
+| IS-08 | The engine's output map as IS-08 outputs, so another maker's controller routes per channel, not per pair | Phase 4 |
+| Status (BCP-008-01, IS-12) | Each Receiver and Sender says whether it plays | Phase 5 |
+| System parameters (IS-09) | The model is there (`is09`); the engine does not read them | Route |
+| TLS and authorization (BCP-003, IS-10) | Not before the security design (section 11) | Later |
+| The AMWA tool's Node suites (IS-04-01, IS-05-01, IS-05-02) run against an engine | In a network namespace, as the registry's suite is | Section 12 |
+
+### 16.4 The controller, screen by screen
+
+Route's engine becomes the controller; the page only draws what the engine
+holds. Each row names what the approved screens ask and what must exist.
+
+| The screen | The engine needs | Control must give |
+|---|---|---|
+| **Look, but don't announce.** Looking is on by default; "Show this engine" is off until turned on | Two switches where there is one flag. Looking: browse `_nmos-query._tcp`, `_nmos-register._tcp` and `_nmos-node._tcp`, read, announce nothing, serve nothing. Showing: today's `--nmos`, turned on and off while the engine runs (listener, registration and advertisement start and stop without a restart), and kept in the engine's settings | The mirror (phase 3): a Query API client with the WebSocket subscription, and peer-to-peer reads of Node APIs, bounded as the registry is (bytes and counts) |
+| **The registry block**, one select in one column: Automatic, At an address, Run one here, None | Automatic: the best priority found, then peer to peer. The states "Standing by", "Not used" with its reason, two at one priority (read both, join by ID, one WARN), engines on different registries (one WARN) | The mirror reads several registries at once and says which resource came from which |
+| **Run one here** | The engine hosts `registry::Registry` behind its own listener and announces it at priority 99; asks first when one is found already | Phase 1 (built). The listener glue is `anyway-control-nmos`'s `net-registry` feature after step 2 |
+| **When the registry is lost** | Routes play on; one WARN; a device that leaves is struck through at once and goes after 60 s unless it has a route | The mirror keeps what it last read, marked stale, and says when each resource was last seen |
+| **One list, one matrix**: an NMOS Device is a device; the same device found two ways is shown once | The six matching rules (node ID from the device ID, the SDP's `o=`, a hardware address, one address with one Node, and the two that stay uncertain), the "Same device?" answer kept by the engine | `IdScheme::from_device_id` (there); Sender SDPs through the mirror, fetched under the same bounds as Route's `manifest_href` rule (`http://` and an address, no name looked up) |
+| **A click**: one IS-05 `PATCH`, then `/active` read; the crossing shows what `/active` says | An IS-05 client per device with a time limit; the asked, refused and "accepted, not done" states; the refusal words by status (400, 423, 401 and 403, 404, 5xx, no answer) | An IS-05 client in the model: the requests built and the answers read with no I/O, as `registration::Registrar` is |
+| **Grey**: connected, sound not reported | A third state beside playing and not: on by `/active`, with no status. Only our own engines and, later, BCP-008 devices turn it black or red | Nothing until phase 5 |
+| **`ALL`**: one column for a Receiver that takes a whole stream | A receive in the engine's model that has no channel map. The crossing is on the stream's row | Nothing new: a Receiver without IS-08 |
+| **What cannot be patched** is shaded with a dot, with the reason in words | For each send and Receiver, `bcp004::evaluate`, shaded only when every enabled set fails; the words from the first failure (media type, rate, channels, depth, packet time, transport); "Try anyway" in the trace only | `bcp004` (branch `feat/nmos-phase2`): `evaluate` gives a `Verdict` (satisfied, not evaluated, not satisfied). `NotSatisfied` says neither which parameter failed in the nearest set nor whether a disabled set would fit: both must be added for the words |
+| **Hold and Take** | Held changes live in the page, never staged on a device. Take sends one bulk request per device with one absolute TAI time, to devices locked to PTP; a receive that changed since it was held is left and listed; the result lists what was not done first | The bulk request and a scheduled absolute activation in the IS-05 client. The lead time must exceed the slowest device's answer: to be measured, not chosen |
+| **Changed by another controller** | The matrix follows and never changes it back; one line in Events | The mirror's change events carry the resource before and after |
+| **Kept locations** | The engine keeps a location by NMOS ID for a device that cannot keep one | Nothing |
+| **Large systems**: 300 devices | The list goes to the page in pages, then as changes; the page draws only what is seen | The mirror's bounds sized for it: 300 devices with 8 sends and 8 receives each are 300 Nodes, 300 Devices, 2,400 Senders, Sources and Flows each, and 2,400 Receivers |
+| **IS-08 columns** | Find a free Receiver, connect, then map; undo the connection when the map is refused | An IS-08 client. Phase 4 plans only the node side |
+
+### 16.5 Order
+
+1. Section 15, steps 1 to 3 (`anyway-http`, the NMOS crate in Base, Control
+   on it).
+2. Route onto `anyway-http` (16.2, rows 1 to 7): no new behaviour but the
+   stricter Host rule.
+3. "Show this engine" as a setting changed while running; looking split
+   from it. Still no controller: looking reads and shows a list.
+4. The mirror and the IS-05 client in Control (phase 3), then the screens'
+   steps 1 to 4 in their own order.
+5. The Node's gaps (16.3) beside it: BCP-004-01 first, since "cannot" needs
+   the same code on both sides.
+
+Not known, and not to be guessed: how real devices of other makers behave
+(none has been tried), and whether they honour a scheduled bulk change
+across several Receivers.

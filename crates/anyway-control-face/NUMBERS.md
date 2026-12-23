@@ -41,6 +41,31 @@ object 4096), `Anyway Device`, `Anyway Engine`, `Control Network` (the standard
 OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`. Controllers find objects
 by role; object numbers are not contract (`objects`).
 
+A device that measures levels (`meters::Meters`) has the block `Meters`
+in the root block, and in it the OcaNumericObserverList objects `Input
+Levels`, `Output Levels`, `Receive Levels` and `Send Levels`, and the
+OcaAudioLevelSensor objects they observe, `Input 1 Peak`, `Input 1 RMS`,
+`Send 1 Channel 1 Peak` and so on. Standard classes: no number of ours;
+the block's and the lists' roles are in `roles`.
+
+The lists are by position, so these rules hold from the first release that
+has them:
+
+- The four lists never change: two values a channel, the peak then the RMS,
+  in dBFS, the channels in port order, or in the order of the output
+  endpoints and their channels.
+- Something new (a loudness, a true peak, another group of channels) is a
+  new list under a role of its own, observing sensors of its own. A
+  controller that does not know the role never subscribes to it.
+- More channels only make a list longer. A controller takes a list that is
+  not twice as long as the channels it knows as not measured, and reads the
+  ports and endpoints again. A device whose list would pass 65,535 values,
+  or what its controllers take, goes on in a second (`Send Levels 2`).
+- A controller reads the rate (GetPeriod), and may read which sensor each
+  value is of (GetObservedProperties, raised when it changes), in place of
+  relying on position.
+- A role withdrawn is never used for anything else.
+
 ## AnywayDevice members (level 3)
 
 | ID | Member | Need |

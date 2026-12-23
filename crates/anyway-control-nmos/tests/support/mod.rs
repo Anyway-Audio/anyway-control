@@ -22,6 +22,7 @@ pub const IS05_V1_1: &str = "is-05-v1.1.2";
 pub const IS05_V1_2: &str = "is-05-v1.2.0";
 pub const IS05: [&str; 2] = [IS05_V1_1, IS05_V1_2];
 pub const IS09: &str = "is-09-v1.0.0";
+pub const BCP004: &str = "bcp-004-01-v1.0.0";
 
 pub fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/amwa")
@@ -29,6 +30,26 @@ pub fn fixtures() -> PathBuf {
 
 fn url(set: &str, file: &str) -> String {
     format!("http://amwa.fixtures.invalid/{set}/schemas/{file}")
+}
+
+/// BCP-004-01's `constraint_set.json` keys its constraints with the pattern
+/// `^urn:x-nmos:cap:(?!meta:)`. The validator's regular expressions have no
+/// look-ahead, so the pattern is given here in a form that matches the same
+/// strings without one (the file itself is as AMWA published it).
+pub const NOT_META: &str = "^urn:x-nmos:cap:(?!meta:)";
+pub const NOT_META_PLAIN: &str =
+    "^urn:x-nmos:cap:([^m]|m[^e]|me[^t]|met[^a]|meta[^:]|m$|me$|met$|meta$|$)";
+
+fn without_look_ahead(schema: &mut Value) {
+    let Some(patterns) = schema
+        .get_mut("patternProperties")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if let Some(v) = patterns.remove(NOT_META) {
+        patterns.insert(NOT_META_PLAIN.into(), v);
+    }
 }
 
 /// The schemas of one specification folder, compiled on first use.
@@ -61,7 +82,8 @@ impl Validator {
                 continue;
             }
             let name = p.file_name().unwrap().to_str().unwrap().to_string();
-            let v: Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+            let mut v: Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+            without_look_ahead(&mut v);
             compiler.add_resource(&url(set, &name), v).unwrap();
             n += 1;
         }

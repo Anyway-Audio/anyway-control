@@ -42,7 +42,7 @@ CHANGELOG.md, marked "Breaking", with a migration note.
 (under "## Unreleased", or under the heading of the version being released:
 a line naming the crate and each broken item in backquotes, marked "Breaking");
 `anyway-control-nmos` is reported only. When a release is made, the
-"## Unreleased" heading becomes the version's ("## 0.1.0-beta.8 (date), ..."),
+"## Unreleased" heading becomes the version's ("## 0.1.0-beta.9 (date), ..."),
 which the check reads until that version is on crates.io. Which crates are
 stable at 1.0 is decided for that release.
 
@@ -83,21 +83,26 @@ it.
 3. The project manager merges it once every check above is green and a
    review independent of its author approves it (the owner's ruling of 2026-12-20; until then the owner
    merged release pull requests).
-4. The signed, annotated tag `vVERSION` on the merge commit, pushed (the
+4. Before the tag, a dry run on the merge commit: `publish.yml` on `main`
+   with `ref` the merge commit's full id, `tag` `vVERSION` (the tag need not
+   exist yet), `dry_run` true and the crates as in step 6. It must be green
+   before the tag is made: a tag cannot be moved once it is pushed. `ref` is
+   refused when `dry_run` is false, so nothing is published from it.
+5. The signed, annotated tag `vVERSION` on the merge commit, pushed (the
    `v*` tag ruleset stops it being moved or deleted). It comes before the
    publish: `publish.yml` publishes the code of that tag.
-5. The project manager runs `publish.yml` on `main` with `tag` `vVERSION`
+6. The project manager runs `publish.yml` on `main` with `tag` `vVERSION`
    (both jobs check out the tag, and refuse one that is not annotated or not
    on main's history, or a listed version that differs from the tag's),
    `dry_run` true, then false (the real run waits for the owner's approval in
    the environment "release"), the crates as
    `anyway-control-model@VERSION ...` in publish order, with
    `discovery_trusted_publisher` and `nmos_trusted_publisher` "yes".
-6. The GitHub release page, a pre-release for a beta:
+7. The GitHub release page, a pre-release for a beta:
    `gh release create vVERSION --verify-tag --prerelease --title "Anyway
    Control VERSION" --notes-file NOTES`, NOTES being that version's
    CHANGELOG.md section.
-7. From crates.io: a scratch project that depends on the published crates
+8. From crates.io: a scratch project that depends on the published crates
    at `=VERSION` builds.
 
 ## Yanking

@@ -346,6 +346,17 @@ async fn connection(mut stream: http::Pieces<TcpStream>, _peer: SocketAddr, shar
     }
 }
 
+/// The bounds of a subscription's WebSocket. What waits to be written is
+/// at most the largest Grain, its header and two control frames; the
+/// library's default is no bound at all.
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .write_buffer_size(0)
+        .max_write_buffer_size(MAX_FIRST_GRAIN_BYTES + 14 + 2 * 129)
+        .max_message_size(Some(MAX_CLIENT_MESSAGE))
+        .max_frame_size(Some(MAX_CLIENT_MESSAGE))
+}
+
 /// A WebSocket request: checked as any request is (the Host; an Origin
 /// must be one that may read), then upgraded and fed its subscription's
 /// Grains until either side closes.
@@ -391,10 +402,8 @@ async fn websocket(
     if !http::write_all(&mut stream, accept.as_bytes()).await {
         return;
     }
-    let mut config = WebSocketConfig::default();
-    config.max_message_size = Some(MAX_CLIENT_MESSAGE);
-    config.max_frame_size = Some(MAX_CLIENT_MESSAGE);
-    let mut ws = WebSocketStream::from_raw_socket(stream, Role::Server, Some(config)).await;
+    let mut ws =
+        WebSocketStream::from_raw_socket(stream, Role::Server, Some(websocket_config())).await;
 
     // The subscription may have gone between the check and here.
     let (tx, mut rx) = mpsc::channel::<String>(MAX_WAITING_GRAINS);
@@ -448,8 +457,18 @@ async fn websocket(
             },
             message = ws.next() => match message {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                // Pings are answered by the library; anything else a
-                // client says is ignored, but shows that it is there.
+                // The library queues the answer to a ping. It is written
+                // before anything more is read: a client that sends pings
+                // and never reads would queue one for each, outside every
+                // count here. One that takes no bytes in time is closed.
+                Some(Ok(Message::Ping(_))) => {
+                    heard = tokio::time::Instant::now();
+                    if !matches!(tokio::time::timeout(http::WRITE_TIMEOUT, ws.flush()).await, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                // Anything else a client says is ignored, but shows that
+                // it is there.
                 Some(Ok(_)) => heard = tokio::time::Instant::now(),
             },
             _ = ping.tick() => {
