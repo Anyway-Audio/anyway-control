@@ -28,7 +28,6 @@ mod subscription;
 mod validate;
 mod version;
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -38,6 +37,7 @@ use crate::api::Cors;
 use crate::id::Uuid;
 use crate::is05::NmosError;
 use crate::is09::Global;
+use crate::json_memory;
 use crate::tai::TaiTime;
 
 pub use crate::api::Request;
@@ -48,7 +48,7 @@ pub use version::{view, ApiVersion, ApiVersionError, ResourceType, VERSIONS};
 use version::view_ref;
 
 use query::Query;
-use subscription::Subscription;
+use subscription::{Event, Subscription};
 use validate::{Schema, Validator};
 
 /// How a registry is set up. Every bound is fixed at start.
@@ -84,6 +84,13 @@ pub struct Config {
     /// The largest one resource may be, as JSON text; a larger one is
     /// refused (413).
     pub max_resource_bytes: usize,
+    /// The most memory the resources held may take ([`Registry::held_bytes`]);
+    /// a registration past it is refused (503). Ordinary resources take
+    /// 5 to 14 times their JSON text, a hostile one a hundred times.
+    pub max_held_bytes: usize,
+    /// The most memory one resource may take, 4 MiB by default (9 with
+    /// serde_json's `preserve_order`); a larger one is refused (413).
+    pub max_resource_held_bytes: usize,
     /// The most bytes of changes that may wait in one subscription for
     /// its next Grain. Past it the subscription's connections are closed.
     /// A client of a persistent subscription connects again and is sent
@@ -119,6 +126,9 @@ impl Config {
             max_bytes: 64 * 1024 * 1024,
             // A Device that lists 1,700 Senders is about 70 KiB.
             max_resource_bytes: 256 * 1024,
+            max_held_bytes: 512 * 1024 * 1024,
+            // A Receiver of 250 kB with Constraint Sets takes 3.5 MB.
+            max_resource_held_bytes: json_memory::MAX_RESOURCE_MEMORY,
             max_pending_bytes: 1024 * 1024,
             max_subscription_params: 16,
             max_removed_per_poll: 4096,
@@ -166,7 +176,12 @@ fn json_len(v: &Value) -> usize {
     c.0
 }
 
+/// The memory of a resource's places in the registry's tables.
+const PLACES: usize = 640;
+
 struct Stored {
+    /// At least the memory this takes.
+    held: usize,
     /// The length of `data` as JSON text.
     bytes: usize,
     kind: ResourceType,
@@ -197,6 +212,8 @@ pub struct Registry {
     children: BTreeMap<Uuid, BTreeSet<Uuid>>,
     /// The bytes of all resources held.
     bytes: usize,
+    /// The memory they take.
+    held: usize,
     /// Each Node's last heartbeat: when by the monotonic clock, and the
     /// TAI second shown.
     health: BTreeMap<Uuid, (Duration, u64)>,
@@ -224,6 +241,7 @@ impl Registry {
             resources: BTreeMap::new(),
             children: BTreeMap::new(),
             bytes: 0,
+            held: 0,
             health: BTreeMap::new(),
             by_heartbeat: BTreeSet::new(),
             last_stamp: TaiTime::default(),
@@ -247,6 +265,13 @@ impl Registry {
     /// The bytes of the resources held, as JSON text.
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// The memory the resources held take, estimated from above for a
+    /// 64-bit machine: their values, keys and strings, and their places in
+    /// the registry's tables.
+    pub fn held_bytes(&self) -> usize {
+        self.held
     }
 
     /// Whether no resource is held.
@@ -326,6 +351,13 @@ impl Registry {
                 ),
             ));
         }
+        let memory = PLACES + json_memory::held(data);
+        if memory > self.config.max_resource_held_bytes {
+            return Err(NmosError::new(
+                413,
+                format!("the {} has too many values", kind.singular()),
+            ));
+        }
         self.validator
             .check(api, Schema::Resource(kind), data)
             .map_err(|e| {
@@ -378,8 +410,10 @@ impl Registry {
         } else if self.resources.len() >= self.config.max_resources {
             return Err(NmosError::new(503, "the registry is full"));
         }
-        let held_bytes = self.resources.get(&id).map_or(0, |h| h.bytes);
-        if self.bytes - held_bytes + bytes > self.config.max_bytes {
+        let (was, was_held) = (self.resources.get(&id)).map_or((0, 0), |h| (h.bytes, h.held));
+        if self.bytes - was + bytes > self.config.max_bytes
+            || self.held - was_held + memory > self.config.max_held_bytes
+        {
             return Err(NmosError::new(503, "the registry is full"));
         }
         if let Some((p, want)) = parent {
@@ -401,12 +435,14 @@ impl Registry {
         }
         let stamp = self.stamp(now.tai);
         let parent = parent.map(|(p, _)| p);
-        self.bytes = self.bytes - held_bytes + bytes;
+        self.bytes = self.bytes - was + bytes;
+        self.held = self.held - was_held + memory;
         match self.resources.remove(&id) {
             Some(mut held) => {
                 let pre = std::mem::replace(&mut held.data, data.clone());
                 held.updated = stamp;
                 held.bytes = bytes;
+                held.held = memory;
                 self.notify(kind, id, Some((&pre, api)), Some((data, api)));
                 self.resources.insert(id, held);
                 Ok(Registered::Updated)
@@ -416,6 +452,7 @@ impl Registry {
                 self.resources.insert(
                     id,
                     Stored {
+                        held: memory,
                         bytes,
                         kind,
                         api,
@@ -478,6 +515,7 @@ impl Registry {
             };
             removed += 1;
             self.bytes -= s.bytes;
+            self.held -= s.held;
             if let Some((was, _)) = self.health.remove(&id) {
                 self.by_heartbeat.remove(&(was, id));
             }
@@ -557,15 +595,16 @@ impl Registry {
 
     /// The resources of a kind that a query sees, oldest first by the
     /// paging timestamp of `order`, and the newest such timestamp of the
-    /// whole kind (before the query's filters). A resource shown as it is
-    /// held is borrowed: only the page that is answered is copied.
+    /// whole kind (before the query's filters). What is found is borrowed:
+    /// one that is shown at another version is made again for the page, so
+    /// that only a page is ever copied.
     fn select(
         &self,
         kind: ResourceType,
         asked: ApiVersion,
         q: &Query,
         by_creation: bool,
-    ) -> (Vec<(TaiTime, Cow<'_, Value>)>, TaiTime) {
+    ) -> (Vec<(TaiTime, &Stored)>, TaiTime) {
         let family = q.ancestry.as_ref().map(|a| self.family(kind, a));
         let mut latest = TaiTime::default();
         let mut out = Vec::new();
@@ -577,7 +616,7 @@ impl Registry {
             }
             if let Some(v) = view_ref(kind, &s.data, s.api, asked, q.downgrade) {
                 if q.matches(&v) {
-                    out.push((stamp, v));
+                    out.push((stamp, s));
                 }
             }
         }
@@ -666,17 +705,17 @@ impl Registry {
         let mut out = Vec::new();
         self.subscriptions[i].flush(instance, now, true, &mut out);
         let s = &self.subscriptions[i];
-        let seen: Vec<(Uuid, Value)> = self
+        let seen: Vec<Event> = self
             .resources
             .iter()
             .filter(|(_, r)| r.kind == s.kind)
-            .filter_map(|(id, r)| s.sees(&r.data, r.api).map(|v| (*id, v)))
+            .filter_map(|(id, r)| s.sees(&r.data, r.api).map(|v| Event::same(*id, v)))
             .collect();
         let connection = ConnectionId(self.next_connection);
         self.next_connection += 1;
         out.push(Outgoing {
             connection,
-            text: s.sync(instance, now.tai, seen),
+            text: s.grain(instance, now.tai, &seen),
         });
         self.subscriptions[i].connections.push(connection);
         self.subscriptions[i].connected_once = true;
