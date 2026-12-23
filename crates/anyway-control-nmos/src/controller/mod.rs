@@ -23,6 +23,7 @@
 pub mod connect;
 pub mod link;
 pub mod mirror;
+pub mod sources;
 pub mod take;
 
 /// One of the six kinds of IS-04 resource.
