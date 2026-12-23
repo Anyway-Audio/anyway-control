@@ -41,7 +41,7 @@ const ENTRY: usize = if PRESERVES_ORDER {
 /// At least the bytes `text` takes while it is read as JSON, before it is:
 /// one pass, which allocates nothing. An array starts with 4 values and
 /// doubles, beside the half it grew out of.
-fn reading(text: &[u8]) -> usize {
+pub(crate) fn reading(text: &[u8]) -> usize {
     let (mut sum, mut quoted, mut escaped) = (text.len(), false, false);
     for &b in text {
         if quoted {

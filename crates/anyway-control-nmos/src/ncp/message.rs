@@ -7,6 +7,7 @@
 use serde_json::{json, Map, Value};
 
 use super::Status;
+use crate::json_memory;
 
 /// The longest message read from a controller, in bytes, unless
 /// [`Device::set_max_message`](super::Device::set_max_message) says
@@ -114,44 +115,6 @@ impl Unreadable {
     }
 }
 
-const VALUE: usize = size_of::<Value>();
-/// The first node of a map, and each further entry's share of the nodes.
-const MAP: usize = 640;
-const ENTRY: usize = if VALUE > 32 {
-    3 * (VALUE + 32) + 32
-} else {
-    160
-};
-
-/// At least the bytes `text` takes while it is read, on a 64-bit machine: a
-/// map allocates a node of 632 bytes for its first entry and has at least 5
-/// in each node after that; an array has 4 values of 32 bytes and then
-/// doubles, beside the half it grew out of. serde_json's `preserve_order`,
-/// which any crate of a program can turn on, makes a value 72 bytes and a map
-/// a hash table beside a list that doubles; the size of a value tells it.
-/// What the allocator adds of its own is not counted.
-fn weight(text: &str) -> usize {
-    let (mut sum, mut quoted, mut escaped) = (text.len(), false, false);
-    for b in text.bytes() {
-        if quoted {
-            quoted = escaped || b != b'"';
-            escaped = !escaped && b == b'\\';
-            continue;
-        }
-        sum += match b {
-            b'"' => {
-                quoted = true;
-                0
-            }
-            b'{' => MAP,
-            b'[' => 4 * VALUE,
-            b',' => ENTRY,
-            _ => 0,
-        };
-    }
-    sum
-}
-
 /// Reads a message of at most `longest` bytes, which may take at most
 /// [`MAX_GROWTH`] times as many in memory.
 ///
@@ -167,7 +130,7 @@ pub fn parse(text: &str, longest: usize) -> Result<Incoming, Unreadable> {
     if text.len() > longest {
         return Err(too_large(format!("a message is at most {longest} bytes")));
     }
-    if weight(text) > longest.saturating_mul(MAX_GROWTH) {
+    if json_memory::reading(text.as_bytes()) > longest.saturating_mul(MAX_GROWTH) {
         return Err(too_large(
             "too many values in one message: send it in parts".into(),
         ));
