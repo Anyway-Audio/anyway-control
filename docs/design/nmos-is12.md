@@ -147,7 +147,7 @@ or Windows while the address stays.
 
 | | |
 |---|---|
-| A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
+| A message from a controller | 64 KiB (413 above, closed at 1 KiB more); 256 commands; at most 16 times its limit in memory once read, 413 above: 256 commands of the usual shape and a subscription to about 6,000 objects are within it |
 | One answer | 256 KiB of results and the one that passes it; commands after it answer 413, are not carried out, and are told to be sent again in a message of their own. One command is always answered whole: 4,000 monitors asked for recursively are over 512 KiB in one answer |
 | Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most. The last 2 places are for this computer (loopback); a quarter of a table of less than 8 |
 | Pings and pongs | 1,000 in a second, then the session is closed |
@@ -229,10 +229,15 @@ delay and one grace are over.
 **Memory**, by a counting allocator, on a 64-bit machine. The model holds
 2.8 KB for each Receiver with a message in all four statuses, and about
 0.35 MB once for the descriptors, when a controller first asks for them.
-With every session open, none reading, and each sending large questions
-(`tests/ncp_memory.rs`, which fails past the budget): 23.5 MB at most with
-the default limits (budget 32 MB); 2.3 MB with 4 sessions, 256 KiB for each,
-1 MiB for all and answers of 64 KiB (budget 3 MB).
+The most the sessions can hold is worked out from the limits
+(`most` in `tests/ncp_memory.rs`, which fails past the budget): 27.2 MB with
+the default limits (budget 32 MiB); 2.8 MB with 4 sessions, 256 KiB for each,
+1 MiB for all, answers of 64 KiB and messages of 8 KiB (budget 3 MiB). The
+sum takes notifications of 20 KB and 8 KB: a program whose names, labels or
+lists of members are longer adds those. With everything full at once 15.6 MB
+and 1.5 MB were measured. A message is weighed before it is read as JSON:
+64 KiB of `{"":0}` took 6.4 MB. What is sent is written from where it is
+counted, and no buffer of its size stays with the session.
 
 **Answers.** The largest answer to the testing tool in IS-12-01 was 30 KB
 (the datatypes) of 697 answers, 893 when invasive, and none was cut. How

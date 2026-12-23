@@ -24,7 +24,7 @@ use anyway_http::head::{encode, reason, Response};
 pub use anyway_http::io::Pieces;
 use anyway_http::io::{write_all, WRITE_TIMEOUT};
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
@@ -77,6 +77,9 @@ pub struct Options {
     /// The bytes of results in one answer; what a message asks past it is
     /// answered `BufferOverflow` ([`Device::set_max_response`]).
     pub max_response_bytes: usize,
+    /// The longest message taken from a controller
+    /// ([`Device::set_max_message`]).
+    pub max_message_bytes: usize,
     /// How often a session is pinged. One that has said nothing for two
     /// intervals and a half is closed.
     pub ping_interval: Duration,
@@ -92,6 +95,7 @@ impl Default for Options {
             max_waiting_bytes: MAX_WAITING_BYTES,
             max_waiting_total: MAX_WAITING_TOTAL,
             max_response_bytes: MAX_RESPONSE_BYTES,
+            max_message_bytes: MAX_MESSAGE_BYTES,
             ping_interval: Duration::from_secs(20),
         }
     }
@@ -188,7 +192,9 @@ impl Queues {
     }
 
     /// Takes a message for a session, within the limits.
-    fn push(&mut self, id: SessionId, text: String, options: &Options) {
+    fn push(&mut self, id: SessionId, mut text: String, options: &Options) {
+        // What is counted is what is held.
+        text.shrink_to_fit();
         let len = text.len();
         let Some(q) = self.of.get(&id) else { return };
         if q.messages.len() >= MAX_WAITING_MESSAGES
@@ -264,18 +270,48 @@ fn refusal(status: u16) -> Vec<u8> {
 
 /// The bounds of a session's WebSocket. A message one byte over the
 /// model's limit is answered with an error by the model; one far over ends
-/// the connection. What waits to be written is at most one message (never
-/// more than all sessions may have waiting), a header and two control
-/// frames: the library's default is no bound at all.
+/// the connection. The library writes only control frames; the messages go
+/// out by [`write_text`].
 fn websocket_config(options: &Options) -> WebSocketConfig {
     WebSocketConfig::default()
         .read_buffer_size(READ_BUFFER_BYTES)
         .write_buffer_size(0)
-        .max_write_buffer_size(options.max_waiting_total + 14 + 2 * 129)
-        .max_message_size(Some(2 * MAX_MESSAGE_BYTES))
-        .max_frame_size(Some(2 * MAX_MESSAGE_BYTES))
+        .max_write_buffer_size(1024)
+        .max_message_size(Some(options.max_message_bytes + OVER_BYTES))
+        .max_frame_size(Some(options.max_message_bytes + OVER_BYTES))
 }
 
+/// Writes a text message as one frame (RFC 6455 section 5.2), from where it
+/// is counted. The library would copy it to a buffer of its own first, and
+/// keep a buffer of that size for as long as the session lives. Nothing of
+/// the library's is waiting when this is called: each control frame is
+/// flushed before anything else is done.
+async fn write_text<S: AsyncWrite + Unpin>(stream: &mut S, text: &str) -> std::io::Result<()> {
+    let len = text.len();
+    let mut start = Vec::with_capacity(1024);
+    start.push(0x81);
+    match (u8::try_from(len), u16::try_from(len)) {
+        (Ok(n @ ..=125), _) => start.push(n),
+        (_, Ok(n)) => {
+            start.push(126);
+            start.extend(n.to_be_bytes());
+        }
+        _ => {
+            start.push(127);
+            start.extend((len as u64).to_be_bytes());
+        }
+    }
+    // The header and what fits beside it in one write.
+    let (first, rest) = text.as_bytes().split_at(len.min(1024 - start.len()));
+    start.extend(first);
+    stream.write_all(&start).await?;
+    stream.write_all(rest).await?;
+    stream.flush().await
+}
+
+/// How far over [`Options::max_message_bytes`] a message is still read, to
+/// be answered with an error.
+const OVER_BYTES: usize = 1024;
 /// How long the reason of a close may take to write.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// How often what the program told is looked at for its age.
@@ -529,6 +565,7 @@ impl Ncp {
     /// block for long.
     pub fn new(mut device: Device, host: Box<dyn Host + Send>, options: Options) -> Ncp {
         device.set_max_response(options.max_response_bytes);
+        device.set_max_message(options.max_message_bytes);
         Ncp(Arc::new(Shared {
             device: Mutex::new(device),
             host: Mutex::new(host),
@@ -690,7 +727,7 @@ impl Shared {
                     let Some(text) = next else { continue };
                     let len = text.len();
                     let sent = tokio::select! {
-                        sent = tokio::time::timeout(WRITE_TIMEOUT, ws.send(Message::text(text))) => sent,
+                        sent = tokio::time::timeout(WRITE_TIMEOUT, write_text(ws.get_mut(), &text)) => sent,
                         // Ended in the middle of a message: what is left of
                         // it is let go now, and no reason can follow it.
                         _ = signal.gone.notified() => {
@@ -828,6 +865,19 @@ mod tests {
         drop(others);
         // A table of one has a place for anybody.
         assert!(self::ncp(1).0.seat(ip(1)).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_text_frame_of_every_length_form_is_read_back() {
+        for len in [0, 1, 125, 126, 1019, 1020, 1021, 65_535, 65_536, 100_000] {
+            let text = "x".repeat(len);
+            let (mut a, b) = tokio::io::duplex(200_000);
+            write_text(&mut a, &text).await.unwrap();
+            drop(a);
+            let mut ws = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+            let read = ws.next().await.unwrap().unwrap();
+            assert_eq!(read, Message::text(text), "{len}");
+        }
     }
 
     /// Queues of sessions 1 to `n`, each of its own address.
