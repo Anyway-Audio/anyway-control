@@ -344,6 +344,22 @@ async fn ctrl_c_cancels_what_is_not_due_and_a_new_run_can_undo() {
 /// cancel is answered.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_ends_a_watch() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let h = hall().await;
+    for command in [&["watch"][..], &["watch", "60"]] {
+        let mut child = h.spawn(command);
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        until(&mut lines, "read, live").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        ctrl_c(&child);
+        let end = tokio::time::timeout(Duration::from_secs(5), child.wait());
+        assert!(end.await.expect("one is enough").unwrap().success());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_ctrl_c_ends_it_and_says_what_is_still_to_happen() {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let h = hall().await;
