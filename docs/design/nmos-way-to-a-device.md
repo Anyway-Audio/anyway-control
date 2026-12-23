@@ -57,9 +57,15 @@ address alone says nothing about who answers there. The code is
 **One registry on two cards.** A computer with a cable and Wi-Fi in one network
 hears the same registry twice. With the same full name at the same address on
 both, and none in use yet, it is one, and nobody is asked: it goes by the card
-it was heard on first. The price: somebody who takes both the name and the
-address in the other network may be taken for it then. Once it is in use 5 holds.
+that the routes lead out of, not by the one it was heard on first, which is a
+race that anybody can win. The program says it: "heard under one name on eth0
+and eth1, and taken for one; it is called through eth0". The price: where the
+routes prefer the other network, somebody there who takes both the name and the
+address is taken for it. Once it is in use 5 holds.
 
 **What this does not cover.** A new call to a device after a move that nothing
-showed (docs/nmos-controller.md lists what that is). Before a change a device is
+showed (docs/nmos-controller.md lists what that is). And after a move with the
+same card and the same address: once anything is heard on that card in the new
+network, what the old network's registry told of is called there again, though
+it is shown as not confirmed and nothing new is taken there. Before a change a device is
 asked who it is, and nothing is sent to another one.

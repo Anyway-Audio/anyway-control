@@ -240,6 +240,8 @@ struct Told {
     label: String,
     /// `None`: a DNS server names it, and no route leads there.
     lead: Option<Lead>,
+    /// The routes lead there by that very link.
+    routed: bool,
     /// It was said since that it is not there.
     gone: bool,
 }
@@ -318,16 +320,38 @@ pub struct Choice {
     pub by_dns: bool,
 }
 
+/// One name at one address, heard on several cards and taken for one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenForOne {
+    /// The address.
+    pub addr: SocketAddr,
+    /// The names of the cards.
+    pub cards: Vec<String>,
+    /// The card it is called through.
+    pub using: String,
+}
+
 /// The ways to the registries, or to the Nodes.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ways {
     here: BTreeMap<SocketAddr, Here>,
+    /// Which addresses each name was heard at.
+    names: BTreeMap<String, Vec<SocketAddr>>,
     /// The one card that counts, by a setting: its name or its address.
     pub(super) only: Option<String>,
 }
 
 fn plain(addr: SocketAddr) -> SocketAddr {
     SocketAddr::new(canonical(addr.ip()), addr.port())
+}
+
+fn is_routed(links: &Links, addr: SocketAddr, lead: Option<&Lead>) -> bool {
+    let by = lead.filter(|_| links.cards_to(addr.ip()) > 1);
+    by.is_some_and(|by| {
+        links
+            .to(addr.ip())
+            .is_some_and(|route| route.link == by.link)
+    })
 }
 
 /// Without the interface's number.
@@ -387,8 +411,13 @@ impl Here {
             .all(|(t, l)| l.heard && full_name(&t.name) == name);
         if only.is_none() && self.shared && now < self.since + WAIT {
             Which::Waits
-        } else if of_one_card || of_one_name {
+        } else if of_one_card {
             Which::One(first)
+        } else if of_one_name {
+            // (By the card that the routes lead out of. Which one is heard
+            // first is a race that anybody can win.)
+            let routed = all.iter().find(|(t, _)| t.routed);
+            Which::One(routed.map_or(first, |(_, lead)| lead))
         } else {
             Which::Asks
         }
@@ -405,9 +434,19 @@ impl Ways {
         at: Vec<(SocketAddr, Option<Lead>)>,
         links: &Links,
     ) {
-        for (addr, h) in &mut self.here {
-            let still = at.iter().any(|(a, _)| plain(*a) == *addr);
-            h.told.retain(|t| still || t.name != name);
+        let all: Vec<SocketAddr> = at.iter().map(|(a, _)| plain(*a)).collect();
+        for before in self
+            .names
+            .insert(name.into(), all.clone())
+            .unwrap_or_default()
+        {
+            if let Some(h) = self
+                .here
+                .get_mut(&before)
+                .filter(|_| !all.contains(&before))
+            {
+                h.told.retain(|t| t.name != name);
+            }
         }
         for (addr, lead) in at {
             let addr = plain(addr);
@@ -420,6 +459,7 @@ impl Ways {
             let told = Told {
                 name: name.into(),
                 label: label.into(),
+                routed: is_routed(links, addr, lead.as_ref()),
                 lead,
                 gone: false,
             };
@@ -433,10 +473,52 @@ impl Ways {
 
     /// It is said that it is not there.
     pub(super) fn lost(&mut self, name: &str) {
-        for h in self.here.values_mut() {
-            let told = h.told.iter_mut().filter(|t| t.name == name);
-            told.for_each(|t| t.gone = true);
+        for addr in self.names.get(name).into_iter().flatten() {
+            if let Some(h) = self.here.get_mut(addr) {
+                let told = h.told.iter_mut().filter(|t| t.name == name);
+                told.for_each(|t| t.gone = true);
+            }
         }
+    }
+
+    /// Nobody listens for announcements any more.
+    pub(super) fn lost_all_heard(&mut self) {
+        for h in self.here.values_mut() {
+            let heard = |t: &&mut Told| t.lead.as_ref().is_some_and(|lead| lead.heard);
+            h.told.iter_mut().filter(heard).for_each(|t| t.gone = true);
+        }
+    }
+
+    /// Whether it is still to be seen, or chosen, which of several is called.
+    pub(super) fn is_open(&self, now: Duration) -> bool {
+        let only = self.only.as_deref();
+        let mut all = self.here.values();
+        all.any(|h| matches!(h.which(now, only), Which::Waits | Which::Asks))
+    }
+
+    /// Those heard under one full name on several cards, which are taken for
+    /// one: the address, the cards' names, and the one that is used.
+    pub(super) fn taken_for_one(&self, now: Duration) -> Vec<TakenForOne> {
+        let of = |(addr, h): (&SocketAddr, &Here)| {
+            let Which::One(lead) = h.which(now, self.only.as_deref()) else {
+                return None;
+            };
+            let by = h.told.iter().find(|t| t.lead.as_ref() == Some(lead))?;
+            let same = h.counts(self.only.as_deref()).into_iter();
+            let same = same.filter(|(t, l)| l.heard && full_name(&t.name) == full_name(&by.name));
+            let cards = same.filter_map(|(_, l)| Some(l.on.as_ref()?.name.clone()));
+            let cards: BTreeSet<String> = cards.collect();
+            (lead.heard && cards.len() > 1).then(|| TakenForOne {
+                addr: *addr,
+                cards: cards.into_iter().collect(),
+                using: lead
+                    .on
+                    .as_ref()
+                    .map(|on| on.name.clone())
+                    .unwrap_or_default(),
+            })
+        };
+        self.here.iter().filter_map(of).collect()
     }
 
     pub(super) fn which(&self, now: Duration, addr: SocketAddr) -> Which<'_> {
@@ -518,6 +600,12 @@ impl Ways {
             for t in h.told.iter_mut().filter(|t| t.lead.is_none()) {
                 t.lead = links.to(addr.ip());
             }
+            // (Only where it counts: a route is looked up.)
+            if h.shared {
+                for t in &mut h.told {
+                    t.routed = is_routed(links, *addr, t.lead.as_ref());
+                }
+            }
         }
     }
 
@@ -566,6 +654,15 @@ impl Ways {
         one.or(h.told.first()).map(|t| t.label.as_str())
     }
 
+    /// The name of the card it is called through, where two hold the address.
+    pub(super) fn card(&self, now: Duration, addr: SocketAddr) -> Option<&str> {
+        let h = self.here.get(&plain(addr)).filter(|h| h.shared)?;
+        match h.which(now, self.only.as_deref()) {
+            Which::One(lead) => Some(lead.on.as_ref()?.name.as_str()),
+            _ => None,
+        }
+    }
+
     /// Those that a person has to choose from.
     pub(super) fn choices(&self, now: Duration, nodes: bool) -> Vec<Choices> {
         let only = self.only.as_deref();
@@ -601,10 +698,14 @@ impl Ways {
             let was = std::mem::replace(&mut h.unlisted, !listed.contains(addr));
             !(was && h.unlisted)
         });
+        let here = &self.here;
+        self.names
+            .retain(|_, all| all.iter().any(|addr| here.contains_key(addr)));
     }
 
     /// Nothing is there as far as is known; what was in use stays so.
     pub(super) fn forget(&mut self) {
+        self.names.clear();
         self.here.values_mut().for_each(|h| h.told.clear());
         self.here.retain(|_, h| h.kept.is_some());
     }
@@ -681,6 +782,24 @@ mod tests {
         hear(&mut w, 1, "hall", 5, 2, &both(0));
         hear(&mut w, 2, "hall", 5, 1, &both(0));
         assert_eq!(which(&w, 9, 5), 2);
+        // By the card that the routes lead out of, whichever is heard first.
+        w.here.get_mut(&at(5)).unwrap().told[1].routed = true;
+        assert_eq!(which(&w, 9, 5), 1);
+        let one = &w.taken_for_one(s(9))[0];
+        assert_eq!((one.using.as_str(), one.cards.len()), ("Ethernet", 2));
+    }
+
+    #[test]
+    fn a_name_that_is_at_another_address_is_not_at_the_one_before() {
+        let one = Links(vec![link(1, ip(101), 0)]);
+        let mut w = Ways::default();
+        hear(&mut w, 1, "hall", 5, 1, &one);
+        hear(&mut w, 1, "room", 5, 1, &one);
+        hear(&mut w, 2, "hall", 6, 1, &one);
+        assert_eq!((which(&w, 2, 5), which(&w, 2, 6)), (1, 1));
+        w.lost("room\n1");
+        hear(&mut w, 3, "room", 7, 1, &one);
+        assert_eq!((which(&w, 3, 5), which(&w, 3, 7)), (0, 1));
     }
 
     #[test]

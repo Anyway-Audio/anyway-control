@@ -480,7 +480,9 @@ impl Session {
         let became = self.look.as_ref().map(|l| l.let_in(addr, card));
         match became.unwrap_or(LetIn::Unknown) {
             LetIn::Done => {
-                println!("{addr} is used, until the link that leads to it is lost again");
+                let by = self.look.as_ref().and_then(|l| l.card(addr));
+                let by = by.map(|card| format!(", by {card}")).unwrap_or_default();
+                println!("{addr} is used{by}, until the link that leads to it is lost again");
                 Ok(true)
             }
             LetIn::Which(cards) => Err(format!(
@@ -635,9 +637,14 @@ impl Session {
                 Standing::NotUsed(why) => format!("not used ({why:?})"),
             };
             let way = self.look.as_ref().and_then(|l| l.found(found.addr.addr));
-            let way = way
-                .map(|(way, ago)| found_words(way, ago))
-                .unwrap_or_default();
+            let way = way.map(|(way, ago)| found_words(way, ago));
+            let card = self.look.as_ref().and_then(|l| l.card(found.addr.addr));
+            let card = card.map(|card| format!("by {card}"));
+            let way: Vec<String> = card
+                .into_iter()
+                .chain(way.filter(|w| !w.is_empty()))
+                .collect();
+            let way = way.join(", ");
             println!(
                 "registry {}: {standing}{}",
                 self.registry_words(found.addr.addr),
@@ -663,6 +670,15 @@ impl Session {
         let choices = self.look.as_ref().map(Look::choices).unwrap_or_default();
         for c in &choices {
             println!("{}", asks_words(c, false));
+        }
+        let one = self.look.as_ref().map(Look::taken_for_one);
+        for o in one.unwrap_or_default() {
+            let cards = o.cards.join(" and ");
+            println!(
+                "note: {} is heard under one name on {cards}, and taken for one; it is called \
+                 through {}. If they are two networks: --card",
+                o.addr, o.using
+            );
         }
         if self.net.is_refused_a_card() {
             println!(
