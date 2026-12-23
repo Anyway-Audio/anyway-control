@@ -429,3 +429,53 @@ fn a_session_closed_for_a_malformed_pdu_is_reported_once() {
     let p = Peer::connect(&mut dev);
     assert!(!dev.take_bad_pdu(p.session()));
 }
+
+/// A host that reports its reads (`Device::read_empty`) has silence judged
+/// by them: a session past its deadline is closed only once a read of its
+/// own connection, begun after the deadline, found nothing. Before it, the
+/// device keeps it (what the controller sent may be waiting in its socket
+/// unread); a read that found nothing before the deadline does not count; a
+/// PDU read in between moves the deadline.
+#[test]
+fn silence_is_shown_by_a_read_that_found_nothing_after_the_deadline() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    p.keep_alive(&mut dev, KeepAlive::Seconds(1));
+    dev.read_empty(p.session(), 500);
+    // Due at 3000; the clock is past it, and the last empty read was before.
+    dev.handle_timeout(4000);
+    assert!(dev.is_open(p.session()));
+    // Still due, and still not shown: the next turn is asked for at once.
+    assert_eq!(dev.next_timeout(), Some(3000));
+    dev.handle_timeout(5000);
+    assert!(dev.is_open(p.session()));
+    // A read begun before the deadline found nothing: not enough.
+    dev.read_empty(p.session(), 2999);
+    dev.handle_timeout(5000);
+    assert!(dev.is_open(p.session()));
+    // One begun at the deadline did.
+    dev.read_empty(p.session(), 3000);
+    dev.handle_timeout(5000);
+    assert!(!dev.is_open(p.session()));
+
+    // A PDU read after that empty read moves the deadline: kept.
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    p.keep_alive(&mut dev, KeepAlive::Seconds(1));
+    dev.read_empty(p.session(), 3500);
+    p.now = 3600;
+    ping(&mut p, &mut dev);
+    dev.handle_timeout(4000);
+    assert!(dev.is_open(p.session()));
+}
+
+/// A host that never reports its reads has silence judged by the clock
+/// alone, as before.
+#[test]
+fn without_reported_reads_silence_is_judged_by_the_clock() {
+    let mut dev = device();
+    let mut p = Peer::connect(&mut dev);
+    p.keep_alive(&mut dev, KeepAlive::Seconds(1));
+    dev.handle_timeout(3000);
+    assert!(!dev.is_open(p.session()));
+}
