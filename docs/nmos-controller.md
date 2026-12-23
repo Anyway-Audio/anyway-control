@@ -101,8 +101,9 @@ is asked all the same, or a forgotten DNS record would leave a site without
 its registry. And what the DNS server names comes before what announces
 itself, whatever the priorities: anyone in the room can announce a registry
 of priority 0, and nobody there may take the site's own away. With
-`--conformance strict` both are as IS-04 has them. With no search domain
-nothing is asked.
+`--conformance strict` both are as IS-04 has them; then a hotel's DNS server
+that names an address of the show is believed, and you are not asked which is
+meant ("Two cards", below). With no search domain nothing is asked.
 
 **Where it may be.** A registry that the DNS server names is read at an
 address of a private network in any subnet (10/8, 172.16/12, 192.168/16,

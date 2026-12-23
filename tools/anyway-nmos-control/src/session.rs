@@ -73,6 +73,9 @@ says for each whether that arrived. A second one ends the program at once.";
 
 /// How long no more Nodes must have been found for a list to be whole.
 const NO_MORE_NODES: Duration = Duration::from_secs(2);
+/// How long after the start a search has had its time: the DNS servers, then
+/// multicast, and what is waited for a second one at the same address.
+const SEARCHED: Duration = Duration::from_secs(6);
 /// How long a registry that has never answered is asked again before it is
 /// said to be out of reach.
 const ASKED_AGAIN: Duration = Duration::from_secs(4);
@@ -608,10 +611,14 @@ impl Session {
         })
     }
 
-    /// Whether nothing is read, for a person has to choose first.
+    /// Whether nothing is read, for a person has to choose first: there is no
+    /// other registry, and the search has had its time to find one.
     fn is_asking(&self) -> bool {
-        let asks = self.look.as_ref().is_some_and(|l| !l.choices().is_empty());
-        asks && self.reader.with(|s| s.mirrors().next().is_none())
+        let Some(look) = &self.look else { return false };
+        self.start.elapsed() >= SEARCHED
+            && !look.choices().is_empty()
+            && look.listed().iter().all(|l| l.registry.not_used.is_some())
+            && self.reader.with(|s| s.mirrors().next().is_none())
     }
 
     /// Whether no sender and no receiver is listed.
