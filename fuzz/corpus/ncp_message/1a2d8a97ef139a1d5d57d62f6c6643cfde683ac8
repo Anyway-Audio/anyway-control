@@ -1,0 +1,2 @@
+{"messageType": 3, "subscriptionndex": 14}, "value": false}}]}
+{"messageType": 0, "commands": [{"handle": 1, "oid": 100, "methodId": {"level": 4, "index": 3}, "arguments": {}}, {"handle": 1, "oid": 101, "methodId": {"level": 4, "index": 2}, "arguments": {}}, {"handle": 1, "oid": 100, "methodIe": {"level": 4, "index": 1}, "arguments": {}}]}

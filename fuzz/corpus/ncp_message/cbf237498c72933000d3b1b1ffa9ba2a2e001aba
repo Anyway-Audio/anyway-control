@@ -1,0 +1,4 @@
+{"messageType": 3, "subscriptions": [1, 2, 4, 100, 101]}
+{"messageType": 0, "commands": [{"handle": 1, "oid": 100, "methodId": {"level": 1, "index": 2}, "argu}ents": {"id": {"l: [1, 2, 4, 100, 101]}
+{"messageType": 0, "commands": [{"handle": 1, "oid" {"level": 1, "index": 2}, "arguments": {"id": {"level": 4, "index": 14}, "value": false}}]}
+{"messageType": 0, "commands": [{"handle": 1, "oid": 100, "methodId": {"level": 4, "index": 3}, "arguments": {}}, {"handle": 1, "oid": 101, "methodId": {"level": 4, "index": 2}, "arguments": {}}, {"handle": 1, "oid": 100, "methodId": {"level": 4, "index": 1}, "arguments": {}}]}

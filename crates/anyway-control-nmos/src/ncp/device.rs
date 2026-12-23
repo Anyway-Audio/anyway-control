@@ -6,13 +6,14 @@
 //! the sessions that read them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use super::catalogue::{object, Catalogue};
-use super::message::{parse, Call, ElementId, Incoming};
+use super::message::{parse, Call, ElementId, Incoming, MAX_MESSAGE_BYTES};
 use super::monitor::{Monitor, Observation, DEFAULT_DELAY, MAX_AGE, MAX_DELAY};
 use super::{Access, Status, MS_05_02_VERSION};
 use crate::id::Uuid;
@@ -145,6 +146,7 @@ pub struct Device {
     sessions: BTreeMap<SessionId, BTreeSet<u32>>,
     next_session: u64,
     max_response: usize,
+    max_message: usize,
     outgoing: Vec<(SessionId, String)>,
     /// What controllers changed, in words, for the program's own record.
     notes: Vec<Note>,
@@ -174,6 +176,7 @@ impl Device {
             sessions: BTreeMap::new(),
             next_session: 1,
             max_response: MAX_RESPONSE_BYTES,
+            max_message: MAX_MESSAGE_BYTES,
             outgoing: Vec::new(),
             changes: Vec::new(),
         }
@@ -215,6 +218,14 @@ impl Device {
     /// it is still given whole, so an answer may be larger by one result.
     pub fn set_max_response(&mut self, bytes: usize) {
         self.max_response = bytes;
+    }
+
+    /// The longest message taken from a controller, [`MAX_MESSAGE_BYTES`]
+    /// unless told. One that is longer, or that would take more than
+    /// [`MAX_GROWTH`](super::message::MAX_GROWTH) times as much in memory,
+    /// is answered with an error and not carried out.
+    pub fn set_max_message(&mut self, bytes: usize) {
+        self.max_message = bytes;
     }
 
     /// The Receivers and Senders there are now. One that stays keeps its
@@ -364,7 +375,7 @@ impl Device {
         }
         // What changed before this message is told before its answer.
         self.flush();
-        let answer = match parse(text) {
+        let answer = match parse(text, self.max_message) {
             Err(e) => e.to_text(),
             Ok(Incoming::Subscription(oids)) => {
                 let valid: BTreeSet<u32> = oids.into_iter().filter(|&o| self.exists(o)).collect();
@@ -373,34 +384,33 @@ impl Device {
                 text
             }
             Ok(Incoming::Commands(commands)) => {
-                let mut size = 0;
-                let responses: Vec<String> = commands
-                    .into_iter()
-                    .map(|c| {
-                        let result = if size >= self.max_response {
-                            refuse(
-                                Status::BufferOverflow,
-                                "answer full, not carried out: send it again in a message of its own",
-                            )
-                        } else {
-                            c.call
-                                .map_err(|why| (Status::BadCommandFormat, why))
-                                .and_then(|call| self.call(&call, access, host))
-                        };
-                        let result = match result {
-                            Ok(None) => json!({ "status": 200 }),
-                            Ok(Some(v)) => object([("status", json!(200)), ("value", v)]),
-                            Err((s, why)) => json!({ "status": s.code(), "errorMessage": why }),
-                        };
-                        let text = format!("{{\"handle\":{},\"result\":{result}}}", c.handle);
-                        size += text.len();
-                        text
-                    })
-                    .collect();
-                format!(
-                    "{{\"messageType\":1,\"responses\":[{}]}}",
-                    responses.join(",")
-                )
+                // Into one text: what is held twice is one result.
+                let mut text = String::from("{\"messageType\":1,\"responses\":[");
+                let start = text.len();
+                for c in commands {
+                    let result = if text.len() - start >= self.max_response {
+                        refuse(
+                            Status::BufferOverflow,
+                            "answer full, not carried out: send it again in a message of its own",
+                        )
+                    } else {
+                        c.call
+                            .map_err(|why| (Status::BadCommandFormat, why))
+                            .and_then(|call| self.call(&call, access, host))
+                    };
+                    let result = match result {
+                        Ok(None) => json!({ "status": 200 }),
+                        Ok(Some(v)) => object([("status", json!(200)), ("value", v)]),
+                        Err((s, why)) => json!({ "status": s.code(), "errorMessage": why }),
+                    };
+                    if text.len() > start {
+                        text.push(',');
+                    }
+                    // Writing to a String does not fail.
+                    let _ = write!(text, "{{\"handle\":{},\"result\":{result}}}", c.handle);
+                }
+                text.push_str("]}");
+                text
             }
         };
         self.outgoing.push((session, answer));
@@ -447,10 +457,13 @@ impl Device {
                 .map(|(_, t)| t.as_str())
                 .collect();
             if !mine.is_empty() {
-                let text = format!(
-                    "{{\"messageType\":2,\"notifications\":[{}]}}",
-                    mine.join(",")
-                );
+                // One for each session at once: none with room to spare.
+                let text = [
+                    "{\"messageType\":2,\"notifications\":[",
+                    &mine.join(","),
+                    "]}",
+                ]
+                .concat();
                 self.outgoing.push((*session, text));
             }
         }

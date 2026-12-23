@@ -8,11 +8,17 @@ use serde_json::{json, Map, Value};
 
 use super::Status;
 
-/// The longest message read from a controller, in bytes. A listener sets
-/// its WebSocket to the same limit.
+/// The longest message read from a controller, in bytes, unless
+/// [`Device::set_max_message`](super::Device::set_max_message) says
+/// otherwise. A listener sets its WebSocket to the same limit.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// The most commands taken in one message.
 pub const MAX_COMMANDS: usize = 256;
+
+/// What a message may take in memory while it is read, for each byte of the
+/// longest one: JSON grows, `{"":0}` to about 100 times its length. 256
+/// commands of the usual shape are within it at [`MAX_MESSAGE_BYTES`].
+pub const MAX_GROWTH: usize = 16;
 
 const COMMAND: i64 = 0;
 const SUBSCRIPTION: i64 = 3;
@@ -105,18 +111,50 @@ impl Unreadable {
     }
 }
 
-/// Reads a message.
+/// At least the bytes `text` takes once read, on a 64-bit machine: a map
+/// allocates a node of 632 bytes for its first entry and one more for every
+/// 5 at worst, an array 4 values of 32 bytes and then doubles.
+fn weight(text: &str) -> usize {
+    let (mut sum, mut quoted, mut escaped) = (text.len(), false, false);
+    for b in text.bytes() {
+        if quoted {
+            quoted = escaped || b != b'"';
+            escaped = !escaped && b == b'\\';
+            continue;
+        }
+        sum += match b {
+            b'"' => {
+                quoted = true;
+                0
+            }
+            b'{' => 640,
+            b'[' => 128,
+            b',' => 160,
+            _ => 0,
+        };
+    }
+    sum
+}
+
+/// Reads a message of at most `longest` bytes, which may take at most
+/// [`MAX_GROWTH`] times as many in memory.
 ///
 /// A message with no usable `messageType`, or a command with no usable
 /// `handle`, is refused whole (IS-12 "Error messages"): a response could
 /// not name what it answers. A command that has its handle but no usable
 /// `oid`, `methodId` or `arguments` is answered under that handle.
-pub fn parse(text: &str) -> Result<Incoming, Unreadable> {
-    if text.len() > MAX_MESSAGE_BYTES {
-        return Err(Unreadable {
-            status: Status::BufferOverflow,
-            why: format!("a message is at most {MAX_MESSAGE_BYTES} bytes"),
-        });
+pub fn parse(text: &str, longest: usize) -> Result<Incoming, Unreadable> {
+    let too_large = |why| Unreadable {
+        status: Status::BufferOverflow,
+        why,
+    };
+    if text.len() > longest {
+        return Err(too_large(format!("a message is at most {longest} bytes")));
+    }
+    if weight(text) > longest.saturating_mul(MAX_GROWTH) {
+        return Err(too_large(
+            "too many values in one message: send it in parts".into(),
+        ));
     }
     // serde_json bounds the nesting (128).
     let v: Value =

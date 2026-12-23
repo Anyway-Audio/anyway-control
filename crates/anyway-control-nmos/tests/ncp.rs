@@ -543,6 +543,9 @@ fn a_message_that_cannot_be_read_is_an_error_and_does_nothing() {
         (commands(vec![set(json!(1)), json!(null)]), 400),
         (commands(vec![set(json!(1)); MAX_COMMANDS + 1]), 413),
         (" ".repeat(MAX_MESSAGE_BYTES + 1), 413),
+        // Short, but 100 times as large once read.
+        (commands(vec![json!({"": [{"": 0}]}); 6_000]), 413),
+        (commands(vec![json!(0); 20_000]), 413),
     ] {
         let out = b.text(&text);
         let head: String = text.chars().take(80).collect();
