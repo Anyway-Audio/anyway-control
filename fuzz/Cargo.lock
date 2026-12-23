@@ -71,6 +71,7 @@ dependencies = [
  "anyway-control-nmos-net",
  "anyway-control-ocp1",
  "libfuzzer-sys",
+ "serde",
  "serde_json",
  "tokio",
 ]

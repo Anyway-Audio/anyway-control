@@ -211,3 +211,5 @@ match site-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 2 
 match one-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match two-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match three-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
+match fe80::5%3 fuzz/fuzz_targets/nmos_link.rs 1 -- synthetic link-local address with a zone, where a registry was reached (the range and the zone are what is tested)
+match fe80::7 fuzz/corpus/nmos_link/zone 1 -- a link-local address made up for a fuzz seed: a link with a zone
