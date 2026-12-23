@@ -15,6 +15,7 @@ use crate::api::{
 };
 use crate::id::Uuid;
 use crate::is05::{Activation, ActivationMode, ActivationResponse, NmosError};
+use crate::json_memory::check_body;
 use crate::tai::TaiTime;
 
 /// The most scheduled activations pending at once; one more is answered 503.
@@ -63,6 +64,7 @@ impl Pending {
 /// that failed. A failed one is gone, and the map is as it was: IS-08 has
 /// no way to tell the client, so say it where a person looks.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MapActivated {
     /// The activation's identifier.
     pub id: String,
@@ -76,6 +78,8 @@ pub struct ChannelMapping {
     seed: Uuid,
     made: u64,
     pending: Vec<Pending>,
+    /// Made by [`handle`](Self::handle), not told by [`poll`](Self::poll) yet.
+    made_since: Vec<MapActivated>,
     last: ActivationResponse,
     cors: Cors,
     host_names: Vec<String>,
@@ -98,6 +102,7 @@ impl ChannelMapping {
             seed,
             made: 0,
             pending: Vec::new(),
+            made_since: Vec::new(),
             last: ActivationResponse::NONE,
             cors,
             host_names: Vec::new(),
@@ -115,16 +120,26 @@ impl ChannelMapping {
         self.pending.len()
     }
 
-    /// The earliest pending activation, for the caller's timer.
+    /// When to call [`poll`](Self::poll), for the caller's timer: the
+    /// earliest pending activation, or a time long past if one was carried
+    /// out that `poll` has yet to tell of.
     pub fn next_deadline(&self) -> Option<TaiTime> {
+        if !self.made_since.is_empty() {
+            return TaiTime::new(0, 0);
+        }
         self.pending.iter().map(|p| p.activation_time).min()
     }
 
     /// At TAI time `now`: makes every scheduled activation that is due, the
     /// earliest first. Each is checked again against the Device as it is
-    /// now; one that no longer fits is dropped whole.
+    /// now; one that no longer fits is dropped whole. Tells of these and of
+    /// those a request found due before.
     pub fn poll(&mut self, now: TaiTime, face: &mut impl MapFace) -> Vec<MapActivated> {
-        let mut out = Vec::new();
+        self.make_due(now, face);
+        std::mem::take(&mut self.made_since)
+    }
+
+    fn make_due(&mut self, now: TaiTime, face: &mut impl MapFace) {
         while let Some(i) = (0..self.pending.len())
             .filter(|&i| self.pending[i].activation_time <= now)
             .min_by_key(|&i| (self.pending[i].activation_time, i))
@@ -137,12 +152,13 @@ impl ChannelMapping {
             if let Ok(at) = &result {
                 self.last = p.activation(*at);
             }
-            out.push(MapActivated { id: p.id, result });
+            self.made_since.push(MapActivated { id: p.id, result });
         }
-        out
     }
 
-    /// Answers one request at TAI time `now`.
+    /// Answers one request at TAI time `now`. What was due by then is made
+    /// first, so that a request sees it and comes after it;
+    /// [`poll`](Self::poll) tells of it.
     pub fn handle(
         &mut self,
         req: &Request<'_>,
@@ -151,7 +167,10 @@ impl ChannelMapping {
     ) -> HttpResponse {
         let (cors, names) = (self.cors.clone(), std::mem::take(&mut self.host_names));
         let r = guarded(req, &cors, &names, |path| match segments(path).as_deref() {
-            Some(["x-nmos", "channelmapping", rest @ ..]) => self.route(req, rest, now, face),
+            Some(["x-nmos", "channelmapping", rest @ ..]) => {
+                self.make_due(now, face);
+                self.route(req, rest, now, face)
+            }
             _ => no_path(),
         });
         self.host_names = names;
@@ -293,6 +312,11 @@ impl ChannelMapping {
             let body = BTreeMap::from([(id, json!({"activation": done, "action": action.json()}))]);
             return Ok((200, json!(body)));
         }
+        if action.is_empty() {
+            return Err(NmosError::bad_request(
+                "a scheduled activation has to name a channel",
+            ));
+        }
         let requested_time = activation
             .requested_time
             .ok_or_else(|| NmosError::bad_request("a scheduled activation needs requested_time"))?;
@@ -330,17 +354,19 @@ impl ChannelMapping {
 
 /// The body of an activation request (`map-activations-post-request-schema.json`).
 fn read_request(body: &[u8]) -> Result<(Activation, Action), NmosError> {
-    let v: Value = serde_json::from_slice(body)
+    check_body(body)?;
+    let mut v: Value = serde_json::from_slice(body)
         .map_err(|e| NmosError::bad_request("the body is not JSON").with_debug(e.to_string()))?;
-    let (Some(activation), Some(action)) = (v.get("activation"), v.get("action")) else {
+    let mut part = |key| v.as_object_mut().and_then(|o| o.remove(key));
+    let (Some(activation), Some(action)) = (part("activation"), part("action")) else {
         return Err(NmosError::bad_request(
             "an activation request is an object with activation and action",
         ));
     };
-    let activation = serde_json::from_value(activation.clone()).map_err(|e| {
+    let activation = serde_json::from_value(activation).map_err(|e| {
         NmosError::bad_request("activation does not meet its schema").with_debug(e.to_string())
     })?;
-    Ok((activation, Action::from_value(action)?))
+    Ok((activation, Action::from_value(&action)?))
 }
 
 fn ok(v: &Value) -> HttpResponse {

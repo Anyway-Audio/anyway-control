@@ -436,8 +436,8 @@ kept. In particular:
   made stricter (below).
 - Receivers as fixed stereo output pairs, a connection made over IS-05 pinned
   to its address, a controller may set a send's group and port, IS-09 read
-  only (its PTP domain reported, never applied; sends held only when the system
-  ID changed), `/target` answers 501, the NMOS listener separate from the
+  only (its PTP domain reported, never applied; another system ID reported, and
+  no send held for it), `/target` answers 501, the NMOS listener separate from the
   page's.
 - `nmos-testing` and third-party registries and controllers are run as black
   boxes; NMOS suites are gates for 1.0, not for a beta.

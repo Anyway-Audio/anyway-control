@@ -12,14 +12,14 @@
 
 use core::time::Duration;
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::api::{guarded, list, method_not_allowed, segments, Cors, HttpResponse, Request};
 use crate::id::Uuid;
 use crate::is04::ResourceCore;
 use crate::is05::NmosError;
+use crate::json_memory::check_body;
+use crate::registration::first_of_each;
 use crate::tai::Version;
 
 /// The System API version read.
@@ -115,8 +115,13 @@ impl core::fmt::Display for GlobalError {
 impl std::error::Error for GlobalError {}
 
 impl Global {
-    /// Reads a `/global` body and checks the schema's bounds.
+    /// Reads a `/global` body of at most [`MAX_GLOBAL_BYTES`] and checks the
+    /// schema's bounds.
     pub fn from_json(body: &[u8]) -> Result<Global, String> {
+        if body.len() > MAX_GLOBAL_BYTES {
+            return Err(format!("longer than {MAX_GLOBAL_BYTES} bytes"));
+        }
+        check_body(body).map_err(|e| e.error)?;
         let g: Global = serde_json::from_slice(body).map_err(|e| e.to_string())?;
         g.check().map_err(|e| e.to_string())?;
         Ok(g)
@@ -143,7 +148,9 @@ impl Global {
         Ok(())
     }
 
-    /// The heartbeat interval to use.
+    /// The heartbeat interval to use, up to 1000 s as the system says it. A
+    /// registry that keeps a Node for less forgets it in between:
+    /// [`Registrar`](crate::registration::Registrar) then goes back to 5 s.
     pub fn heartbeat_interval(&self) -> Duration {
         Duration::from_secs(u64::from(self.is04.heartbeat_interval))
     }
@@ -197,8 +204,8 @@ pub enum SystemChange {
     /// The same system, an older configuration (the system's own clock
     /// or a restore; reported, treated as the same system).
     Older,
-    /// Another system: the node was moved. The design's rule is to hold
-    /// sends until told (this crate only says which case it is).
+    /// Another system: the node was moved, or someone else answers. To be
+    /// said, and nothing held or changed for it.
     Other,
 }
 
@@ -258,6 +265,7 @@ fn route(
 
 /// A System API found by DNS-SD, as its TXT records describe it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct System {
     /// The caller's name for it (the DNS-SD instance).
     pub name: String,
@@ -269,13 +277,14 @@ impl System {
     /// Reads the TXT records of "Discovery: Operation": `api_proto`,
     /// `api_ver` and `pri`. `None` for one this crate cannot read (not
     /// v1.0, HTTPS, or asking for authorization), one with a record
-    /// missing, and, unless `development`, one of priority 100 or more.
+    /// missing, and, unless `development`, one of priority 100 or more. Of
+    /// a key given twice the first counts (RFC 6763 section 6.4).
     pub fn from_txt<'a>(
         name: impl Into<String>,
         txt: impl IntoIterator<Item = (&'a str, &'a str)>,
         development: bool,
     ) -> Option<System> {
-        let txt: BTreeMap<&str, &str> = txt.into_iter().collect();
+        let txt = first_of_each(txt);
         let pri: u32 = txt.get("pri")?.trim().parse().ok()?;
         let version = txt
             .get("api_ver")?
@@ -333,6 +342,10 @@ impl Reader {
             return None;
         }
         self.again = None;
+        if !self.systems.is_empty() && self.round_over(now) {
+            // The last one left to ask was withdrawn before it was asked.
+            return None;
+        }
         let left = |s: &&System| !self.tried.contains(&s.name);
         let best = self.systems.iter().filter(left).map(|s| s.pri).min()?;
         let same: Vec<&System> = self
@@ -357,11 +370,19 @@ impl Reader {
             return;
         }
         self.tried.push(asked);
-        if self.systems.iter().all(|s| self.tried.contains(&s.name)) {
+        self.round_over(now);
+    }
+
+    /// Whether every System API found has been asked: all of them are again,
+    /// after the wait.
+    fn round_over(&mut self, now: Duration) -> bool {
+        let over = self.systems.iter().all(|s| self.tried.contains(&s.name));
+        if over {
             self.tried.clear();
             self.again = Some(now + self.wait);
             self.wait = (self.wait * 2).min(RETRY_MAX);
         }
+        over
     }
 
     /// Whether the resource has been read.
@@ -486,6 +507,8 @@ mod tests {
         assert_eq!(read(txt("http", "v1.0", "100"), false), None);
         assert!(read(txt("http", "v1.0", "100"), true).is_some());
         assert_eq!(System::from_txt("s", [("pri", "1")], false), None);
+        let twice = txt("http", "v1.0", "7").into_iter().chain([("pri", "3")]);
+        assert_eq!(System::from_txt("s", twice, false), Some(named("s", 7)));
         let auth = txt("http", "v1.0", "7")
             .into_iter()
             .chain([("api_auth", "true")]);
@@ -513,6 +536,34 @@ mod tests {
         r.answer(s(4), true);
         assert!(r.is_done());
         assert_eq!(r.poll(s(1000)), None, "read once");
+    }
+
+    #[test]
+    fn one_withdrawn_before_it_was_asked_does_not_end_the_asking() {
+        let s = Duration::from_secs;
+        let mut r = Reader::new(0);
+        r.set_systems(vec![named("a", 10), named("b", 20)]);
+        assert_eq!(r.poll(s(0)).as_deref(), Some("a"));
+        r.answer(s(0), false);
+        r.set_systems(vec![named("a", 10)]);
+        assert_eq!(r.poll(s(0)), None, "after a wait, as when all have failed");
+        assert_eq!(r.poll(s(1)).as_deref(), Some("a"));
+        r.answer(s(1), false);
+        // All gone, and one back later.
+        r.set_systems(Vec::new());
+        assert_eq!(r.poll(s(60)), None);
+        r.set_systems(vec![named("a", 10)]);
+        assert_eq!(r.poll(s(120)).as_deref(), Some("a"));
+        r.answer(s(120), true);
+        assert!(r.is_done());
+    }
+
+    #[test]
+    fn a_hostile_answer_is_refused_before_it_is_read() {
+        let long = format!("{{\"x\":\"{}\"}}", "a".repeat(MAX_GLOBAL_BYTES));
+        assert!(Global::from_json(long.as_bytes())
+            .unwrap_err()
+            .contains("longer"));
     }
 
     #[test]

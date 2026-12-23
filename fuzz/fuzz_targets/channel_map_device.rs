@@ -60,6 +60,7 @@ fuzz_target!(|data: &[u8]| {
                 Step::Map(_) => click.mapped(Some((400, answer))),
                 Step::Disconnect(_) => click.disconnected(true),
                 Step::Done(r) => {
+                other => panic!("{other:?}"),
                     if let Err(f) = r {
                         assert!(f.why.to_string().chars().count() < 400);
                     }

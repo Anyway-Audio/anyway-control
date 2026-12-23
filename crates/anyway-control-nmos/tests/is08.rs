@@ -159,6 +159,34 @@ fn blocks_are_routed_whole_and_in_order() {
 }
 
 #[test]
+fn a_map_that_breaks_a_constraint_already_can_be_cleared_a_channel_at_a_time() {
+    let mut io = io();
+    // Crossed, of an Input that cannot reorder; and half a block.
+    let a = io.outputs.get_mut("a").unwrap();
+    a.map[0] = to("fixed", 1);
+    a.map[1] = to("fixed", 0);
+    a.map[2] = to("fixed", 5);
+    a.map[4] = to("blocks", 0);
+    a.map[5] = to("blocks", 1);
+    let made = |io: &mut Io, a: &Action| {
+        io.check(a).unwrap();
+        for (o, c, e) in a.entries() {
+            io.outputs.get_mut(o).unwrap().map[c as usize] = e.cloned();
+        }
+    };
+    // Nothing new is let in by it, nor a route of the Input moved.
+    refused(&io, &on_a("fixed", &[(3, 3)]), "reorder");
+    refused(&io, &on_a("fixed", &[(0, 0)]), "reorder");
+    refused(&io, &on_a("blocks", &[(6, 2)]), "blocks of 4");
+    // Another Input goes beside it, and each channel is cleared by itself.
+    made(&mut io, &on_a("free", &[(7, 0)]));
+    for at in [4, 0, 5, 1, 2, 7] {
+        made(&mut io, &Action::new().with("a", at, None));
+    }
+    assert!(io.outputs["a"].map.iter().all(Option::is_none));
+}
+
+#[test]
 fn an_action_reads_as_the_schemas_mean_it() {
     let ok = |v: Value| Action::from_value(&v).unwrap();
     let a = ok(json!({"a": {"0": {"input": "x", "channel_index": 3},
@@ -170,6 +198,9 @@ fn an_action_reads_as_the_schemas_mean_it() {
     assert_eq!(ok(a.json()), a);
     assert!(ok(json!({})).is_empty());
     assert!(ok(json!({"a": {}})).is_empty());
+    assert_eq!(ok(json!({"a": {}})).outputs().count(), 0);
+    assert_eq!(io().check(&ok(json!({"a": {}}))), Ok(()));
+    refused(&io(), &ok(json!({"ghost": {}})), "no Output \"ghost\"");
     for bad in [
         json!([]),
         json!({"a b": {}}),
@@ -433,13 +464,9 @@ fn a_scheduled_activation_waits_locks_its_outputs_and_fires_once() {
     assert_eq!(b.api.next_deadline(), Some(t(1005, 7)));
     assert!(b.api.poll(t(1005, 6), &mut b.dev).is_empty());
     let done = b.api.poll(t(1006, 0), &mut b.dev);
-    assert_eq!(
-        done,
-        vec![MapActivated {
-            id: name.clone(),
-            result: Ok(t(1005, 7))
-        }]
-    );
+    assert_eq!(done.len(), 1);
+    assert_eq!(&done[0].id, name.as_str());
+    assert_eq!(done[0].result, Ok(t(1005, 7)));
     assert!(b.api.poll(t(1007, 0), &mut b.dev).is_empty());
     let active = b.active();
     assert_eq!(active["map"]["a"]["0"]["input"], "free");
@@ -507,8 +534,38 @@ fn an_activation_that_no_longer_fits_is_dropped_whole_and_said() {
 }
 
 #[test]
+fn what_is_due_is_made_before_a_request_that_comes_first() {
+    let mut b = bench();
+    let a = on_a("free", &[(0, 1)]);
+    assert_eq!(
+        b.post(at("activate_scheduled_absolute", "1001:0", &a)).0,
+        202
+    );
+    // The timer is late: a request at 1002 s comes before `poll`.
+    b.now = t(1002, 0);
+    let over = on_a("free", &[(0, 5)]);
+    assert_eq!(b.post(immediate(&over)).0, 200, "not locked any more");
+    assert_eq!(b.dev.io.outputs["a"].map[0], to("free", 5), "the later one");
+    assert_eq!((b.dev.applied, b.api.pending()), (2, 0));
+    // And the caller is told of it, soon and once.
+    assert!(b.api.next_deadline().unwrap() < b.now);
+    let done = b.api.poll(b.now, &mut b.dev);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].result, Ok(t(1001, 0)));
+    assert_eq!((b.dev.applied, b.api.next_deadline()), (2, None));
+    assert!(b.api.poll(b.now, &mut b.dev).is_empty());
+}
+
+#[test]
 fn pending_activations_are_bounded() {
     let mut b = bench();
+    // One that names no channel would take a place and lock nothing.
+    for empty in [json!({}), json!({"a": {}})] {
+        let body = json!({"action": empty, "activation":
+            {"mode": "activate_scheduled_absolute", "requested_time": "2000:0"}});
+        assert_eq!(b.post(body).0, 400);
+    }
+    assert_eq!(b.pending(), 0);
     b.dev.io.outputs = (0..=MAX_PENDING)
         .map(|n| (format!("o{n}"), output(1, None)))
         .collect();
@@ -721,6 +778,7 @@ impl Amp {
                     c.disconnected(true);
                 }
                 Step::Done(r) => return (did, r),
+                other => panic!("{other:?}"),
             }
         }
         panic!("the click does not end: {did:?}");
@@ -883,5 +941,58 @@ fn a_hostile_device_is_bounded_and_its_text_cleaned() {
         "speakers": {"0": {"input": "rx1", "channel_index": u32::MAX}, "77": {"input": "rx1", "channel_index": 0}, "x": 3}}});
     read_active(map.to_string().as_bytes(), &mut io).unwrap();
     io.inputs.get_mut("rx1").unwrap().caps.block_size = u32::MAX;
-    assert!(io.check(&Action::new().with("speakers", 1, None)).is_err());
+    let one = Action::new().with("speakers", 1, Some(Route::new("rx1", 1)));
+    assert!(io.check(&one).is_err());
+}
+
+/// As many Inputs and Outputs as are read, each Output listing `listed` of
+/// the Inputs, each Input from the last Receiver.
+fn largest(listed: usize, channels: usize) -> String {
+    let parent = json!({"id": id(9), "type": "receiver"});
+    let label = json!({"label": ""});
+    let inputs: serde_json::Map<String, Value> = (0..MAX_ENDS)
+        .map(|n| {
+            let caps = json!({"reordering": true, "block_size": 1});
+            (
+                format!("{n}"),
+                json!({"parent": parent, "channels": [label], "caps": caps}),
+            )
+        })
+        .collect();
+    let ids: Vec<String> = (0..listed).map(|n| n.to_string()).collect();
+    let outputs: serde_json::Map<String, Value> = (0..MAX_ENDS)
+        .map(|n| {
+            let caps =
+                json!({"routable_inputs": if listed == 0 { Value::Null } else { json!(ids) }});
+            (
+                format!("{n}"),
+                json!({"channels": vec![&label; channels], "caps": caps}),
+            )
+        })
+        .collect();
+    json!({"inputs": inputs, "outputs": outputs}).to_string()
+}
+
+#[test]
+fn a_device_at_the_bounds_is_read_and_drawn() {
+    let receivers: Vec<ReceiverState> = (1..=9).map(|n| receiver(n, None)).collect();
+    for (listed, channels) in [(0, 4), (64, 2)] {
+        let body = largest(listed, channels);
+        let io = read_io(body.as_bytes()).unwrap();
+        let began = std::time::Instant::now();
+        let all = columns(&io, &receivers, &[]);
+        println!(
+            "{listed} listed, {} bytes: {:?}",
+            body.len(),
+            began.elapsed()
+        );
+        assert_eq!(all.channels.len(), MAX_ENDS * channels);
+        assert_eq!(all.channels[channels].output, "1", "counted: 0, 1, 2");
+        assert_eq!(all.whole.len(), 8);
+    }
+    // Small text that takes a hundred times as much once read.
+    let hostile = format!("[{}]", vec![r#"{"":0}"#; 140_000].join(","));
+    assert!(hostile.len() < MAX_ANSWER_BYTES);
+    let e = read_io(hostile.as_bytes()).unwrap_err().to_string();
+    assert!(e.contains("too many values"), "{e}");
 }

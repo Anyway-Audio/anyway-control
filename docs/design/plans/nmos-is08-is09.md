@@ -109,7 +109,7 @@ Start-Up" describes.
 
 | It says | Route |
 |---|---|
-| `is04.heartbeat_interval` | uses it, for the registration only |
+| `is04.heartbeat_interval` | uses it, for the registration only; an alert above 60 s. No call is waited for longer than 5 s, and a registry that forgets the Node in between (404) is sent a heartbeat every 5 s from then on |
 | `ptp.domain_number` | says so in the history when it differs. Never applied |
 | `ptp.announce_receipt_timeout` | nothing |
 | `syslog`, `syslogv2` | nothing: Route sends no syslog |

@@ -234,6 +234,10 @@ impl Io {
     /// what is wrong and where, if an Output, a channel or an Input it
     /// names is not there, or if the map it would leave breaks a
     /// constraint. Nothing is changed.
+    ///
+    /// A map that breaks an Input's constraint already (a program may give
+    /// one) can still be mended channel by channel: what only takes routes
+    /// of that Input away, or leaves them as they are, is let through.
     pub fn check(&self, action: &Action) -> Result<(), NmosError> {
         for (id, entries) in &action.0 {
             let out = self
@@ -276,14 +280,20 @@ impl Io {
                     )));
                 }
             }
-            self.check_constraints(id, &after(out, entries))?;
+            self.check_constraints(id, &out.map, &after(out, entries))?;
         }
         Ok(())
     }
 
-    /// "Input Constraints", on the map of one Output as it would be.
-    fn check_constraints(&self, id: &str, map: &[Option<Route>]) -> Result<(), NmosError> {
-        let used: BTreeSet<&str> = map.iter().flatten().map(|r| r.input.as_str()).collect();
+    /// "Input Constraints", on the map of one Output as it is and as it
+    /// would be.
+    fn check_constraints(
+        &self,
+        id: &str,
+        before: &[Option<Route>],
+        after: &[Option<Route>],
+    ) -> Result<(), NmosError> {
+        let used: BTreeSet<&str> = after.iter().flatten().map(|r| r.input.as_str()).collect();
         for name in used {
             let Some(caps) = self.inputs.get(name).map(|i| i.caps) else {
                 continue;
@@ -291,6 +301,28 @@ impl Io {
             if caps.is_free() {
                 continue;
             }
+            if let Err(e) = Self::holds(id, name, caps, after) {
+                let was = |at: usize| before.get(at).and_then(Option::as_ref);
+                let nothing_new = after.iter().enumerate().all(|(at, r)| {
+                    r.as_ref()
+                        .is_none_or(|r| r.input != name || was(at) == Some(r))
+                });
+                if !nothing_new || Self::holds(id, name, caps, before).is_ok() {
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `map`, of Output `id`, meets the constraints of Input `name`.
+    fn holds(
+        id: &str,
+        name: &str,
+        caps: InputCaps,
+        map: &[Option<Route>],
+    ) -> Result<(), NmosError> {
+        {
             let mine = |at: usize| {
                 map.get(at)
                     .and_then(Option::as_ref)
@@ -361,12 +393,13 @@ impl Action {
 
     /// Whether it names no channel.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.outputs().next().is_none()
     }
 
-    /// The Outputs it names.
+    /// The Outputs it changes: those it names a channel of.
     pub fn outputs(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
+        let changed = self.0.iter().filter(|(_, entries)| !entries.is_empty());
+        changed.map(|(id, _)| id.as_str())
     }
 
     /// Its entries: the Output, the channel (from 0), what it is to carry.
@@ -428,9 +461,9 @@ impl Action {
                 };
                 entries.insert(index, to);
             }
-            if !entries.is_empty() {
-                all.insert(id.clone(), entries);
-            }
+            // Also with no channel: whether there is such an Output is for
+            // `Io::check` to say.
+            all.insert(id.clone(), entries);
         }
         Ok(Action(all))
     }

@@ -24,6 +24,11 @@ const PRESERVES_ORDER: bool = VALUE > 32;
 /// bulk elements are within it.
 pub(crate) const MAX_BODY_MEMORY: usize = 256 * 1024 * VALUE;
 
+/// The most memory a Device's answer may take while a controller reads it:
+/// 32 MiB. A Device with as many Inputs, Outputs and channels as
+/// `is08::client` reads is within it, with 64 Inputs listed for each Output.
+pub(crate) const MAX_ANSWER_MEMORY: usize = 1024 * 1024 * VALUE;
+
 /// The default of the memory one resource of the registry may take.
 #[cfg(feature = "registry")]
 pub(crate) const MAX_RESOURCE_MEMORY: usize = 128 * 1024 * VALUE;
@@ -70,6 +75,12 @@ pub(crate) fn check_body(body: &[u8]) -> Result<(), NmosError> {
         return Err(NmosError::new(413, "the body has too many values"));
     }
     Ok(())
+}
+
+/// Whether an answer takes no more than [`MAX_ANSWER_MEMORY`]. To be asked
+/// before it is parsed.
+pub(crate) fn answer_fits(body: &[u8]) -> bool {
+    reading(body) <= MAX_ANSWER_MEMORY
 }
 
 /// At least the bytes a copy of `v` holds beyond the value itself, each

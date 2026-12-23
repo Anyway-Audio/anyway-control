@@ -9,7 +9,7 @@
 //! under [`MAX_ANSWER_BYTES`] and a deadline; this module bounds how much of
 //! it is kept, and cleans the text a person is shown.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::Value;
@@ -18,9 +18,13 @@ use super::model::{channel_key, is_identifier, Action, Input, InputCaps, Io, Out
 use super::Route;
 use crate::id::Uuid;
 use crate::is05::Activation;
+use crate::json_memory::answer_fits;
 
 /// The longest answer of a Device to read.
 pub const MAX_ANSWER_BYTES: usize = 1024 * 1024;
+/// The longest answer read for the text of an error; of a longer one the
+/// status is shown alone.
+pub const MAX_ERROR_BYTES: usize = 16 * 1024;
 /// The most Inputs, and the most Outputs, of one Device.
 pub const MAX_ENDS: usize = 1024;
 /// The most channels of all its Inputs, and of all its Outputs.
@@ -32,10 +36,11 @@ pub const MAX_TEXT: usize = 128;
 /// The most characters of a Device's own error text; more is cut.
 pub const MAX_ERROR_TEXT: usize = 200;
 
-/// Text from a Device, for a person: one line, without control characters
-/// or the marks that turn the direction of text, and cut.
+/// Text from a Device, for a person: one line, without control characters,
+/// the marks that turn the direction of text or the space that cannot be
+/// seen, and cut.
 fn clean(text: &str, most: usize) -> String {
-    let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let turns = |c: char| matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     text.chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| !c.is_control() && !turns(*c))
@@ -65,6 +70,9 @@ fn bad<T>(what: impl Into<String>) -> Result<T, ReadError> {
 fn parse(body: &[u8]) -> Result<Value, ReadError> {
     if body.len() > MAX_ANSWER_BYTES {
         return bad(format!("longer than {MAX_ANSWER_BYTES} bytes"));
+    }
+    if !answer_fits(body) {
+        return bad("too many values");
     }
     serde_json::from_slice(body).map_err(|_| ReadError("not JSON".into()))
 }
@@ -237,35 +245,53 @@ pub struct Columns {
     pub whole: Vec<Uuid>,
 }
 
-/// The Receiver an Input's audio comes from.
-fn receiver_of<'r>(input: &Input, receivers: &'r [ReceiverState]) -> Option<&'r ReceiverState> {
-    receivers.iter().find(|r| match input.parent {
-        Parent::Receiver(id) => r.id == id,
-        Parent::Source(id) => r.source == Some(id),
-        Parent::None => false,
-    })
+/// The Inputs that come from a Receiver, each with that Receiver. Made once
+/// for a Device: a hostile one may have 1024 Inputs, as many Outputs, and
+/// lists as long.
+struct Receiving<'a>(BTreeMap<&'a str, (&'a Input, &'a ReceiverState)>);
+
+impl<'a> Receiving<'a> {
+    fn new(io: &'a Io, receivers: &'a [ReceiverState]) -> Receiving<'a> {
+        let (mut ids, mut sources) = (BTreeMap::new(), BTreeMap::new());
+        for r in receivers {
+            ids.entry(r.id).or_insert(r);
+            if let Some(s) = r.source {
+                sources.entry(s).or_insert(r);
+            }
+        }
+        let of = |i: &Input| match i.parent {
+            Parent::Receiver(id) => ids.get(&id).copied(),
+            Parent::Source(id) => sources.get(&id).copied(),
+            Parent::None => None,
+        };
+        let all = io.inputs.iter();
+        Receiving(
+            all.filter_map(|(id, i)| Some((id.as_str(), (i, of(i)?))))
+                .collect(),
+        )
+    }
+
+    /// Those that may be routed to `out`, in the order of their identifiers.
+    fn to(&self, out: &Output) -> Vec<(&'a str, &'a Input, &'a ReceiverState)> {
+        let entry = |(id, (i, r)): (&&'a str, &(&'a Input, &'a ReceiverState))| (*id, *i, *r);
+        match &out.routable_inputs {
+            None => self.0.iter().map(entry).collect(),
+            Some(list) => {
+                let listed: BTreeSet<&str> = list.iter().flatten().map(String::as_str).collect();
+                let known = listed
+                    .into_iter()
+                    .filter_map(|id| self.0.get_key_value::<str>(id));
+                known.map(entry).collect()
+            }
+        }
+    }
 }
 
-/// The Inputs that come from a Receiver and may be routed to `out`.
-fn receiving<'a>(
-    io: &'a Io,
-    out: &'a Output,
-    receivers: &'a [ReceiverState],
-) -> impl Iterator<Item = (&'a String, &'a Input, &'a ReceiverState)> {
-    io.inputs
-        .iter()
-        .filter(|(id, _)| out.takes(Some(id)))
-        .filter_map(|(id, i)| Some((id, i, receiver_of(i, receivers)?)))
-}
-
-/// Text ordered as a person counts: "out-3" before "out-11".
-fn counted(a: &str, b: &str) -> std::cmp::Ordering {
-    let key = |s: &str| {
-        let digits = s.len() - s.bytes().rev().take_while(u8::is_ascii_digit).count();
-        let number = s[digits..].trim_start_matches('0').to_string();
-        (s[..digits].to_string(), number.len(), number, s.to_string())
-    };
-    key(a).cmp(&key(b))
+/// Orders text as a person counts: "out-3" before "out-11".
+fn counted(s: &str) -> (&str, usize, &str, &str) {
+    let digits = s.len() - s.bytes().rev().take_while(u8::is_ascii_digit).count();
+    let number = s[digits..].trim_start_matches('0');
+    (&s[..digits], number.len(), number, s)
 }
 
 /// The columns of a Device. `sent` holds the Sources of the Device's own
@@ -275,18 +301,33 @@ fn counted(a: &str, b: &str) -> std::cmp::Ordering {
 /// channel; a Receiver that reaches no such Output takes a whole stream.
 pub fn columns(io: &Io, receivers: &[ReceiverState], sent: &[Uuid]) -> Columns {
     let mut all = Columns::default();
-    let mut by_channel: Vec<Uuid> = Vec::new();
+    let sent: BTreeSet<&Uuid> = sent.iter().collect();
+    let receiving = Receiving::new(io, receivers);
+    let mut by_channel: BTreeSet<Uuid> = BTreeSet::new();
+    // Of an Output that takes anything: the same each time.
+    let mut to_any = None;
     let mut outputs: Vec<_> = io.outputs.iter().collect();
-    outputs.sort_by(|a, b| counted(a.0, b.0));
+    outputs.sort_by_key(|(id, _)| counted(id));
     for (id, out) in outputs {
         if out.source_id.is_some_and(|s| sent.contains(&s)) {
             continue;
         }
-        let inputs: Vec<_> = receiving(io, out, receivers).collect();
-        if inputs.is_empty() || !inputs.iter().all(|(_, i, _)| i.caps.is_free()) {
+        // Whether every Input that can come here can come channel by channel.
+        let mut free = || {
+            let inputs = receiving.to(out);
+            let free = !inputs.is_empty() && inputs.iter().all(|(_, i, _)| i.caps.is_free());
+            if free {
+                by_channel.extend(inputs.iter().map(|(_, _, r)| r.id));
+            }
+            free
+        };
+        let free = match &out.routable_inputs {
+            None => *to_any.get_or_insert_with(free),
+            Some(_) => free(),
+        };
+        if !free {
             continue;
         }
-        by_channel.extend(inputs.iter().map(|(_, _, r)| r.id));
         all.channels
             .extend(out.channels.iter().enumerate().map(|(at, label)| Column {
                 output: id.clone(),
@@ -305,6 +346,7 @@ pub fn columns(io: &Io, receivers: &[ReceiverState], sent: &[Uuid]) -> Columns {
 
 /// Why a click was not done. Its text is the words for the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Refusal {
     /// Every Receiver that reaches the Output is on another stream.
     NoFreeReceiver {
@@ -368,6 +410,7 @@ pub struct Wanted {
 
 /// The next thing a [`Click`] needs done.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Step {
     /// Connect this Receiver to the stream over IS-05, then
     /// [`Click::connected`].
@@ -388,6 +431,7 @@ pub enum Step {
 
 /// A click that was not done.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Failed {
     /// Why.
     pub why: Refusal,
@@ -446,20 +490,18 @@ impl Click {
         let Some((stream, _)) = &self.wanted.from else {
             return self.map(io);
         };
-        let inputs: Vec<_> = receiving(io, out, receivers).collect();
+        let inputs = Receiving::new(io, receivers).to(out);
         let on = |r: &ReceiverState| r.active && r.stream.as_ref() == Some(stream);
         if let Some((_, _, r)) = inputs.iter().find(|(_, _, r)| on(r)) {
             self.receiver = Some(r.id);
             return self.map_from(io, receivers);
         }
         // Free: not connected, and nothing is routed from its Input.
-        let routed = |id: &str| {
-            let mut all = io.outputs.values().flat_map(|o| o.map.iter().flatten());
-            all.any(|r| r.input == id)
-        };
+        let all = io.outputs.values().flat_map(|o| o.map.iter().flatten());
+        let routed: BTreeSet<&str> = all.map(|r| r.input.as_str()).collect();
         let mut mine: BTreeMap<Uuid, bool> = BTreeMap::new();
         for (id, _, r) in &inputs {
-            *mine.entry(r.id).or_insert(true) &= !r.active && !routed(id);
+            *mine.entry(r.id).or_insert(true) &= !r.active && !routed.contains(id);
         }
         // In the Receivers' own order.
         let free = receivers.iter().find(|r| mine.get(&r.id) == Some(&true));
@@ -479,8 +521,8 @@ impl Click {
         let gone = || Refusal::Cannot("the device no longer has it".into());
         let (_, channel) = *self.wanted.from.as_ref().ok_or_else(gone)?;
         let out = io.outputs.get(&self.wanted.output).ok_or_else(gone)?;
-        let mut inputs =
-            receiving(io, out, receivers).filter(|(_, _, r)| Some(r.id) == self.receiver);
+        let inputs = Receiving::new(io, receivers).to(out).into_iter();
+        let mut inputs = inputs.filter(|(_, _, r)| Some(r.id) == self.receiver);
         let (id, input, _) = inputs.next().ok_or_else(|| {
             Refusal::Cannot("the device does not show the stream as an input".into())
         })?;
@@ -491,7 +533,7 @@ impl Click {
                 u64::from(channel) + 1
             )));
         }
-        self.to = Some(Route::new(id.clone(), channel));
+        self.to = Some(Route::new(id, channel));
         self.map(io)
     }
 
@@ -568,8 +610,10 @@ impl Click {
         match answer {
             Some((200..=299, _)) => self.phase = Phase::ReadingToCheck,
             Some((status, body)) => {
-                let text = serde_json::from_slice::<Value>(body)
-                    .ok()
+                let short = body.len() <= MAX_ERROR_BYTES;
+                let text = short
+                    .then(|| parse(body).ok())
+                    .flatten()
                     .and_then(|v| Some(clean(v.get("error")?.as_str()?, MAX_ERROR_TEXT)))
                     .filter(|t| !t.is_empty())
                     .unwrap_or_else(|| format!("status {status}"));

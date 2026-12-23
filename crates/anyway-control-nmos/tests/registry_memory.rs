@@ -13,8 +13,12 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use anyway_control_nmos::id::Uuid;
-use anyway_control_nmos::is05::{parse_bulk, ReceiverPatch, SenderPatch};
+use anyway_control_nmos::is05::{parse_bulk, NmosError, ReceiverPatch, SenderPatch};
+use anyway_control_nmos::is08::client::{self, Click, Step, Wanted};
+use anyway_control_nmos::is08::{Action, ChannelMapping, Io, MapFace, Output};
+use anyway_control_nmos::is09::Global;
 use anyway_control_nmos::registry::{Config, Now, Registry, Request};
+use anyway_control_nmos::TaiTime;
 use serde_json::{json, Value};
 use support::{engine, t};
 
@@ -93,6 +97,80 @@ fn largest(shape: Shape) -> String {
     shape(ROOM / per)
 }
 
+/// A Device of one Output, `a`.
+struct One;
+impl MapFace for One {
+    fn io(&mut self) -> Io {
+        let a = Output {
+            name: String::new(),
+            description: String::new(),
+            source_id: None,
+            channels: vec![String::new()],
+            routable_inputs: None,
+            map: vec![None],
+        };
+        Io {
+            inputs: [].into(),
+            outputs: [("a".to_string(), a)].into(),
+        }
+    }
+    fn apply(&mut self, _: &Action, due: TaiTime) -> Result<TaiTime, NmosError> {
+        Ok(due)
+    }
+}
+
+/// IS-08's request bodies, and what a Device answers a controller.
+fn channel_maps(what: &str, shape: Shape) {
+    let whole = largest(shape);
+    let mut api = ChannelMapping::new(Uuid::new_v4([1; 16]), Default::default());
+    for body in [
+        whole.clone(),
+        format!("{{\"activation\":{whole},\"action\":{{}}}}"),
+        format!("{{\"activation\":{{\"mode\":\"activate_immediate\"}},\"action\":{whole}}}"),
+    ] {
+        let request = Request::new("POST", "/x-nmos/channelmapping/v1.0/map/activations")
+            .with_host("192.0.2.5:3212")
+            .with_json(body.as_bytes());
+        let now = t(1_800_000_000, 0);
+        let (r, peak, _) = measured(|| api.handle(&request, now, &mut One).status);
+        println!(
+            "{what}, a channel map of {}: {r}, {peak} at most",
+            body.len()
+        );
+        assert!(matches!(r, 400 | 413), "{what}, a channel map: {r}");
+        // The body, and the entries read from it.
+        assert!(peak <= 3 * BODY / 2, "{what}, a channel map: {peak}");
+    }
+    let global = &whole.as_bytes()[..whole.len().min(64 * 1024)];
+    let (_, peak, _) = measured(|| Global::from_json(global).is_ok());
+    assert!(peak <= BODY, "{what}, a system: {peak}");
+
+    // An answer of 1 MiB, bare and where a list of Inputs is read.
+    let per = (shape(200).len() - shape(100).len()).div_ceil(100);
+    let whole = shape((1000 * 1024 / per).min(99_999));
+    let mut io = One.io();
+    for body in [
+        whole.clone(),
+        format!("{{\"inputs\":{whole},\"outputs\":{{}}}}"),
+    ] {
+        let (_, peak, _) = measured(|| client::read_io(body.as_bytes()).is_ok());
+        assert!(peak <= 4 * BODY + 2 * MIB, "{what}, /io: {peak}");
+        let (_, peak, _) = measured(|| client::read_active(body.as_bytes(), &mut io).is_ok());
+        assert!(peak <= 4 * BODY + 2 * MIB, "{what}, /map/active: {peak}");
+    }
+    // The text of an error, of any length.
+    let wanted = Wanted {
+        output: "a".into(),
+        at: 0,
+        from: None,
+    };
+    let mut click = Click::new(wanted, &One.io(), &[]);
+    assert!(matches!(click.step(), Step::Map(_)));
+    let long = whole.repeat(4);
+    let (_, peak, _) = measured(|| click.mapped(Some((500, long.as_bytes()))));
+    assert!(peak <= 4096, "{what}, an error: {peak}");
+}
+
 fn registry() -> Registry {
     Registry::new(Config::new(Uuid::new_v4([0x77; 16]))).unwrap()
 }
@@ -155,6 +233,8 @@ fn what_is_held_is_what_is_counted() {
         );
         let (_, peak, _) = measured(|| parse_bulk(bulk.as_bytes()).is_ok());
         assert!(peak <= BODY, "{what}, in bulk: {peak}");
+
+        channel_maps(what, shape);
 
         // The most of it that one resource may have, again and again until
         // the registry is full.

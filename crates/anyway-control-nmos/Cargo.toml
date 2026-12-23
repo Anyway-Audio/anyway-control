@@ -1,6 +1,6 @@
 [package]
 name = "anyway-control-nmos"
-description = "The AMWA NMOS data model with no I/O: IS-04 v1.3 resources (node, device, source, flow, sender, receiver) as their JSON, TAI version strings, name-based IDs, IS-05 v1.1 and v1.2 staged and active parameters for RTP with immediate, scheduled and bulk activation as a clock-free state machine, BCP-002-01 and BCP-002-02 tags, and IS-09 system parameters (read side)."
+description = "The AMWA NMOS data model with no I/O: IS-04 v1.3 resources (node, device, source, flow, sender, receiver) as their JSON, TAI version strings, name-based IDs, IS-05 v1.1 and v1.2 staged and active parameters for RTP with immediate, scheduled and bulk activation as a clock-free state machine, BCP-002-01 and BCP-002-02 tags, IS-08 audio channel mapping (a Device's API and a controller's side), and IS-09 system parameters (served and read)."
 edition.workspace = true
 rust-version.workspace = true
 # The code is AGPL-3.0-or-later; schemas/ holds AMWA's IS-04 JSON schemas,
