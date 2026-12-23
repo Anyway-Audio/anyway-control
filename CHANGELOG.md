@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Fixed** (`anyway-control-nmos`): what a registry refused for want of its parent (a Sender whose Device it had refused) is sent once it takes the parent. It stayed missing until it changed itself.
+
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 
 The nine crates on crates.io move to `0.1.0-beta.11` together, each requiring the others at exactly that version. `anyway-dns`, `anyway-http` and `anyway-trust`, crates of Anyway Base, are now required at `0.1.0-beta.11`.

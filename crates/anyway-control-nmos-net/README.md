@@ -25,6 +25,8 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
 - **DNS-SD** (feature `announce`): the registry's `_nmos-register._tcp`,
   `_nmos-query._tcp` and legacy `_nmos-registration._tcp` advertisements by
   multicast DNS, through `anyway-dns`. Only when the program asks for it.
+  Beside them, if the program serves an IS-09 System API and says so
+  (`announce::start`'s `system`), `_nmos-system._tcp`.
 
 ## What it does not do
 
