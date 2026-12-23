@@ -400,6 +400,22 @@ fn a_thousand_nodes_are_read_themselves_when_there_is_no_registry() {
 }
 
 #[test]
+fn a_node_that_does_not_answer_is_known_to_be_silent() {
+    let mut n = Net::new(Config::default());
+    n.host(reg(1)).holds.insert(1, 1);
+    n.host(reg(2)).down = true;
+    n.s.set_nodes(n.now, &[reg(1), reg(2)]);
+    assert!(!n.s.is_silent(reg(2).ip()), "not asked yet");
+    n.pass(1);
+    let silent = |n: &Net| [1, 2, 3].map(|k| n.s.is_silent(reg(k).ip()));
+    assert_eq!(silent(&n), [false, true, false]);
+    n.host(reg(2)).down = false;
+    n.host(reg(2)).holds.insert(2, 1);
+    n.pass(10);
+    assert_eq!(silent(&n), [false; 3]);
+}
+
+#[test]
 fn what_is_found_is_bounded() {
     let mut n = Net::new(Config::default());
     let many: Vec<Found> = (1..=20).map(|k| found(k, 10)).collect();
