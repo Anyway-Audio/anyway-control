@@ -76,8 +76,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyway-conformance"
+version = "0.1.0-beta.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f331a6ee00feb7dd91479c212c782b5b064d2f08d47f5e8c32969dcbe0e9e7a0"
+dependencies = [
+ "toml",
+]
+
+[[package]]
 name = "anyway-control-cli"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -91,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-client"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -101,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-device"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-device",
  "anyway-control-model",
@@ -110,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-discovery"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-device",
  "anyway-control-model",
@@ -121,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-face"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-device",
  "anyway-control-discovery",
@@ -132,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-gen"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "clap",
  "encoding_rs",
@@ -148,15 +157,16 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-model"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 
 [[package]]
 name = "anyway-control-net"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
  "anyway-control-discovery",
+ "anyway-http",
  "anyway-trust",
  "futures-core",
  "futures-sink",
@@ -175,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-nmos"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-http",
  "boon",
@@ -190,40 +200,59 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-nmos-net"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-nmos",
  "anyway-dns",
+ "anyway-http",
  "futures-util",
  "httparse",
  "if-addrs",
+ "libc",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "anyway-control-ocp1"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-model",
  "anyway-control-ocp1",
 ]
 
 [[package]]
+name = "anyway-control-page-secure"
+version = "0.1.0-beta.12"
+dependencies = [
+ "anyway-control-web",
+]
+
+[[package]]
 name = "anyway-control-web"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
+ "anyway-control-net",
+ "anyway-trust",
+ "futures-util",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "468f90727f60f2e54b335b6d5bf7d8fcbad60b23223c5d6cf9f010964a8ce66f"
+checksum = "b206299af158d0ef0dae3240eda8c84afd69dabaffa7ece6e6ec71cedc82eb3b"
 dependencies = [
  "if-addrs",
  "libc",
@@ -233,18 +262,38 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4aaea736db4ba89826afb85b2eb7cd2aa0ac266bb924fcb4b73165f426f91812"
+checksum = "076658872c822636e4ef18ec6f640cf8b41d8fa73110b551bd0cf46918edb476"
 dependencies = [
+ "base64ct",
  "httparse",
  "if-addrs",
+ "ring",
+ "socket2",
+ "tokio",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "anyway-nmos-control"
+version = "0.1.0-beta.12"
+dependencies = [
+ "anyway-conformance",
+ "anyway-control-nmos",
+ "anyway-control-nmos-net",
+ "anyway-dns",
+ "anyway-http",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
 [[package]]
 name = "anyway-nmos-registry"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "anyway-control-nmos",
  "anyway-control-nmos-net",
@@ -732,8 +781,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -952,6 +1003,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
+ "futures-util",
  "wasm-bindgen",
 ]
 
@@ -1324,6 +1376,7 @@ version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
 dependencies = [
+ "web-time",
  "zeroize",
 ]
 
@@ -1843,6 +1896,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-time"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]

@@ -89,6 +89,9 @@ pub struct Observation {
     /// changed something (its address, its transport file), **the same**
     /// when one changed nothing, however often it is made.
     pub activation: u64,
+    /// Another number at every activation, also one that changed nothing:
+    /// a count of them, say.
+    pub taken: u64,
     /// Moves whenever a packet came in (a Receiver) or left (a Sender)
     /// since the last look: a count of packets, say.
     pub alive: u64,
@@ -117,9 +120,14 @@ pub const DEFAULT_DELAY: u32 = 3;
 /// holds back a fault after an activation, and anyone who may operate a
 /// monitor may set it, so it is short.
 pub const MAX_DELAY: u32 = 10;
-/// Turned off and on again within this, with no packet since it was last
-/// turned on, it is the same activation: no new time to settle.
+/// Turned off and on again within this counts as on all the while: a new
+/// start only as [`LEAST_AGAIN`] has it.
 pub const LEAST_OFF: Duration = Duration::from_secs(1);
+/// While it is on, an activation that changes nothing, or that comes with no
+/// packet since the last new start, is a new start once in this time.
+/// Otherwise a controller that repeats itself would show a dead stream as
+/// healthy for good ([`Monitor::set_every_activation`]).
+pub const LEAST_AGAIN: Duration = Duration::from_secs(30);
 /// How old a reading may be. After this, what was read is not known any
 /// more ([`Monitor::expire`]).
 pub const MAX_AGE: Duration = Duration::from_secs(2);
@@ -295,6 +303,11 @@ pub struct Monitor {
     domains: [Domain; 4],
     active: bool,
     activation: Option<u64>,
+    taken: u64,
+    /// Whether each activation is a new start, whatever came before.
+    every_activation: bool,
+    /// When the last new start was.
+    began: Option<Duration>,
     /// Until when an activation holds bad news back.
     grace_until: Option<Duration>,
     /// When it was turned off.
@@ -344,6 +357,9 @@ impl Monitor {
             ],
             active: false,
             activation: None,
+            taken: 0,
+            every_activation: false,
+            began: None,
             grace_until: None,
             off_since: None,
             heard: false,
@@ -360,6 +376,13 @@ impl Monitor {
             lost: Vec::new(),
             late: Vec::new(),
         }
+    }
+
+    /// Whether every activation is a new start, as BCP-008 has it: healthy
+    /// for the reporting delay, with counters and messages reset. Off unless
+    /// told: one that is repeated is held back ([`LEAST_AGAIN`]).
+    pub fn set_every_activation(&mut self, every: bool) {
+        self.every_activation = every;
     }
 
     /// Takes what is known at `now` (monotonic).
@@ -395,7 +418,8 @@ impl Monitor {
     fn take(&mut self, o: &Observation, now: Duration) {
         let first = self.activation.is_none();
         let started = o.active && !self.active;
-        let activated = started || (o.active && self.activation != Some(o.activation));
+        let changed = o.active && self.activation != Some(o.activation);
+        let activated = started || changed || (o.active && self.taken != o.taken);
         if o.alive != self.alive {
             self.alive = o.alive;
             // What moved before this activation is not of it.
@@ -410,26 +434,30 @@ impl Monitor {
             self.domains[LINK] = Domain::default();
             self.domains[SYNC] = Domain::default();
         }
-        // One grace, of one delay, from when it was turned on (having been
-        // off for more than a moment). A change made
-        // while it is on gives another only if packets came since the last
-        // one began: otherwise a stream that is dead could be kept healthy
-        // by changing it again and again.
-        let same = started
-            && !self.heard
-            && self.grace_until.is_some()
+        // Each activation is a new start: a grace of one delay, and what was
+        // counted and said is reset. But one that is repeated while it is on
+        // (nothing changed, or no packet came since the last) is that only
+        // once in a while: otherwise a stream that is dead could be kept
+        // healthy by activating it again and again.
+        let moment = started
+            && self.began.is_some()
             && self
                 .off_since
                 .is_some_and(|t| now.saturating_sub(t) < LEAST_OFF);
-        let fresh = started && !same;
-        if fresh || (activated && self.heard) {
+        let recent = self
+            .began
+            .is_some_and(|t| now.saturating_sub(t) < LEAST_AGAIN);
+        let anew = activated
+            && ((started && !moment)
+                || (changed && self.heard)
+                || !recent
+                || self.every_activation);
+        if anew {
+            self.began = Some(now);
             self.grace_until = Some(now + delay);
             self.heard = false;
             self.said_on = false;
-        }
-        if activated {
-            let shown_healthy = self.grace_until.is_some_and(|t| now < t) || fresh;
-            for d in [CONNECTION, STREAM].into_iter().filter(|_| shown_healthy) {
+            for d in [CONNECTION, STREAM] {
                 let d = &mut self.domains[d];
                 d.shown = Some(Level::Healthy);
                 d.message = None;
@@ -438,6 +466,11 @@ impl Monitor {
             }
             if self.auto_reset {
                 self.reset();
+            }
+        } else if activated && self.grace_until.is_some_and(|t| now < t) {
+            // Turned off for a moment in the grace: that goes on.
+            for d in [CONNECTION, STREAM] {
+                self.domains[d].shown = Some(Level::Healthy);
             }
         }
         if !o.active {
@@ -454,6 +487,7 @@ impl Monitor {
         }
         self.active = o.active;
         self.activation = Some(o.activation);
+        self.taken = o.taken;
         let grace = o.active && self.grace_until.is_some_and(|t| now < t);
 
         let used = |r: &Reading| match r {
@@ -469,7 +503,7 @@ impl Monitor {
             self.domains[CONNECTION].read(&used(&o.connection), now, delay, grace);
             self.domains[STREAM].read(&used(&o.stream), now, delay, grace);
         }
-        self.say_just_on(o, grace && !activated);
+        self.say_just_on(o, grace && !anew);
         self.sum_up();
     }
 

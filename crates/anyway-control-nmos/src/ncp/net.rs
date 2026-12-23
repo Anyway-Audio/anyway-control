@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant};
 
+use anyway_http::goodbye::{Goodbye, Goodbyes};
 pub use anyway_http::head::UncheckedRequest;
 use anyway_http::head::{encode, reason, Response};
 pub use anyway_http::io::Pieces;
@@ -315,6 +316,9 @@ struct Shared {
     queues: Mutex<Queues>,
     closed: AtomicBool,
     seats: Mutex<HashMap<IpAddr, usize>>,
+    /// The connections of sessions that have ended, until their peers
+    /// close: as many as there are places, beside them.
+    goodbyes: Goodbyes,
     notes: Mutex<Notes>,
     start: Instant,
     options: Options,
@@ -635,6 +639,7 @@ impl Ncp {
             queues: Mutex::default(),
             closed: AtomicBool::new(false),
             seats: Mutex::new(HashMap::new()),
+            goodbyes: Goodbyes::new(options.max_sessions),
             notes: Mutex::default(),
             start: Instant::now(),
             options,
@@ -704,7 +709,7 @@ impl Ncp {
         let taken = shared
             .check(request, access)
             .and_then(|a| shared.seat(peer).map(|s| (a, s)).ok_or(503));
-        let (access, _seat) = match taken {
+        let (access, seat) = match taken {
             Ok(t) => t,
             Err(status) => {
                 if status == 503 && !shared.closed.load(Ordering::SeqCst) {
@@ -734,7 +739,12 @@ impl Ncp {
             Some(websocket_config(&shared.options)),
         )
         .await;
-        shared.serve(ws, peer, access).await;
+        let ended = shared.serve(ws, peer, access).await;
+        // Its place is free before its peer is waited for.
+        drop(seat);
+        if let Some(stream) = ended {
+            shared.goodbyes.say(stream, Goodbye::default()).await;
+        }
     }
 }
 
@@ -754,12 +764,14 @@ impl Shared {
         }
     }
 
+    /// Serves a session until it ends. The connection, if its peer was told
+    /// that it ends.
     async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut ws: WebSocketStream<S>,
         peer: IpAddr,
         access: Access,
-    ) {
+    ) -> Option<S> {
         let signal = Arc::new(Signal::default());
         let session = {
             let mut device = lock(&self.device);
@@ -789,6 +801,8 @@ impl Shared {
         // Pings and pongs in the second that began then.
         let mut control = (Instant::now(), 0u32);
         let mut cut = false;
+        // The peer said that it closes.
+        let mut left = false;
         loop {
             tokio::select! {
                 _ = signal.gone.notified() => break,
@@ -820,7 +834,11 @@ impl Shared {
                             lock(&self.queues).end(session.id, End::TooLong);
                             break;
                         }
-                        Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                        Some(Ok(Message::Close(_))) => {
+                            left = true;
+                            break;
+                        }
+                        Some(Err(_)) | None => break,
                         // The library queues the answer to a ping. It is
                         // written before anything more is read: a client
                         // that sends pings and never reads would queue one
@@ -884,16 +902,27 @@ impl Shared {
                 }
             }
         }
-        let Some(&end) = signal.end.get() else {
-            return;
+        // Nothing is made for it from here on.
+        drop(session);
+        let end = signal.end.get().copied();
+        let said = if left {
+            // The library has the answer to a close ready, and writes it
+            // with the next thing it does.
+            tokio::time::timeout(CLOSE_TIMEOUT, ws.flush())
+                .await
+                .is_ok()
+        } else if let Some(end) = end.filter(|e| !cut && !e.midway) {
+            let close = ws.close(Some(end.why.close()));
+            matches!(tokio::time::timeout(CLOSE_TIMEOUT, close).await, Ok(Ok(())))
+        } else {
+            false
         };
-        if !cut && !end.midway {
-            let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.close(Some(end.why.close()))).await;
-        }
-        drop(ws);
-        if let Some(what) = end.why.note(end.bytes) {
+        // Its buffers go before the wait.
+        let stream = ws.into_inner();
+        if let Some(what) = end.and_then(|e| e.why.note(e.bytes)) {
             self.note(peer, About::Limit, &what);
         }
+        said.then_some(stream)
     }
 }
 

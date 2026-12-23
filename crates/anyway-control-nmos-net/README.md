@@ -25,6 +25,20 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
 - **DNS-SD** (feature `announce`): the registry's `_nmos-register._tcp`,
   `_nmos-query._tcp` and legacy `_nmos-registration._tcp` advertisements by
   multicast DNS, through `anyway-dns`. Only when the program asks for it.
+  Beside them, if the program serves an IS-09 System API and says so
+  (`announce::start`'s `system`), `_nmos-system._tcp`.
+- **The controller's tasks** (feature `controller`): `reader::Reader` reads
+  registries and Nodes and keeps the one list of them current;
+  `taker::carry_out` carries out a Take or an undo. Both work over a
+  `transport::Transport` that the program gives: with the feature `client`,
+  `client::Network`, over real sockets by `anyway-http`'s client.
+- **Finding** (feature `browse`): `controller::browse::Look` finds
+  registries, and Nodes where there is none, for the `Reader`: through the
+  network's DNS server and by multicast DNS. `ToRegister` finds those to
+  register one's own Node with, in the same way. What was found in one network
+  is not called in another, not even with a heartbeat: the program's client
+  asks a `Door` before each connection. A registry that a person named is
+  contacted in every network. Looking announces nothing.
 
 ## What it does not do
 

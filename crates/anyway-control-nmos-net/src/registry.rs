@@ -6,13 +6,14 @@
 //! the timer behind garbage collection and data Grains.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyway_control_nmos::guard;
 use anyway_control_nmos::registry::{ConnectionId, Outgoing, Registry};
+use anyway_http::goodbye::{Goodbye, Goodbyes};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Notify};
@@ -43,6 +44,10 @@ pub const MAX_FIRST_GRAIN_BYTES: usize = 160 * 1024 * 1024;
 /// The longest message read from a WebSocket client (it has nothing to
 /// say; this bounds what it can make the server hold).
 pub const MAX_CLIENT_MESSAGE: usize = 4096;
+/// The connections that have ended and wait for their peers to close, at
+/// most, each for 1 s and outside of [`Options::max_connections`]; for one
+/// more, the one that has waited longest is dropped.
+const MAX_GOODBYES: usize = 64;
 /// How often a WebSocket connection is pinged, so that one whose peer is
 /// gone is found.
 pub const PING_INTERVAL: Duration = Duration::from_secs(20);
@@ -91,6 +96,8 @@ struct Shared {
     /// Woken after each request: there may be Grains to send.
     changed: Notify,
     seats: Mutex<Seats>,
+    /// The connections that have ended, until their peers close.
+    goodbyes: Goodbyes,
     options: Options,
 }
 
@@ -247,6 +254,7 @@ pub fn serve(
         clock: Clock::start(),
         changed: Notify::new(),
         seats: Mutex::new(Seats::default()),
+        goodbyes: Goodbyes::new(MAX_GOODBYES),
         options,
     });
     let handle = Handle {
@@ -297,8 +305,12 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
                 // Closed unanswered.
                 continue;
             }
+            // Those that ended while this one was waited for, too.
+            while tasks.try_join_next().is_some() {}
             let ip = peer.ip();
-            let over = tasks.len() >= shared.options.max_connections
+            // Those that only wait for their peers to close hold no place.
+            let open = tasks.len().saturating_sub(shared.goodbyes.waiting());
+            let over = open >= shared.options.max_connections
                 || !lock(&shared.seats).take(ip, &shared.options);
             if over {
                 let mut stream = stream;
@@ -310,8 +322,11 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
             let shared = shared.clone();
             tasks.spawn(async move {
                 // In pieces: see `http::Pieces` (Windows takes a write whole).
-                connection(http::Pieces::new(stream), peer, &shared).await;
+                let ended = connection(http::Pieces::new(stream), &shared).await;
                 lock(&shared.seats).leave(ip);
+                if let Some(stream) = ended {
+                    shared.goodbyes.say(stream, Goodbye::default()).await;
+                }
             });
         }
     };
@@ -321,27 +336,30 @@ async fn run(listener: TcpListener, shared: Arc<Shared>) {
     }
 }
 
-async fn connection(mut stream: http::Pieces<TcpStream>, _peer: SocketAddr, shared: &Arc<Shared>) {
+/// Serves a connection until it ends. The connection, if something was said
+/// last that is to arrive.
+async fn connection(
+    mut stream: http::Pieces<TcpStream>,
+    shared: &Arc<Shared>,
+) -> Option<http::Pieces<TcpStream>> {
     let mut carry = Vec::new();
     loop {
         let request = match http::read_request(&mut stream, &mut carry).await {
             Ok(r) => r,
-            Err(ReadError::Closed) => return,
+            Err(ReadError::Closed) => return None,
             Err(ReadError::Refused(status)) => {
-                let _ = http::write_all(&mut stream, &http::refusal(status)).await;
-                return;
+                let said = http::write_all(&mut stream, &http::refusal(status)).await;
+                return said.then_some(stream);
             }
         };
         if let Some(key) = &request.websocket_key {
-            websocket(stream, &request, key, shared).await;
-            return;
+            return websocket(stream, &request, key, shared).await;
         }
         let answer = lock(&shared.registry).handle(&request.as_api(), shared.clock.now());
         shared.changed.notify_one();
-        if !http::write_all(&mut stream, &http::encode(&answer, request.close)).await
-            || request.close
-        {
-            return;
+        let said = http::write_all(&mut stream, &http::encode(&answer, request.close)).await;
+        if !said || request.close {
+            return said.then_some(stream);
         }
     }
 }
@@ -365,7 +383,7 @@ async fn websocket(
     request: &http::Request,
     key: &str,
     shared: &Arc<Shared>,
-) {
+) -> Option<http::Pieces<TcpStream>> {
     let refused = {
         let r = lock(&shared.registry);
         let config = r.config();
@@ -392,15 +410,15 @@ async fn websocket(
         }
     };
     if let Some(status) = refused {
-        let _ = http::write_all(&mut stream, &http::refusal(status)).await;
-        return;
+        let said = http::write_all(&mut stream, &http::refusal(status)).await;
+        return said.then_some(stream);
     }
     let accept = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
         derive_accept_key(key.as_bytes())
     );
     if !http::write_all(&mut stream, accept.as_bytes()).await {
-        return;
+        return None;
     }
     let mut ws =
         WebSocketStream::from_raw_socket(stream, Role::Server, Some(websocket_config())).await;
@@ -410,12 +428,8 @@ async fn websocket(
     let waiting = Arc::new(AtomicUsize::new(0));
     let connection = {
         let mut r = lock(&shared.registry);
-        let Some(subscription) = r.websocket_target(&request.target) else {
-            return;
-        };
-        let Some((connection, out)) = r.connect(subscription, shared.clock.now()) else {
-            return;
-        };
+        let subscription = r.websocket_target(&request.target)?;
+        let (connection, out) = r.connect(subscription, shared.clock.now())?;
         // Under the registry's lock, so no Grain for this connection can
         // be made before its channel is known, and Grains keep their
         // order.
@@ -433,6 +447,8 @@ async fn websocket(
     let mut ping = tokio::time::interval(every);
     ping.tick().await;
     let mut heard = tokio::time::Instant::now();
+    // Whether the peer was told that the connection ends.
+    let mut said = false;
     loop {
         tokio::select! {
             grain = rx.recv() => match grain {
@@ -451,12 +467,19 @@ async fn websocket(
                 // Dropped by the registry (the subscription was deleted)
                 // or for falling behind.
                 None => {
-                    let _ = tokio::time::timeout(http::WRITE_TIMEOUT, ws.close(None)).await;
+                    let close = tokio::time::timeout(http::WRITE_TIMEOUT, ws.close(None)).await;
+                    said = matches!(close, Ok(Ok(())));
                     break;
                 }
             },
             message = ws.next() => match message {
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(_))) => {
+                    // The library has the answer to it ready, and writes it
+                    // with the next thing it does.
+                    said = tokio::time::timeout(http::WRITE_TIMEOUT, ws.flush()).await.is_ok();
+                    break;
+                }
+                Some(Err(_)) | None => break,
                 // The library queues the answer to a ping. It is written
                 // before anything more is read: a client that sends pings
                 // and never reads would queue one for each, outside every
@@ -490,6 +513,7 @@ async fn websocket(
         .waiting
         .fetch_sub(waiting.swap(0, Ordering::Relaxed), Ordering::Relaxed);
     lock(&shared.registry).disconnect(connection);
+    said.then(|| ws.into_inner())
 }
 
 #[cfg(test)]
@@ -506,6 +530,7 @@ mod tests {
             clock: Clock::start(),
             changed: Notify::new(),
             seats: Mutex::new(Seats::default()),
+            goodbyes: Goodbyes::new(1),
             options: Options::default(),
         }
     }

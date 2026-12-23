@@ -633,12 +633,49 @@ async fn a_server_that_drops_the_subprotocol() {
     assert!(e.to_string().contains("subprotocol"), "{e}");
 }
 
+/// An address that nothing listens on, for a test of "unreachable". Keep
+/// the first of the pair until the test ends.
+///
+/// Elsewhere than on macOS: a socket bound there and kept bound, and never
+/// listening, for as long as the returned socket lives. A port bound and let
+/// go can be given to another test's server before the connect (the test then
+/// sees a device); a socket that is bound and does not listen refuses the
+/// connect as a free port does.
+///
+/// On macOS a connect to such a socket is not refused: it waits for 7.8 s and
+/// times out, so there the port is one that was free a moment ago (a new one
+/// is tried when a connect to it is not refused at once, because another test
+/// has taken it meanwhile), and the first of the pair is `None`.
+fn nobody_there() -> (Option<tokio::net::TcpSocket>, std::net::SocketAddr) {
+    if cfg!(target_os = "macos") {
+        for _ in 0..50 {
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .expect("a free port")
+                .local_addr()
+                .expect("a bound address")
+                .port();
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            let refused =
+                std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500))
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused);
+            if refused {
+                return (None, addr);
+            }
+        }
+        panic!("no port that refuses a connect");
+    }
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().unwrap())
+        .expect("a free port");
+    let addr = socket.local_addr().expect("a bound address");
+    (Some(socket), addr)
+}
+
 /// Nothing listens: refused, with the OS's error kept.
 #[tokio::test]
 async fn connection_refused() {
-    let free = TcpListener::bind(loopback()).await.unwrap();
-    let addr = free.local_addr().unwrap();
-    drop(free);
+    let (_nobody, addr) = nobody_there();
     let e = connect_error(soon("connect", connect_ws(&ws_url(addr), Limits::default())).await);
     match &e {
         WsConnectError::Connect(io) => assert_eq!(io.kind(), io::ErrorKind::ConnectionRefused),
@@ -773,9 +810,7 @@ async fn server_text_in_errors_is_safe() {
 /// The error text does not say "cannot connect" twice.
 #[tokio::test]
 async fn connect_error_text_is_not_doubled() {
-    let free = TcpListener::bind(loopback()).await.unwrap();
-    let addr = free.local_addr().unwrap();
-    drop(free);
+    let (_nobody, addr) = nobody_there();
     let e = connect_error(connect_ws(&ws_url(addr), Limits::default()).await);
     assert!(!e.to_string().contains("cannot connect"), "{e}");
 }

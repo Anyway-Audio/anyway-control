@@ -32,7 +32,7 @@ boon = { version = "0.6.1", optional = true }
 
 # Module ncp::net (feature is12-net) only: the WebSocket sessions.
 # Anyway Base's HTTP: the request read, refusals, writes under a time.
-anyway-http = { version = "0.1.0-beta.11", features = ["tokio"], optional = true }
+anyway-http = { version = "0.1.0-beta.14", features = ["tokio"], optional = true }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "rt", "sync", "time"], optional = true }
 # The WebSocket protocol, handshake only: no client connect, no TLS. MIT.
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
@@ -100,6 +100,22 @@ required-features = ["controller"]
 
 [[test]]
 name = "mirror_memory"
+required-features = ["controller"]
+
+[[test]]
+name = "switches"
+required-features = ["controller"]
+
+[[test]]
+name = "announced"
+required-features = ["controller"]
+
+[[test]]
+name = "sources"
+required-features = ["controller"]
+
+[[test]]
+name = "registries"
 required-features = ["controller"]
 
 [[test]]

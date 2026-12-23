@@ -11,7 +11,7 @@ use anyway_control_device::controls::{Gain, LevelSensor, Mute};
 use anyway_control_device::{Block, Device, DeviceInfo, Handle, Limits};
 use anyway_control_net::device::{DeviceHandle, Server};
 use std::io::{BufRead, BufReader, Read};
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::process::{Child, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -271,12 +271,9 @@ fn watch_until_timeout_exits_0_once_connected() {
 
 #[test]
 fn watch_unreachable_exits_2() {
-    // A port nothing listens on: bound, then let go.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A port nothing listens on, and that no other test is given.
+    let (_nobody, nobody) = nobody_there();
+    let port = nobody.port();
     let addr = format!("127.0.0.1:{port}");
     let started = Instant::now();
     let out = anyway_control(&["watch", &addr]);

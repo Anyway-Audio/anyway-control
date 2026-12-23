@@ -173,6 +173,78 @@ over plain loopback, which this does not touch. Telling the accounts of one
 machine apart would not change that. Sessions already open are served
 throughout, up to 32 ms late at 2,000 a second.
 
+### Inside a WebSocket
+
+A page in a browser has no TCP connection of its own. It asks the web listener
+for the WebSocket subprotocol `x-anyway-ocp1-tls`, and the payloads of the
+binary messages are the bytes of the same TLS connection as on the secure port:
+same keys, same ALPN, same pairing, same roles. How the bytes are cut into
+messages means nothing. The rules of the web listener (`Host`, `Origin`, the
+peer filter) come first, as for a plain page.
+
+- **One count.** After the upgrade a page's connection waits for its first
+  message and runs its handshake in the places of the secure port, under the
+  same 1 s and 5 s, and one handshake begins in a turn of the server, however
+  they came. A second way in is no second budget for a flood.
+- **Its first message is read**, up to 4,101 bytes, where a TCP connection's is
+  only looked at, and given to the handshake again. What is no TLS handshake
+  is closed without an answer.
+- **It may hold and cost little** until it is a session. A message has room for
+  one TLS record (20 KiB; a plain WebSocket's has 64), for as long as it lasts:
+  the page cuts what it sends. It may send 8 pings, pongs or empty messages,
+  and is closed after them; as a session it has the rate that every WebSocket
+  has (`ws::IDLE_FRAMES`). Each ping is answered, and 80 connections that sent
+  5,000 a second each held up an admin's change by 323 ms at the median before
+  that.
+- **Never the plain one by accident.** A client that offers this subprotocol
+  beside the plain one gets this. A server without secure control refuses it,
+  or takes the plain one where that is offered too.
+- **A rule for the page: once it holds a device's key it offers this
+  subprotocol alone, always.** When that is refused, or the device proves
+  another key, it changes nothing and says so. It never goes on in plain.
+- **Whose page it is** counts only for "this machine": a page of another host,
+  open on the device's own machine, is a stranger until its key is approved.
+- **In the strict mode** the web listener closes the network's connections at
+  once, this kind included, page and files, as before. The page belongs to
+  the ordinary secure mode; in the strict one an approved phone uses its app,
+  over the secure port. One that waits or runs its handshake when the mode is
+  turned strict is closed too; a session that is open and approved goes on.
+- With no session free it is closed with 1013, after the handshake.
+
+**The page's end** is `anyway-control-web`'s module `secure` (`SecureLink` in
+JavaScript): bytes in and out, for the page's own WebSocket. The page fetches
+it as a file of its own, only when somebody asks to control or it holds a key;
+`scripts/web-secure-size.sh` holds that file to 200,000 bytes gzipped.
+
+- **Who the device is, is settled there and not in the page's script.** Until
+  it is, nothing can be sent. A device that proves another key than the one
+  the page holds is asked one thing, the changes of its key
+  (`GetKeyChanges`). In the handshake before that, any device that asks gets
+  the page's public key and the proof that the page holds it: an impostor can
+  recognise this browser again, and learns nothing more. When the known key signed for the new one, the page goes
+  on and keeps the new one; else the link is closed to the page for good.
+- **The parts:** TLS is rustls on ring, as at the device. The page's secret key
+  is made and used by ring alone. `p256` reads public keys and checks the
+  signatures of key changes. The certificate that shows the key is the one
+  thing written here. **No outside body has audited how these parts are put
+  together**, and `p256` has had no independent audit.
+- **What it cannot do:** a page that came over plain HTTP can have been changed
+  on its way, and then does what the changer likes. The page's key lies in the
+  browser's storage of the device's address, where any page from that address
+  can read it.
+- **A key that is missing is never a stranger by accident.** `new SecureLink`
+  throws without the device's key; `SecureLink.stranger` is for a device that
+  never had one here. The page keeps its own key and the device's together, in
+  one write, when the person has said yes, and never one alone: its own key
+  without the device's means that the device's was lost, and the page says so
+  and asks again. When the browser lost both, nothing tells it from a new one.
+- The page ends a link that is `Opening` for longer than 5 s: the module has
+  no clock.
+
+Such a session is `Via::WebSocketTls` in the device's history, whatever the
+host's access policy calls it, and is never told anything over UDP, as one of
+the secure port is not.
+
 ## Pairing
 
 The controller shows six digits; someone who already controls the device
@@ -293,7 +365,7 @@ approved.
 | **A stolen or copied device** (its disk, a backup) | It does not hold any other device's key. | Its key: someone can pose as that device to its controllers until they forget it. Files are not encrypted. An old copy of the store, put back, approves again whoever was removed since. |
 | **An account on the device's machine** | Nothing, on purpose: that is the owner's way back. | A local program is an admin over loopback. |
 | **A proxy or port forward on the device's machine** | With `trust_this_machine(false)`: its clients are strangers. | By default they arrive from loopback and are admins. |
-| **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | A page over plain HTTP cannot be approved yet, so in `Secure` the control page changes things only on the device's own machine. |
+| **A web page in someone's browser** | Another site: the web listener's `Host` and `Origin` rules, as before. A page of another host open on the device's *own* machine, over loopback: a stranger. | No page can be approved yet (the device's side is there, the page's is not), so in `Secure` the control page changes things only on the device's own machine. |
 | **An operator** | Changing settings, names, the clock, who is approved; changing anything while the device lock is on; locking a block or the whole device. | It can lock what it may operate; an admin breaks that lock (`BreakLock`). |
 | **An approved admin gone bad** | Changing the mode or taking the last way in. | Everything else, approving friends included. The host's events say who did what. |
 | **Broken or hostile input** | Every parser is bounded, tested with any input and fuzzed; `unsafe` is forbidden in both crates. | A fault in ring, rustls or p256. p256 states that it has not been audited; it signs and checks key changes and makes the key, and the TLS session does not use it. |
@@ -341,10 +413,10 @@ approved.
 
 ## Open points
 
-- **The page.** Secure sessions inside a WebSocket (`x-anyway-ocp1-tls`) are
-  still refused. Until they are built, securing a device makes the control
-  page read-only on every other machine, which is why `Secure` must not
-  become a default yet.
+- **The page.** The device's side of a secure session inside a WebSocket is
+  there; no page has the other side yet. Until one does, securing a device
+  makes the control page read-only on every other machine, which is why
+  `Secure` must not become a default yet.
 - **The default grant stays admin until secure control is on by default.** A
   server without it cannot tell who anyone is, so an operator by default
   would break today's controllers and protect nothing. The two change

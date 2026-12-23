@@ -757,6 +757,11 @@ and images in files of its own: no inline script, no `<style>` element or
   256 streams at once) and drops the stream of every session the device
   closed, and ends the session of every stream that ends (a read of 0
   bytes) or fails.
+  After the shutdown it reads and drops what the peer still sends until
+  the peer closes, for at most 1 s and 1 MiB: a socket closed with bytes
+  unread is reset, and on Windows the peer then loses what was said last
+  (a WebSocket's close code, an Exception notification). The session's
+  place is free meanwhile.
 - A full session table: a newcomer is refused (its stream closed at once;
   a WebSocket after its 101, with close code 1013, try again later: the
   handshake is done before the device is asked for a seat) while every
@@ -1050,7 +1055,7 @@ AES70-3 (its text is not in hand):
 - the peer filter is checked as a connection is accepted, before anything is read from it or written to it, and a refused connection is dropped at once; PeerFilter::LocalSubnets (the default) accepts loopback peers, link-local peers on a connection to a link-local address of the same family, and peers in an interface prefix that also holds the connection's local address; the interfaces are read again at most once a second, and prefixes shorter than /8 (IPv4) or /16 (IPv6) are ignored
 - refused connections are reported at most once every 10 s, each report carrying how many were refused since the previous one without a report; the default report is one line on standard error
 - streams handed to DeviceHandle::accept_stream are not filtered and get Access::Full (accept_stream_with sets their access, accept_stream_as their grant); the access policy is asked once per accepted session, as it opens (for a WebSocket, once its handshake is done, with its upgrade's Origin); the default policy gives Admission::grant of Access::Full: a local principal from loopback, else an anonymous one, by Via::Tcp or Via::WebSocket
-- the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) is reserved for secure page sessions: an upgrade that offers it without AES70-OCP.1 is refused with 400 and the body "secure page sessions are not built yet"
+- the WebSocket subprotocol x-anyway-ocp1-tls (ws::SECURE_SUBPROTOCOL) carries the secure transport inside a WebSocket, for a page: the payloads of its binary messages, in order, are the bytes of one TLS 1.3 connection, cut anywhere into messages of at most 20 KiB (a larger one closes it with 1009); a WebSocket that is not yet a session is closed after 8 pings, pongs or empty messages; a web listener whose server has a secure::Security takes it, also where AES70-OCP.1 is offered beside it and in whatever order, and one without refuses it with 400 and the body "this device has no secure control", unless AES70-OCP.1 is offered too
 - a listener asked on port 0 binds the first free port of 49152 to 65535 from a start that varies from call to call, trying at most 256, each 61 ports after the last so that a run of ports kept from programs (Windows' excluded ranges) cannot take every try (passing over ports taken or refused with PermissionDenied), then fails with the last error
 - Lightweight notifications are sent from one UDP socket per address family, bound at start to the unspecified address on a port the system chooses; an IPv4 destination goes from the IPv4 socket (from the IPv6 one, mapped, when there is no IPv4 socket), and a datagram the system refuses is dropped
 - secure control (feature secure) is off until a server is given a secure::Security, and a new one is in Mode::Open, where a server is as it was without but for what acts on every controller at once (below); the mode is changed on the device's own machine only, never over AES70

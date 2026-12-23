@@ -536,6 +536,144 @@ fn a_resource_changed_at_a_registry_that_restarted_empty_is_registered_again() {
     assert_eq!(drive(&mut r, secs(10), bad), ["HB@a"]);
 }
 
+/// A registry that takes a resource only when it holds its parent, and none of
+/// `bad` (as `what` writes them).
+struct Strict {
+    held: Vec<String>,
+    bad: Vec<String>,
+}
+
+impl Strict {
+    fn answer(&mut self, c: &Call) -> Answer {
+        let w = what(c);
+        if w == "HB" {
+            return Answer::Status(200);
+        }
+        let kind = w.split(' ').nth(1).unwrap();
+        let parent = match kind {
+            "node" => None,
+            "device" => Some("node"),
+            _ => Some("device"),
+        };
+        let there = |p: &str| self.held.iter().any(|h| h == p);
+        if self.bad.contains(&w) || parent.is_some_and(|p| !there(p)) {
+            return Answer::Status(400);
+        }
+        self.held.push(kind.to_string());
+        Answer::Status(201)
+    }
+}
+
+#[test]
+fn what_was_refused_for_want_of_its_parent_is_sent_once_the_parent_is_taken() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let name = |x: &Registration| format!("POST {} {}", type_of(x), x.core().id);
+    let (device, sender) = (sorted(&all)[1].clone(), sorted(&all)[6].clone());
+    assert_eq!((device.plural(), sender.plural()), ("devices", "senders"));
+    let mut registry = Strict {
+        held: Vec::new(),
+        // The Device; and one Sender on its own account.
+        bad: vec![name(&device), name(&sender)],
+    };
+    // All are tried, once, and refused but for the Node.
+    let calls = drive(&mut r, secs(0), |c| registry.answer(c));
+    assert_eq!(calls, posts_in_order(&all, "a"));
+    assert_eq!(registry.held, ["node"]);
+    for n in 1..4 {
+        let calls = drive(&mut r, secs(5 * n), |c| registry.answer(c));
+        assert_eq!(calls, ["HB@a"], "not again as they are");
+    }
+    // The Device has changed and is taken: what is below it follows, in order.
+    registry.bad.remove(0);
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(16), |c| registry.answer(c));
+    assert_eq!(calls, posts_in_order(&all, "a")[1..]);
+    assert_eq!(registry.held.len(), all.len() - 1);
+    // The Sender was refused with its parent there: on its own account, so not
+    // sent again, also when the Device changes once more.
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(17), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&device))]);
+    registry.bad.clear();
+    r.set(sender.clone());
+    let calls = drive(&mut r, secs(18), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&sender))]);
+    assert_eq!(registry.held.len(), all.len() + 1);
+}
+
+#[test]
+fn what_is_changed_or_removed_while_its_parent_is_refused_is_sent_as_it_is_then() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let s = sorted(&all);
+    let (device, gone, changed) = (s[1].clone(), s[7].clone(), s[8].clone());
+    let name = |x: &Registration| format!("POST {} {}", type_of(x), x.core().id);
+    let mut registry = Strict {
+        held: Vec::new(),
+        bad: vec![name(&device)],
+    };
+    drive(&mut r, secs(0), |c| registry.answer(c));
+    // One goes; one changes, and is refused again.
+    r.remove(gone.core().id);
+    r.set(changed.clone());
+    let calls = drive(&mut r, secs(1), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&changed))]);
+    registry.bad.clear();
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(2), |c| registry.answer(c));
+    let mut want = posts_in_order(&all, "a")[1..].to_vec();
+    want.retain(|c| !c.contains(&gone.core().id.to_string()));
+    assert_eq!(calls, want, "each once");
+}
+
+#[test]
+fn a_call_out_when_its_registry_goes_is_made_again_at_the_next() {
+    // Whichever call is out, and whether or not the next still holds the Node.
+    for nth in 1..=10 {
+        for knows in [true, false] {
+            let (mut r, all) = registrar();
+            r.set_registries(vec![reg("a", 10)]);
+            let mut at_b: Vec<String> = Vec::new();
+            let mut taken: Vec<String> = Vec::new();
+            for n in 1..=nth {
+                let c = r.poll(secs(0)).unwrap();
+                if n == nth {
+                    r.set_registries(vec![reg("b", 10)]);
+                } else {
+                    taken.push(what(&c));
+                }
+                r.answer(secs(0), ok(&c));
+            }
+            for t in 1..20 {
+                let calls = drive(&mut r, secs(t), |c| match what(c).as_str() {
+                    // A cluster holds what the first one took.
+                    "HB" if !knows && !at_b.iter().any(|x| x.starts_with("POST node")) => {
+                        Answer::Status(404)
+                    }
+                    w => {
+                        at_b.push(w.to_string());
+                        ok(c)
+                    }
+                });
+                assert!(calls.len() <= 12, "{calls:?}");
+            }
+            if knows {
+                at_b.extend(taken);
+            }
+            for x in &all {
+                let posts = at_b.iter().filter(|p| p.contains(&x.core().id.to_string()));
+                assert_eq!(
+                    posts.count(),
+                    1,
+                    "call {nth}, knows {knows}: {}",
+                    type_of(x)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
     type Refuse = fn(&Call) -> (Answer, Option<String>);
@@ -707,6 +845,215 @@ fn a_call_that_fails_mid_registration_is_made_again_at_the_next_registry() {
     want.push("HB@b".into());
     want.extend(posts_in_order(&all, "b")[4..].iter().cloned());
     assert_eq!(calls, want);
+}
+
+/// Two registries: the first restarts (503) and is well again, then the one
+/// in use goes away. The first is asked again, and waited for if it fails.
+#[test]
+fn when_the_registry_in_use_goes_away_the_ones_that_failed_before_are_asked_again() {
+    for well in [true, false] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        drive(&mut r, secs(0), ok);
+        let failed = |c: &Call| match c.registry.as_str() {
+            "a" => Answer::Status(503),
+            _ => ok(c),
+        };
+        assert_eq!(drive(&mut r, secs(5), failed), ["HB@a", "HB@b"]);
+        assert!(r.is_registered());
+        r.take_events();
+        r.set_registries(vec![reg("a", 10)]);
+        assert!(!r.is_registered());
+        if well {
+            assert_eq!(drive(&mut r, secs(6), ok), ["HB@a"]);
+            assert!(r.is_registered());
+            continue;
+        }
+        assert_eq!(drive(&mut r, secs(6), failed), ["HB@a"]);
+        let events = r.take_events();
+        let waits = |e: &Event| matches!(e, Event::AllFailed(w) if *w <= BACKOFF_FIRST);
+        assert!(events.iter().any(waits), "{events:?}");
+        assert_eq!(drive(&mut r, secs(7), ok), ["HB@a"]);
+        assert!(r.is_registered());
+    }
+}
+
+/// All failed, and a long wait has begun: one that comes back, or a new one,
+/// has not failed, and is asked at the next poll.
+#[test]
+fn a_registry_that_comes_to_the_list_does_not_wait_for_those_that_failed() {
+    for name in ["b", "c"] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        let dead = |_: &Call| Answer::Failed;
+        let mut now = secs(0);
+        for _ in 0..8 {
+            drive(&mut r, now, dead);
+            now = r.wake_at().unwrap();
+        }
+        drive(&mut r, now, dead);
+        r.set_registries(vec![reg("a", 10)]);
+        assert!(r.wake_at().unwrap() > now + BACKOFF_MAX / 4);
+        assert!(r.poll(now).is_none(), "nothing new: the wait goes on");
+        r.set_registries(vec![reg("a", 10), reg(name, 20)]);
+        let calls = drive(&mut r, now, ok);
+        assert!(calls[0].ends_with(&format!("@{name}")), "{calls:?}");
+        assert!(r.is_registered());
+    }
+}
+
+/// What a registry of the model holds.
+#[derive(Default)]
+struct Held {
+    node: bool,
+    children: std::collections::BTreeSet<String>,
+}
+
+impl Held {
+    fn answer(&mut self, c: &Call) -> Answer {
+        let id = c.path.rsplit('/').next().unwrap().to_string();
+        if c.path.contains("/health/") {
+            return Answer::Status(if self.node { 200 } else { 404 });
+        }
+        if c.method == "DELETE" {
+            if c.path.contains("/nodes/") {
+                self.node = false;
+                self.children.clear();
+            } else {
+                self.children.remove(&id);
+            }
+            return Answer::Status(204);
+        }
+        let body: Value = serde_json::from_slice(c.body.as_ref().unwrap()).unwrap();
+        let id = body["data"]["id"].as_str().unwrap().to_string();
+        let held = if body["type"] == "node" {
+            std::mem::replace(&mut self.node, true)
+        } else {
+            !self.children.insert(id)
+        };
+        Answer::Status(if held { 200 } else { 201 })
+    }
+}
+
+/// Registries come and go in any order: listed or not, answering or not,
+/// forgetting what they held, also while a call is out. Whenever one that is
+/// listed has answered for as long as the longest wait, the Node is
+/// registered with one, and, where the registries share what they hold (a
+/// cluster, for which IS-04 has a heartbeat first at the next), all of it is
+/// there. Of single ones only the Node is asked: one that got half of it
+/// before says 200 to the heartbeat, until it drops that by itself.
+#[test]
+fn with_a_registry_that_answers_the_node_is_registered_in_the_end() {
+    const NAMES: [&str; 3] = ["a", "b", "c"];
+    let mut seen = [0u32; 2];
+    for seed in 1..=600u64 {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut roll = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let (mut r, all) = registrar();
+        r.set_seed(seed);
+        // Each its own store, or all the first.
+        let single = seed % 2 == 0;
+        let store = |i: usize| if single { i } else { 0 };
+        let mut held: [Held; 3] = Default::default();
+        let (mut listed, mut up) = ([false; 3], [false; 3]);
+        let mut now = secs(0);
+        let list = |r: &mut Registrar, listed: &[bool; 3]| {
+            let all = (0..3).filter(|&i| listed[i]);
+            r.set_registries(all.map(|i| reg(NAMES[i], i as u32)).collect());
+        };
+        let at = |c: &Call| NAMES.iter().position(|n| *n == c.registry).unwrap();
+        for _ in 0..12 {
+            for _ in 0..roll(12) {
+                let i = roll(3) as usize;
+                match roll(4) {
+                    0 | 1 => {
+                        listed[i] = !listed[i];
+                        list(&mut r, &listed);
+                    }
+                    2 => up[i] = !up[i],
+                    // Started again, empty.
+                    _ => held[store(i)] = Held::default(),
+                }
+                // Some calls, perhaps none, and time.
+                for _ in 0..roll(12) {
+                    let Some(c) = r.poll(now) else { break };
+                    if roll(6) == 0 {
+                        // The list changes with the call out.
+                        let i = roll(3) as usize;
+                        listed[i] = !listed[i];
+                        list(&mut r, &listed);
+                    }
+                    let i = at(&c);
+                    let a = if up[i] {
+                        held[store(i)].answer(&c)
+                    } else {
+                        Answer::Failed
+                    };
+                    r.answer(now, a);
+                }
+                now += Duration::from_millis(roll(4_000));
+                // One that has come back to the list since it last failed is
+                // asked at the next poll.
+                if roll(4) == 0 && !r.is_registered() {
+                    let i = roll(3) as usize;
+                    listed[i] = false;
+                    list(&mut r, &listed);
+                    (listed[i], up[i]) = (true, true);
+                    list(&mut r, &listed);
+                    let mut asked = false;
+                    for _ in 0..4 {
+                        let Some(c) = r.poll(now) else { break };
+                        asked |= at(&c) == i;
+                        let i = at(&c);
+                        let a = if up[i] {
+                            held[store(i)].answer(&c)
+                        } else {
+                            Answer::Failed
+                        };
+                        r.answer(now, a);
+                    }
+                    assert!(asked || r.is_registered(), "seed {seed}: {i} not asked");
+                }
+            }
+            // From here on nothing changes. The longest wait, and the
+            // heartbeats after it.
+            let end = now + BACKOFF_MAX + 3 * DEFAULT_HEARTBEAT;
+            let mut calls = 0;
+            while now < end {
+                while let Some(c) = r.poll(now) {
+                    let i = at(&c);
+                    let a = if up[i] {
+                        held[store(i)].answer(&c)
+                    } else {
+                        Answer::Failed
+                    };
+                    r.answer(now, a);
+                    calls += 1;
+                    assert!(calls < 5_000, "seed {seed}: a loop");
+                }
+                now += Duration::from_millis(250);
+            }
+            let well = (0..3).any(|i| listed[i] && up[i]);
+            assert_eq!(r.is_registered(), well, "seed {seed}");
+            seen[usize::from(well)] += 1;
+            if well {
+                let i = NAMES
+                    .iter()
+                    .position(|n| *n == r.registry().unwrap().name)
+                    .unwrap();
+                assert!(up[i] && listed[i] && held[store(i)].node, "seed {seed}");
+                if !single {
+                    assert_eq!(held[0].children.len(), all.len() - 1, "seed {seed}");
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 1_000), "{seen:?}");
 }
 
 #[test]
@@ -963,4 +1310,43 @@ fn txt_records_filter_registries() {
         Registry::from_txt("r", missing, false),
         Err(Skipped::BadTxt("api_auth"))
     );
+}
+
+#[test]
+fn it_registers_again_after_a_shutdown() {
+    let (mut r, all) = registrar();
+    r.restart();
+    r.set_registries(vec![reg("a", 10)]);
+    let first = drive(&mut r, secs(0), ok);
+    r.shutdown();
+    drive(&mut r, secs(1), ok);
+    assert!(r.is_stopped() && !r.is_registered());
+    r.restart();
+    assert!(!r.is_stopped());
+    let again = drive(&mut r, secs(2), ok);
+    assert_eq!(again, first, "everything, in order, from the start");
+    assert!(r.is_registered());
+
+    // Asked for while the shutdown goes on: that is finished first.
+    r.shutdown();
+    let one = r.poll(secs(3)).unwrap();
+    assert_eq!(one.method, "DELETE");
+    r.restart();
+    r.answer(secs(3), Answer::Status(204));
+    let calls = drive(&mut r, secs(3), ok);
+    let gone = calls.iter().take_while(|c| c.starts_with("DELETE")).count();
+    assert_eq!(gone, all.len() - 1);
+    assert_eq!(calls[gone..], first);
+    assert!(r.is_registered());
+
+    // And off again before that has begun: off is the last word.
+    r.shutdown();
+    let one = r.poll(secs(4)).unwrap();
+    r.restart();
+    r.shutdown();
+    r.answer(secs(4), Answer::Status(204));
+    assert!(one.method == "DELETE");
+    let calls = drive(&mut r, secs(4), ok);
+    assert!(calls.iter().all(|c| c.starts_with("DELETE")));
+    assert!(r.is_stopped());
 }

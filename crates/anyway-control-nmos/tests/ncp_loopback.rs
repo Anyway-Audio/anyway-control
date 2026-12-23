@@ -17,7 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
@@ -167,6 +167,7 @@ async fn a_status_that_moves_is_told_and_an_error_keeps_the_socket() {
     let o = Observation {
         active: true,
         activation: 1,
+        taken: 0,
         alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
@@ -300,6 +301,7 @@ async fn a_program_that_stops_telling_is_not_shown_as_it_was() {
     let o = Observation {
         active: false,
         activation: 1,
+        taken: 0,
         alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
@@ -422,6 +424,65 @@ async fn a_session_ended_or_refused_for_a_limit_says_so() {
     let mut ws = open(at, "").await;
     ncp.close();
     assert_eq!(closed(&mut ws).await, (1001, "the device stops".into()));
+}
+
+/// A connection closed with bytes unread is reset, and Windows then takes
+/// from the peer what it had not read yet.
+#[tokio::test]
+async fn one_that_still_sends_when_it_is_closed_reads_why() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let (_, mut s) = ask(at, PATH, &local("")).await;
+    // The head of a message that is too long, and then all of it.
+    let len = 900_000u64;
+    let mut head = vec![0x81, 0x80 | 127];
+    head.extend(len.to_be_bytes());
+    head.extend([0; 4]);
+    s.write_all(&head).await.unwrap();
+    for _ in 0..len / 100_000 {
+        s.write_all(&[b' '; 100_000]).await.expect("no reset");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut got = Vec::new();
+    s.read_to_end(&mut got).await.expect("no reset");
+    // One close frame: 1009 and the reason.
+    assert_eq!(got[..4], [0x88, got.len() as u8 - 2, 0x03, 0xf1]);
+    assert_eq!(&got[4..], b"the message is too long");
+    drop(s);
+    until_sessions(&ncp, 0).await;
+}
+
+/// One that never closes and goes on sending has its place for a second.
+#[tokio::test]
+async fn one_that_goes_on_sending_after_it_is_closed_is_let_go() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let mut ws = open(at, "").await;
+    ws.send(Message::text("x".repeat(200_000))).await.unwrap();
+    assert_eq!(closed(&mut ws).await.0, 1009);
+    let since = std::time::Instant::now();
+    let mut s = ws.into_inner();
+    let mut sent = 0;
+    while s.write_all(&[0; 500]).await.is_ok() {
+        sent += 500;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(since.elapsed() < Duration::from_secs(10), "{sent} sent");
+    }
+    assert!(since.elapsed() >= Duration::from_millis(500), "{sent} sent");
+    until_sessions(&ncp, 0).await;
+}
+
+/// RFC 6455 section 5.5.1: a close is answered with one.
+#[tokio::test]
+async fn a_close_is_answered() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let mut ws = open(at, "").await;
+    let close = CloseFrame {
+        code: 1000.into(),
+        reason: "done".into(),
+    };
+    ws.send(Message::Close(Some(close))).await.unwrap();
+    assert_eq!(closed(&mut ws).await.0, 1000);
+    drop(ws);
+    until_sessions(&ncp, 0).await;
 }
 
 #[tokio::test]

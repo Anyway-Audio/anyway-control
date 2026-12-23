@@ -93,7 +93,7 @@ pub enum Via {
     WebSocket,
     /// OCP.1 over the secure transport (TLS 1.3 over TCP).
     Tls,
-    /// OCP.1 over TLS inside a WebSocket (reserved).
+    /// OCP.1 over TLS inside a WebSocket (a page's secure session).
     WebSocketTls,
     /// An NMOS request (reserved).
     Nmos,

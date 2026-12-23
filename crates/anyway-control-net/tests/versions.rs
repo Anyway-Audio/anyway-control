@@ -60,7 +60,7 @@ fn versions_agree() {
             }
         }
     }
-    // ocp1 1, device 2, controller 3, net 4, web 3, discovery 3 (model, and net and device
+    // ocp1 1, device 2, controller 3, net 4, web 4, discovery 3 (model, and net and device
     // for its server feature); the model has none.
-    assert_eq!(pins, 16, "every sibling dependency of the published crates");
+    assert_eq!(pins, 17, "every sibling dependency of the published crates");
 }

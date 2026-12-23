@@ -16,7 +16,8 @@
 //! - `200` on the first registration of the Node: the registry still
 //!   holds an old record, so the Node is deleted and registered again.
 //! - `400` (or another undocumented `4xx`): that request is not tried
-//!   again until the resource changes ([`Event::Rejected`]).
+//!   again until the resource changes ([`Event::Rejected`]), or, when the
+//!   registry did not have its parent, until it takes that.
 //! - `404` on a heartbeat: everything is registered again, in order.
 //! - `409`: the registry holds the Node (or that resource) at another API
 //!   version, which its `Location` names. It is unregistered there and
@@ -34,6 +35,7 @@
 //!   backoff) is posted when registration resumes, also when the next
 //!   registry answers the first heartbeat with 200.
 //! - Unregistration on shutdown: children before parents, the Node last.
+//!   [`Registrar::restart`] registers again afterwards.
 //!
 //! The caller's loop:
 //! ```text
@@ -167,7 +169,7 @@ pub enum Event {
     /// Registered with (or found still held by) this registry.
     Registered(String),
     /// The registry refused a resource (`4xx`); it is not tried again
-    /// until it changes.
+    /// until it changes, or until its parent is taken, if that was refused.
     Rejected {
         /// The resource.
         id: Uuid,
@@ -227,6 +229,9 @@ pub struct Registrar {
     link: Link,
     registered: BTreeSet<Uuid>,
     rejected: BTreeSet<Uuid>,
+    /// Those of `rejected` whose parent the registry did not have: what they
+    /// were refused for goes when it takes the parent.
+    orphans: BTreeSet<Uuid>,
     dirty: BTreeSet<Uuid>,
     rng: u64,
     queue: VecDeque<Op>,
@@ -246,6 +251,8 @@ pub struct Registrar {
     cleared: BTreeSet<Uuid>,
     stopping: bool,
     stopped: bool,
+    /// To begin again when the shutdown is over.
+    again: bool,
     events: Vec<Event>,
 }
 
@@ -275,6 +282,19 @@ fn seed_of(id: &Uuid) -> u64 {
     u64::from_le_bytes(s) | 1
 }
 
+/// The resource a registry must hold before it takes this one (IS-04
+/// "Referential Integrity").
+fn parent(r: &Registration) -> Option<Uuid> {
+    match r {
+        Registration::Node(_) => None,
+        Registration::Device(d) => Some(d.node_id),
+        Registration::Source(s) => Some(s.device_id),
+        Registration::Flow(f) => Some(f.device_id),
+        Registration::Sender(s) => Some(s.device_id),
+        Registration::Receiver(r) => Some(r.device_id),
+    }
+}
+
 fn rank(r: &Registration) -> u8 {
     match r {
         Registration::Node(_) => 0,
@@ -301,6 +321,7 @@ impl Registrar {
             link: Link::New,
             registered: BTreeSet::new(),
             rejected: BTreeSet::new(),
+            orphans: BTreeSet::new(),
             dirty: BTreeSet::new(),
             rng: seed_of(&node_id),
             queue: VecDeque::new(),
@@ -316,6 +337,7 @@ impl Registrar {
             cleared: BTreeSet::new(),
             stopping: false,
             stopped: false,
+            again: false,
             events: Vec::new(),
         }
     }
@@ -341,6 +363,7 @@ impl Registrar {
     pub fn set(&mut self, resource: Registration) {
         let id = resource.core().id;
         self.rejected.remove(&id);
+        self.orphans.remove(&id);
         self.resources.insert(id, resource);
         if self.stopping {
             return;
@@ -371,6 +394,7 @@ impl Registrar {
         };
         self.queue.retain(|op| *op != Op::Post(id));
         self.rejected.remove(&id);
+        self.orphans.remove(&id);
         self.dirty.remove(&id);
         if self.registered.contains(&id) || self.in_flight == Some(Op::Post(id)) {
             self.queue.push_back(Op::Delete(r.plural(), id));
@@ -395,6 +419,10 @@ impl Registrar {
             self.link = Link::New;
             self.next_heartbeat = None;
         }
+        if self.current.is_none() && self.pick().is_some() {
+            // One that has not failed: the wait was for those that have.
+            self.retry_at = None;
+        }
         if self.registries.is_empty() {
             self.events.push(Event::NoRegistry);
         }
@@ -403,6 +431,8 @@ impl Registrar {
     /// Starts the controlled unregistration: deletes what is registered,
     /// children first, then the Node; no more heartbeats.
     pub fn shutdown(&mut self) {
+        // (Also one that was to begin again: the last word counts.)
+        self.again = false;
         if self.stopping {
             return;
         }
@@ -424,6 +454,33 @@ impl Registrar {
         if self.queue.is_empty() && self.in_flight.is_none() {
             self.stop();
         }
+    }
+
+    /// Registers again after a [`shutdown`](Self::shutdown): at once if
+    /// that is over, or when it is (what it has begun to unregister, it
+    /// unregisters whole). The resources and registries set meanwhile
+    /// count. Nothing if no shutdown was begun.
+    pub fn restart(&mut self) {
+        if self.stopped {
+            self.begin_again();
+        } else if self.stopping {
+            self.again = true;
+        }
+    }
+
+    fn begin_again(&mut self) {
+        self.stopping = false;
+        self.stopped = false;
+        self.again = false;
+        self.current = None;
+        self.failed.clear();
+        self.rejected.clear();
+        self.dirty.clear();
+        self.backoff = BACKOFF_FIRST;
+        self.retry_at = None;
+        self.in_flight = None;
+        self.queue.clear();
+        self.reregister();
     }
 
     /// True once shutdown is over.
@@ -479,6 +536,12 @@ impl Registrar {
                 self.stop();
                 return None;
             }
+            if self.pick().is_none() {
+                // The one in use went away, and the others failed before it:
+                // no wait was planned, so each is asked again. If all fail
+                // now, the backoff begins.
+                self.failed.clear();
+            }
             self.current = self.pick();
             self.current?;
             self.link = Link::New;
@@ -522,9 +585,14 @@ impl Registrar {
             return;
         };
         let Some(name) = self.current.map(|i| self.registries[i].name.clone()) else {
-            // The registry went away meanwhile: redo the call elsewhere.
-            if matches!(op, Op::Delete(..)) || (matches!(op, Op::Post(_)) && self.link == Link::Up)
-            {
+            // The registry went away meanwhile: redo the call elsewhere. (The
+            // Node itself is asked for there first, by a heartbeat or a post.)
+            let again = match &op {
+                Op::Delete(..) => true,
+                Op::Post(id) => *id != self.node_id && self.resources.contains_key(id),
+                _ => false,
+            };
+            if again && !self.queue.contains(&op) {
                 self.queue.push_front(op);
             }
             return;
@@ -580,6 +648,7 @@ impl Registrar {
             }
             (Op::Post(id), 200 | 201) => {
                 self.registered.insert(id);
+                self.adopt(id);
             }
             (Op::Delete(_, id) | Op::Clear(_, _, id), _) if self.link == Link::Stale => {
                 // Gone (or as gone as this registry will make it): register
@@ -596,6 +665,10 @@ impl Registrar {
             }
             (Op::Post(id), s) => {
                 self.rejected.insert(id);
+                let parent = self.resources.get(&id).and_then(parent);
+                if parent.is_some_and(|p| !self.registered.contains(&p)) {
+                    self.orphans.insert(id);
+                }
                 // Refused: not sent again until it changes. A refused
                 // update of a registered resource leaves the old record.
                 self.events.push(Event::Rejected { id, status: s });
@@ -608,6 +681,24 @@ impl Registrar {
         // takes everything and answers `409` to each heartbeat.
         if self.link == Link::Up && self.queue.is_empty() && self.cleared.is_empty() {
             self.backoff = BACKOFF_FIRST;
+        }
+    }
+
+    /// The registry took `id`: what it refused for want of it is sent, parents
+    /// before children.
+    fn adopt(&mut self, id: Uuid) {
+        let mut below: Vec<&Registration> = self
+            .orphans
+            .iter()
+            .filter_map(|o| self.resources.get(o))
+            .filter(|r| parent(r) == Some(id))
+            .collect();
+        below.sort_by_key(|r| rank(r));
+        let below: Vec<Uuid> = below.into_iter().map(|r| r.core().id).collect();
+        for id in below {
+            self.orphans.remove(&id);
+            self.rejected.remove(&id);
+            self.queue_post(id);
         }
     }
 
@@ -714,6 +805,7 @@ impl Registrar {
         // Refused, perhaps, since what it belongs to was gone: all of it is
         // sent again (IS-04 "Node Encounters HTTP 404 On Heartbeat").
         self.rejected.clear();
+        self.orphans.clear();
         self.next_heartbeat = None;
         self.queue
             .retain(|op| !matches!(op, Op::Post(_) | Op::Delete(..) | Op::Clear(..)));
@@ -765,6 +857,9 @@ impl Registrar {
         self.link = Link::New;
         self.queue.clear();
         self.events.push(Event::Stopped);
+        if self.again {
+            self.begin_again();
+        }
     }
 
     fn queue_post(&mut self, id: Uuid) {

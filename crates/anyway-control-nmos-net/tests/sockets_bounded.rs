@@ -68,7 +68,11 @@ fn every_websocket_has_a_bound_on_what_waits_to_be_written() {
         assert!(
             code.contains("max_write_buffer_size(")
                 || code.contains("Some(client_config())")
-                || code.contains("Some(server_config())"),
+                || code.contains("Some(server_config())")
+                // The server's own two, chosen before the handshake
+                // (`ws::secure_config` is `server_config` with other sizes).
+                // Both are looked into below.
+                || (code.contains("server_config()") && code.contains("Some(config)")),
             "{} makes a WebSocket and sets no max_write_buffer_size",
             f.display()
         );
@@ -80,4 +84,24 @@ fn every_websocket_has_a_bound_on_what_waits_to_be_written() {
         }
     }
     assert!(makers >= 4, "{makers}: the search finds the known ones");
+
+    // The bounds the files above name are the ones in ws.rs: each function
+    // sets max_write_buffer_size, or is another one with other sizes.
+    let ws = code(&fs::read_to_string(root.join("crates/anyway-control-net/src/ws.rs")).unwrap());
+    for name in ["server_config", "secure_config", "client_config"] {
+        let from = ws
+            .find(&format!("fn {name}() -> WebSocketConfig"))
+            .unwrap_or_else(|| panic!("ws.rs has no fn {name}"));
+        let body = &ws[from..];
+        let body = &body[..body.find("\n}").unwrap_or(body.len())];
+        let bounded = match name {
+            "server_config" => body.contains("max_write_buffer_size("),
+            // The others are the server's with other sizes.
+            _ => body.contains("server_config()") || body.contains("max_write_buffer_size("),
+        };
+        assert!(
+            bounded,
+            "ws::{name} does not bound what waits to be written"
+        );
+    }
 }

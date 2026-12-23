@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# Anyway Control's facts for AMWA NMOS: how it finds registries, and no more
+# of it yet. docs/conformance/nmos.md is made from this file and the departure
+# registry: change this, then run
+#   UPDATE_STATEMENTS=1 cargo test -p anyway-nmos-control --test conformance_statement
+#
+# NMOS has no form for this and numbers no requirement, so the numbers are
+# ours, as in Anyway Route's statement: the document, the subject and a
+# letter. "shall" stands for its MUST, "should" for its RECOMMENDED too.
+standard = "nmos"
+part = "how a registry is found"
+part_asks = [
+  "4-UM-a", "4-UM-b", "4-UM-c", "4-UM-d", "4-UM-e", "4-UM-f", "4-UM-g",
+  # The page's notes on implementing it: how long a cache keeps a record, to
+  # ask again before one ends, and what follows when one proves wrong.
+  "4-UM-h", "4-UM-i", "4-UM-j",
+]
+form = "the page \"Discovery\" of IS-04 v1.3, as NMOS has no form of its own: the numbers are ours, and \"should\" stands for its RECOMMENDED too"
+scope = [
+  "**Covers:** finding registries, and nothing else of NMOS: for a controller (`anyway-nmos-control`, `browse::Look` in `anyway-control-nmos-net`) and for a program's own Node (`browse::ToRegister` there). The rest of what Anyway Control does with NMOS has not been gone through row by row.",
+  "**Tried against:** a DNS server and registries of our own, on one machine, in network namespaces. No real site's DNS server, no registry of another maker, and not AMWA's `nmos-testing`.",
+  "**Not answered yet:** what the page notes on caches (4-UM-h to 4-UM-j): it is Anyway Base's `anyway-dns` that has them, and it has not been gone through for this.",
+  "**On macOS and Windows** finding registries was not tried.",
+]
+
+[[identification]]
+item = "Supplier"
+answer = "Anyway Audio"
+
+[[identification]]
+item = "Contact"
+answer = "https://github.com/Anyway-Audio/anyway-control/issues"
+
+[[identification]]
+item = "Implementation and version"
+answer = "Anyway Control 0.1.0-beta.12: `anyway-control-nmos`, `anyway-control-nmos-net` and the program `anyway-nmos-control`"
+
+[[identification]]
+item = "Protocol"
+answer = "AMWA IS-04 v1.3, Discovery"
+
+[[section]]
+clause = "IS-04 Discovery"
+title = "Unicast and multicast DNS-SD, for a controller and for one's own Node"
+
+[[section.statement]]
+id = "4-UM-a"
+level = "should"
+feature = "Both unicast and multicast DNS-SD are used as delivered"
+answer = "yes"
+evidence = ["ci-test:the_dns_server_is_asked_first_and_multicast_when_it_names_none in Multicast DNS on loopback"]
+note = "A program chooses for its own Node: `ToRegister` is given the DNS servers or not. Nodes are browsed for by multicast only, as IS-04 has it"
+
+[[section.statement]]
+id = "4-UM-b"
+level = "should"
+feature = "Where DNS servers and a search domain are configured, by hand or by DHCP, unicast is browsed first"
+answer = "yes"
+evidence = ["ci-test:the_dns_server_is_asked_first_and_multicast_when_it_names_none in Multicast DNS on loopback"]
+note = "The system's own, or `--dns-server` and `--dns-domain`. A name of a private network is not asked of a server on the internet"
+
+[[section.statement]]
+id = "4-UM-c"
+level = "should"
+feature = "Multicast is browsed when unicast gives nothing"
+answer = "yes"
+evidence = ["ci-test:the_dns_server_is_asked_first_and_multicast_when_it_names_none in Multicast DNS on loopback"]
+note = "As soon as the servers say that there is none, or after 2 s"
+
+[[section.statement]]
+id = "4-UM-d"
+level = "should"
+feature = "Multicast is not browsed when unicast found a registry, even one that does not respond"
+answer = "no"
+strict = "yes"
+evidence = ["ci-test:strictly_the_dns_servers_word_ends_the_search_and_priority_decides in Multicast DNS on loopback"]
+departures = ["nmos.dns-registry-first"]
+note = "Deliberate: multicast is browsed too while no registry that the DNS server names responds or can be used. A record that somebody forgot would otherwise leave a site without its registry"
+
+[[section.statement]]
+id = "4-UM-e"
+level = "should"
+feature = "What both find is one list, sorted by priority, without what cannot be used"
+answer = "partial"
+strict = "yes"
+evidence = [
+  "test:strictly_the_priority_alone_decides",
+  "test:of_two_at_one_address_the_better_word_counts",
+  "test:the_registries_to_register_with",
+]
+departures = ["nmos.dns-registry-first"]
+note = "One list; but as delivered those that the DNS server names come before all that announce themselves, whatever the priorities. Anyone in the room can announce a registry of priority 0"
+
+[[section.statement]]
+id = "4-UM-f"
+level = "should"
+feature = "The list is kept up to date"
+answer = "yes"
+evidence = [
+  "ci-test:a_registry_that_the_dns_server_names_no_more_goes in Multicast DNS on loopback",
+  "test:a_goodbye_takes_nothing_away_that_answers",
+]
+note = "A DNS server is asked again when its records end, not sooner than 30 s and not later than 5 min. A registry that responds stays, whatever is said of it"
+
+[[section.statement]]
+id = "4-UM-g"
+level = "information"
+feature = "On which network card"
+value = "what was heard on a card is called through that card, and while its link is there; of two at one address on two cards a person chooses, or a setting does (docs/design/nmos-way-to-a-device.md)"

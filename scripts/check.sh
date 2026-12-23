@@ -27,6 +27,7 @@ scripts/no-real-mdns.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p anyway-control-net --all-targets --all-features -- -D warnings
 cargo clippy -p anyway-control-web --all-targets --features wasm -- -D warnings
+cargo clippy -p anyway-control-web --all-targets --features secure -- -D warnings
 # anyway-control-discovery's network side (features net and server);
 # without them it is in the workspace runs above.
 cargo clippy -p anyway-control-discovery --all-targets --all-features -- -D warnings
@@ -54,7 +55,7 @@ done
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry; do
+for crate in anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry anyway-nmos-control; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks

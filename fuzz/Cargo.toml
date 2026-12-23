@@ -28,9 +28,10 @@ anyway-control-face = { path = "../crates/anyway-control-face", features = ["std
 anyway-control-discovery = { path = "../crates/anyway-control-discovery" }
 # `fuzzing`: the web listener's own head routing and connection handling,
 # which have no other public way in.
-anyway-control-net = { path = "../crates/anyway-control-net", features = ["web", "fuzzing"] }
+anyway-control-net = { path = "../crates/anyway-control-net", features = ["web", "fuzzing", "secure", "controller"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["is12", "registry"] }
+anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["controller", "is12", "registry"] }
 anyway-control-nmos-net = { path = "../crates/anyway-control-nmos-net" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "rt", "time", "macros", "test-util"] }
 
@@ -67,6 +68,13 @@ bench = false
 [[bin]]
 name = "web_head"
 path = "fuzz_targets/web_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secure_web"
+path = "fuzz_targets/secure_web.rs"
 test = false
 doc = false
 bench = false
@@ -144,6 +152,34 @@ bench = false
 [[bin]]
 name = "channel_map_device"
 path = "fuzz_targets/channel_map_device.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_link"
+path = "fuzz_targets/nmos_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_sources"
+path = "fuzz_targets/nmos_sources.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_announced"
+path = "fuzz_targets/nmos_announced.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_take"
+path = "fuzz_targets/nmos_take.rs"
 test = false
 doc = false
 bench = false

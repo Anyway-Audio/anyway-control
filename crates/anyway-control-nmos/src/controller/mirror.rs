@@ -123,7 +123,6 @@
 //! cleaned of control characters before they are given out.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::SocketAddr;
 use std::ops::Bound;
 use std::time::Duration;
 
@@ -131,6 +130,7 @@ use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+use super::link::At;
 pub use super::link::LinkFault;
 use super::link::{self, Link};
 use super::{clean, Kind};
@@ -338,7 +338,7 @@ pub struct Source {
     /// Its address: a literal, as found by discovery or given by a
     /// person. Every call goes there, and a WebSocket to the same
     /// address only.
-    pub addr: SocketAddr,
+    pub addr: At,
 }
 
 /// An HTTP call, numbered by the mirror.
@@ -376,7 +376,7 @@ pub enum Call {
         /// Its number.
         socket: SocketId,
         /// Where: the source's own IP address.
-        addr: SocketAddr,
+        addr: At,
         /// The request target.
         target: String,
         /// The most bytes of the first message: a larger one closes the
@@ -407,6 +407,17 @@ pub enum Failure {
     TooLarge,
     /// The answer was not HTTP, or was cut short.
     Unreadable,
+}
+
+impl core::fmt::Display for Failure {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Failure::NoConnection => "no connection",
+            Failure::Timeout => "timed out",
+            Failure::TooLarge => "the answer was too large",
+            Failure::Unreadable => "the answer could not be read",
+        })
+    }
 }
 
 /// The answer to an HTTP call.
@@ -713,6 +724,8 @@ pub struct Mirror {
     /// The generation each kind's entries are marked with now, and how
     /// many of its entries have been seen in it.
     generation: [u64; 6],
+    /// The generation of the last reading of each kind that was whole.
+    whole: [u64; 6],
     confirmed: [usize; 6],
     next_generation: u64,
     mode: Mode,
@@ -761,6 +774,10 @@ pub struct Mirror {
     /// When polling: a subscription being tried, when the next is, how
     /// long after this one, and when one last took the place of polling.
     probe: Option<CallId>,
+    /// The budget there was when something was last left out.
+    full_at: (usize, usize),
+    /// See `hold_sync`.
+    held_back: bool,
     probe_at: Option<Duration>,
     probe_wait: Duration,
     resubscribed: Option<Duration>,
@@ -1034,6 +1051,7 @@ impl Mirror {
             too_large: 0,
             malformed: 0,
             generation: [0; 6],
+            whole: [0; 6],
             confirmed: [0; 6],
             next_generation: 1,
             mode,
@@ -1063,6 +1081,8 @@ impl Mirror {
             as_of_full: None,
             grain_over: None,
             probe: None,
+            full_at: (0, 0),
+            held_back: false,
             probe_at: None,
             probe_wait: config.resubscribe_after,
             resubscribed: None,
@@ -1094,9 +1114,38 @@ impl Mirror {
     /// together, as their owner divides it. A share under what is held
     /// puts nothing out; the mirror takes nothing new until it is under
     /// it again.
+    ///
+    /// A subscribed mirror that had left something out and is given more
+    /// syncs again to take it, as after a removal.
     pub fn set_budget(&mut self, max_resources: usize, max_bytes: usize) {
+        // (An eighth more, or it would sync for ever little gains.)
+        let more = |new: usize, was: usize| new > was.saturating_add(was / 8);
+        if self.left_out > 0
+            && (more(max_resources, self.full_at.0) || more(max_bytes, self.full_at.1))
+        {
+            self.refill = true;
+        }
         self.config.max_resources = max_resources;
         self.config.max_bytes = max_bytes;
+    }
+
+    /// Its part of what all mirrors of a program share beside that.
+    pub(super) fn set_part(&mut self, pinned_bytes: usize, events: usize, poll_min: Duration) {
+        self.config.pinned_bytes = pinned_bytes;
+        self.config.max_events = events;
+        self.config.poll_min = poll_min;
+    }
+
+    /// While `hold`, no subscription is asked for: another mirror's
+    /// first Grain is on its way.
+    pub(super) fn hold_sync(&mut self, hold: bool) {
+        self.held_back = hold;
+    }
+
+    /// Whether a first Grain is on its way, or was asked for.
+    pub(super) fn is_opening(&self) -> bool {
+        let under_way = |s: &Sub| !matches!(s, Sub::Idle | Sub::Live(_));
+        self.subs.iter().any(under_way)
     }
 
     /// Whether what is held is what the source holds.
@@ -1311,6 +1360,47 @@ impl Mirror {
             .is_some_and(|e| e.seen == self.generation[i] && !e.outdated)
     }
 
+    /// Whether a resource held is what the source has, as far as it can be
+    /// known now: the mirror is live, and the last reading that was whole
+    /// had it (or it came since). Unlike
+    /// [`is_confirmed`](Self::is_confirmed) this stays so while a polled
+    /// source is being read once more.
+    pub fn is_current(&self, kind: Kind, id: Uuid) -> bool {
+        let i = kind.index();
+        self.freshness == Freshness::Live
+            && self.store[i]
+                .get(&id)
+                .is_some_and(|e| e.seen >= self.whole[i] && !e.outdated)
+    }
+
+    /// Puts out what is over these bounds, the kinds first that are only
+    /// looked at, and nothing that is pinned; it is counted as left out
+    /// ([`left_out`](Self::left_out)), and read again when there is room.
+    pub(super) fn cut(&mut self, max_bytes: usize, max_resources: usize) {
+        for kind in [
+            Kind::Flow,
+            Kind::Source,
+            Kind::Receiver,
+            Kind::Sender,
+            Kind::Device,
+            Kind::Node,
+        ] {
+            if self.memory <= max_bytes && self.count <= max_resources {
+                return;
+            }
+            let ids = self.store[kind.index()].keys().rev();
+            let ids = ids.filter(|id| self.pinned.binary_search(&(kind, **id)).is_err());
+            for id in ids.copied().collect::<Vec<Uuid>>() {
+                if self.memory <= max_bytes && self.count <= max_resources {
+                    return;
+                }
+                self.remove(kind, id);
+                self.left_out += 1;
+                self.full_at = (self.config.max_resources, self.config.max_bytes);
+            }
+        }
+    }
+
     /// The changes since this was last called.
     pub fn take_events(&mut self) -> Events {
         let overflowed = std::mem::take(&mut self.overflowed);
@@ -1411,6 +1501,7 @@ impl Mirror {
                 self.too_large += 1;
             } else {
                 self.left_out += 1;
+                self.full_at = (self.config.max_resources, self.config.max_bytes);
             }
             if pinned {
                 self.pinned_left_out += 1;
@@ -1509,6 +1600,7 @@ impl Mirror {
     /// loss it may be of a source that has just started, so it goes when
     /// the grace time ends.
     fn sweep(&mut self, kind: Kind, wait: bool) {
+        self.whole[kind.index()] = self.generation[kind.index()];
         let sweep = Sweep {
             kind,
             generation: self.generation[kind.index()],
@@ -1712,7 +1804,9 @@ impl Mirror {
     /// Whether a polled registry is to be asked for a subscription once
     /// it is live: when.
     fn next_probe(&self) -> Option<Duration> {
-        let polled = self.source.api == Api::Query && matches!(self.mode, Mode::Polled(_));
+        let polled = self.source.api == Api::Query
+            && matches!(self.mode, Mode::Polled(_))
+            && !self.held_back;
         (polled && self.probe.is_none() && self.freshness == Freshness::Live)
             .then_some(self.probe_at)?
     }
@@ -1780,6 +1874,8 @@ impl Mirror {
                     }
                 }
                 Mode::Polled(_) => match &self.walk {
+                    // (A walk waits for a read by ID that is out.)
+                    None if self.pin_call.is_some() => {}
                     None => {
                         sooner(self.next_full);
                         if self.asks_changes() {
@@ -1939,8 +2035,7 @@ impl Mirror {
     /// The kind to subscribe to next: one at a time, so that only one
     /// first Grain is ever in memory.
     fn next_subscription(&self) -> Option<usize> {
-        let under_way = |s: &Sub| !matches!(s, Sub::Idle | Sub::Live(_));
-        if self.subs.iter().any(under_way) {
+        if self.held_back || self.is_opening() {
             return None;
         }
         self.subs.iter().position(|s| *s == Sub::Idle)

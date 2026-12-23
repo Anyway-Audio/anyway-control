@@ -33,24 +33,27 @@
 //! A Receiver or Sender is in a Take once: the same one by two links (a
 //! device's Connection API at two versions) is refused.
 //!
-//! **Two things it does not check yet.** It goes by a device's address and
-//! does not ask who answers there: another device that has taken the
-//! address and has a Receiver of the same ID is changed in its place. And
-//! it does not stop when a *Receiver* has another label, or belongs to
-//! another device, than the person was shown (for a Sender it does). The
-//! next release asks before every change; [`Operation::new`] and
-//! [`Take::new`] will change for it. Until then, do not build the controls
-//! of a live system on this module.
+//! Before the first change to a device it asks who answers at its address,
+//! and nothing is sent when that is not the Node the registry names. And a
+//! change says which Receiver or Sender the person saw ([`Item::on`],
+//! [`connect::Target`](super::connect::Target)) and is not sent when that is
+//! another by now: what is held now is asked again while changes are still to
+//! go out ([`Now`]).
+//!
+//! **What it was tried with:** this repository's own Nodes, Anyway Route's
+//! engine and devices played by a program, honest and hostile ones. Not yet
+//! with a device of another maker: try it on yours before a show.
 
 use core::fmt;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 use super::connect::{
-    Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Shown, Side,
-    When, FILE_EVERY,
+    Call, CallId, Config, Control, IdentifiedBy, Item, Now, Operation, OperationFault, Outcome,
+    Reply, Side, When, FILE_EVERY,
 };
+use super::link::At;
 use crate::id::Uuid;
 
 /// One change of a [`Take`].
@@ -98,6 +101,16 @@ pub enum TakeFault {
     Operation(OperationFault),
 }
 
+impl fmt::Display for TakeFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TakeFault::TooManyDevices => write!(f, "more than {MAX_DEVICES} devices"),
+            TakeFault::Duplicate(id) => write!(f, "{id} is in it twice"),
+            TakeFault::Operation(fault) => fault.fmt(f),
+        }
+    }
+}
+
 /// What happened to one change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -106,7 +119,7 @@ pub struct Line {
     /// Which it is.
     pub side: Side,
     /// Its device's Connection API.
-    pub addr: SocketAddr,
+    pub addr: At,
     /// What happened.
     pub outcome: Outcome,
 }
@@ -126,6 +139,10 @@ pub struct Report {
     /// [`SHOW_AGE_AFTER`](super::connect::SHOW_AGE_AFTER) or more
     /// (`Duration::MAX`: it was never read whole).
     pub list_age: Option<Duration>,
+    /// The devices that could not be asked who they are, and were taken
+    /// for the right ones because they list the very Receiver or Sender
+    /// ([`IdentifiedBy::ListAlone`]).
+    pub by_list_alone: Vec<At>,
 }
 
 impl Report {
@@ -175,6 +192,12 @@ impl fmt::Display for Report {
                 write!(f, "\n{title}: {side} {} at {}: {}", l.id, l.addr, l.outcome)?;
             }
         }
+        for addr in &self.by_list_alone {
+            write!(
+                f,
+                "\nnote: {addr} has no Node API to say who it is; it lists what was asked for"
+            )?;
+        }
         Ok(())
     }
 }
@@ -201,14 +224,13 @@ impl Take {
     /// [`When::At`]: one time for all). `list_age`: how old the list
     /// was that the person decided on, as for
     /// [`Operation::decided_on`]; `None` when they decided on no list
-    /// (an undo). `is`: each Sender as it is held now, as for
-    /// [`Operation::new`].
+    /// (an undo). `is`: what is held now, as for [`Operation::new`].
     pub fn new(
         entries: Vec<Entry>,
         when: When,
         list_age: Option<Duration>,
         config: &Config,
-        is: &dyn Fn(Uuid) -> Option<Shown>,
+        is: &dyn Now,
     ) -> Result<Take, TakeFault> {
         let mut config = config.clone();
         let part = (KEPT_BYTES / entries.len().max(1)).max(4 << 10);
@@ -258,13 +280,30 @@ impl Take {
         })
     }
 
-    /// Compares every Sender not yet sent with what is so now, as
+    /// Compares every change not yet sent with what is so now, as
     /// [`Operation::compare`] does for each device. [`new`](Self::new)
-    /// does it once; call it again whenever the list changes.
-    pub fn compare(&mut self, is: &dyn Fn(Uuid) -> Option<Shown>) {
+    /// does it once; call it again when the list changes, for a change to
+    /// end as soon as that is known. What must hold when a request goes
+    /// out is [`poll_compared`](Self::poll_compared)'s.
+    pub fn compare(&mut self, is: &dyn Now) {
         for op in &mut self.operations {
             op.compare(is);
         }
+    }
+
+    /// Sends nothing more ([`Operation::stop_unsent`]): for a person who
+    /// changes their mind. What is out goes on; what is scheduled on its
+    /// device already is cancelled with what [`undo`](Self::undo) gives as
+    /// pending.
+    pub fn stop_unsent(&mut self) {
+        for op in &mut self.operations {
+            op.stop_unsent();
+        }
+    }
+
+    /// Whether a request to change is out, and not answered.
+    pub fn is_sending(&self) -> bool {
+        self.operations.iter().any(Operation::is_sending)
     }
 
     /// Puts the devices last that are known not to answer (a mirror of
@@ -279,7 +318,22 @@ impl Take {
 
     /// The next call to make, if any is due at `now`. Call it until it
     /// gives `None`.
+    ///
+    /// It compares nothing: for a caller that has called
+    /// [`compare`](Self::compare) since the list changed.
     pub fn poll(&mut self, now: Duration) -> Option<Call> {
+        self.next_call(now, None)
+    }
+
+    /// [`poll`](Self::poll), with a comparison of the changes of one
+    /// device right before its request goes out
+    /// ([`Operation::poll_compared`]): each is looked up once then, and not
+    /// before every call.
+    pub fn poll_compared(&mut self, now: Duration, is: &dyn Now) -> Option<Call> {
+        self.next_call(now, Some(is))
+    }
+
+    fn next_call(&mut self, now: Duration, is: Option<&dyn Now>) -> Option<Call> {
         let n = self.operations.len();
         let full = self.places(now) >= DEVICES_AT_ONCE;
         for step in 0..n {
@@ -288,7 +342,10 @@ impl Take {
             if full && !op.is_busy() {
                 continue;
             }
-            while let Some(call) = op.poll(now) {
+            while let Some(call) = match is {
+                Some(is) => op.poll_compared(now, is),
+                None => op.poll(now),
+            } {
                 if op.is_file(call.id) {
                     match self.files.read(now, self.turns[turn], &call) {
                         // It goes out.
@@ -333,7 +390,7 @@ impl Take {
     pub fn heard(&mut self, now: Duration, id: CallId) {
         let at = usize::try_from(id.0 / CALLS_EACH).unwrap_or(usize::MAX);
         if let Some(op) = self.operations.get_mut(at) {
-            op.heard(now);
+            op.heard(now, id);
         }
     }
 
@@ -391,6 +448,12 @@ impl Take {
             waiting: Vec::new(),
             done: Vec::new(),
             list_age: self.list_age,
+            by_list_alone: self
+                .operations
+                .iter()
+                .filter(|op| op.identified_by() == Some(IdentifiedBy::ListAlone))
+                .map(|op| op.control().addr)
+                .collect(),
         };
         for (at, id) in &self.order {
             let op = &self.operations[*at];
@@ -464,7 +527,7 @@ impl Take {
 /// file that many Receivers need is read once for all of them, and at most
 /// once in [`FILE_EVERY`].
 #[derive(Clone, Debug, Default)]
-struct Files(BTreeMap<(SocketAddr, String), File>);
+struct Files(BTreeMap<(At, String), File>);
 
 #[derive(Clone, Debug)]
 struct File {
