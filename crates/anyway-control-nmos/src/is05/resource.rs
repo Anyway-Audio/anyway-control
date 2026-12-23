@@ -15,7 +15,7 @@ use crate::tai::TaiTime;
 pub const SDP: &str = "application/sdp";
 
 /// How an activation is to happen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum ActivationMode {
     /// On receipt of the request.
     #[serde(rename = "activate_immediate")]
@@ -27,10 +27,12 @@ pub enum ActivationMode {
     #[serde(rename = "activate_scheduled_relative")]
     ScheduledRelative,
 }
+crate::serde_util::text_only!(ActivationMode { "activate_immediate" => Immediate, "activate_scheduled_absolute" => ScheduledAbsolute, "activate_scheduled_relative" => ScheduledRelative });
 
 /// `activation` in a `PATCH` (`activation-schema.json`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct Activation {
     /// The mode, or null: no activation, and a pending one is cancelled.
     /// Required.
@@ -41,6 +43,7 @@ pub struct Activation {
     #[serde(default)]
     pub requested_time: Option<TaiTime>,
 }
+crate::serde_util::object_only!(Activation);
 
 impl Activation {
     /// An immediate activation.
@@ -93,6 +96,7 @@ impl ActivationResponse {
 /// (`receiver-transport-file.json`): both keys, both strings or both null.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct TransportFile {
     /// The file's content.
     #[serde(deserialize_with = "crate::serde_util::required")]
@@ -101,6 +105,7 @@ pub struct TransportFile {
     #[serde(rename = "type", deserialize_with = "crate::serde_util::required")]
     pub kind: Option<String>,
 }
+crate::serde_util::object_only!(TransportFile);
 
 impl TransportFile {
     /// An SDP file.
@@ -138,6 +143,7 @@ pub struct SenderStaged {
 /// The body of a Sender's `PATCH /staged` (`sender-stage-schema.json`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct SenderPatch {
     /// Absent, null or a Receiver.
     #[serde(
@@ -156,6 +162,7 @@ pub struct SenderPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport_params: Option<Vec<SenderLeg>>,
 }
+crate::serde_util::object_only!(SenderPatch);
 
 /// A Receiver's staged or active parameters, less `activation`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,6 +181,7 @@ pub struct ReceiverStaged {
 /// The body of a Receiver's `PATCH /staged` (`receiver-stage-schema.json`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct ReceiverPatch {
     /// Absent, null or a Sender.
     #[serde(
@@ -195,9 +203,9 @@ pub struct ReceiverPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport_params: Option<Vec<ReceiverLeg>>,
 }
+crate::serde_util::object_only!(ReceiverPatch);
 
-/// Reads a `PATCH /staged` body: an object only (serde would also take an
-/// array for a struct), with the error as a 400.
+/// Reads a `PATCH /staged` body: an object only, with the error as a 400.
 fn read_patch<T: for<'de> Deserialize<'de>>(v: serde_json::Value) -> Result<T, NmosError> {
     if !v.is_object() {
         return Err(NmosError::bad_request(

@@ -9,6 +9,7 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Fixed** (`anyway-control-nmos`): an IS-05 or IS-08 body is read only in the form its schema has. A mode given as an object (`{"activate_immediate":null}`), and an object given as a list of its values, were taken as if they were right; they are answered 400. A program that counts or checks a request before handing it over could read it as something else than this crate did.
 - **Fixed** (`anyway-control-nmos`): what a registry refused for want of its parent (a Sender whose Device it had refused) is sent once it takes the parent. It stayed missing until it changed itself.
 - **Fixed** (`anyway-control-nmos`): a resource whose registration was on its way when its registry disappeared (from the list the program gives) is sent to the next one. One that still held the Node was never sent it.
 - **Added** (`anyway-control-nmos`, feature `controller`): before the first change to a device its Node API is asked who it is, and nothing is sent when that is not the Node the registry names; a device without one must list the very Receiver or Sender, and the result says so.

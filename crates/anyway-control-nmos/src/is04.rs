@@ -79,13 +79,14 @@ impl ResourceCore {
 
 /// `urn:x-nmos:format:audio`, the only format of this crate's Sources,
 /// Flows and Receivers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Format {
     /// `urn:x-nmos:format:audio`.
     #[default]
     #[serde(rename = "urn:x-nmos:format:audio")]
     Audio,
 }
+crate::serde_util::text_only!(Format { "urn:x-nmos:format:audio" => Audio });
 
 /// A rational number, as `grain_rate` and `sample_rate` are written. The
 /// denominator, 1 when absent, is kept absent when it was.
@@ -193,7 +194,7 @@ hex_pairs!(MacAddress, 6);
 hex_pairs!(ClockIdentity, 8);
 
 /// The protocol of a Node API endpoint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Protocol {
     /// Plain HTTP.
@@ -201,6 +202,7 @@ pub enum Protocol {
     /// HTTP over TLS (BCP-003-01).
     Https,
 }
+crate::serde_util::text_only!(Protocol { "http" => Http, "https" => Https });
 
 /// One way to reach the Node API (`api.endpoints`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

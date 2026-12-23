@@ -628,8 +628,8 @@ fn bulk_params_that_are_not_an_object_fail_only_their_element() {
     });
     let codes: Vec<u16> = out.iter().map(|r| r.code).collect();
     assert_eq!(codes, [400, 400, 200]);
-    // Serde alone would take [] for a struct: from_value does not.
-    assert!(serde_json::from_value::<SenderPatch>(json!([])).is_ok());
+    // Nor by the type itself, without from_value.
+    assert!(serde_json::from_value::<SenderPatch>(json!([])).is_err());
     assert_eq!(ReceiverPatch::from_json(b"[]").unwrap_err().code, 400);
     assert_eq!(ReceiverPatch::from_json(b"{").unwrap_err().code, 400);
     assert!(ReceiverPatch::from_json(b"{}").is_ok());

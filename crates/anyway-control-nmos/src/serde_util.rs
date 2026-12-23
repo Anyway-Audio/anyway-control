@@ -37,6 +37,66 @@ pub(crate) fn required<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'
     <Option<T> as serde::Deserialize>::deserialize(d)
 }
 
+/// `Deserialize` for a type that is one of some texts. Serde's own for such
+/// an enum also reads `{"name": null}`, which no NMOS schema has: a program
+/// that looks at a body for itself would take it for something else than
+/// this crate does.
+macro_rules! text_only {
+    ($t:ident { $($text:literal => $v:ident),+ }) => {
+        impl<'de> serde::Deserialize<'de> for $t {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct Visit;
+                impl serde::de::Visitor<'_> for Visit {
+                    type Value = $t;
+                    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                        f.write_str(concat!("one of", $(" \"", $text, "\""),+))
+                    }
+                    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<$t, E> {
+                        match v {
+                            $($text => Ok($t::$v),)+
+                            _ => Err(E::unknown_variant(v, &[$($text),+])),
+                        }
+                    }
+                }
+                d.deserialize_str(Visit)
+            }
+        }
+    };
+}
+pub(crate) use text_only;
+
+/// `Deserialize` (and `Serialize`) for a struct that is
+/// `#[serde(remote = "Self")]`: from an object only. Serde's own also reads
+/// a list of the fields' values in order, which no NMOS schema has.
+macro_rules! object_only {
+    ($t:ident) => {
+        impl serde::Serialize for $t {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                $t::serialize(self, s)
+            }
+        }
+        impl<'de> serde::Deserialize<'de> for $t {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct Visit;
+                impl<'de> serde::de::Visitor<'de> for Visit {
+                    type Value = $t;
+                    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                        f.write_str("an object")
+                    }
+                    fn visit_map<A: serde::de::MapAccess<'de>>(
+                        self,
+                        map: A,
+                    ) -> Result<$t, A::Error> {
+                        $t::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                    }
+                }
+                d.deserialize_map(Visit)
+            }
+        }
+    };
+}
+pub(crate) use object_only;
+
 /// The first `N` elements of a list: the others are passed over and
 /// never held.
 #[cfg(feature = "controller")]

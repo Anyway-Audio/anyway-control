@@ -119,7 +119,7 @@ impl<'de> Deserialize<'de> for PortOrAuto {
 }
 
 /// `fec_type`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum FecType {
     /// `XOR`.
     #[serde(rename = "XOR")]
@@ -128,9 +128,10 @@ pub enum FecType {
     #[serde(rename = "Reed-Solomon")]
     ReedSolomon,
 }
+crate::serde_util::text_only!(FecType { "XOR" => Xor, "Reed-Solomon" => ReedSolomon });
 
 /// `fec_mode` of a Receiver (`auto` allowed) or a Sender (not).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum FecMode {
     /// `auto` (Receivers only): the highest number of dimensions available.
     #[serde(rename = "auto")]
@@ -142,9 +143,11 @@ pub enum FecMode {
     #[serde(rename = "2D")]
     TwoD,
 }
+crate::serde_util::text_only!(FecMode { "auto" => Auto, "1D" => OneD, "2D" => TwoD });
 
 /// One leg of a Sender's RTP transport parameters.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct SenderLeg {
     /// The interface address it sends from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,9 +227,11 @@ pub struct SenderLeg {
     #[serde(flatten)]
     pub ext: BTreeMap<String, Value>,
 }
+crate::serde_util::object_only!(SenderLeg);
 
 /// One leg of a Receiver's RTP transport parameters.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct ReceiverLeg {
     /// The source filter (source-specific multicast) or the unicast
     /// source; null for any source. Absent, null or an address.
@@ -288,6 +293,7 @@ pub struct ReceiverLeg {
     #[serde(flatten)]
     pub ext: BTreeMap<String, Value>,
 }
+crate::serde_util::object_only!(ReceiverLeg);
 
 /// A leg of either side: what staging needs of it. Sealed: implemented
 /// by [`SenderLeg`] and [`ReceiverLeg`] only.
