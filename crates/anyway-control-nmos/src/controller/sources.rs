@@ -19,6 +19,8 @@
 //!    its place, never beside it. That is what AMWA IS-04 v1.3 asks of a
 //!    client ("Discovery - Registered Operation", "Query API: Client
 //!    Interaction Procedure", steps 3 and 4 and what follows them).
+//!    One that the network's DNS server names comes before those that
+//!    announce themselves ([`Found::by_dns`]).
 //!    [`Sources::reading`] says which it is, for a screen that offers to
 //!    use this one always: that names it.
 //! 3. **Nodes are read themselves** when no registry that was found
@@ -67,6 +69,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::net::{IpAddr, SocketAddr};
+
+use super::link::At;
 use std::time::Duration;
 
 use core::cmp::Reverse;
@@ -156,13 +160,23 @@ pub enum NotUsed {
     TooMany,
     /// A person named others: only those are used.
     OthersNamed,
+    /// The network's DNS server names it, at an address that is not one of
+    /// a private network: a person has to name it.
+    NotPrivate,
+    /// It was found before this computer was moved, or may have been, and
+    /// not again since: its address may be somebody else's here
+    /// ([`registries`](super::registries)).
+    AnotherNetwork,
+    /// Another one is at that address on another of this computer's network
+    /// cards, or the one in use is, and is away: a person has to choose.
+    OtherCard,
 }
 
 /// A registry that was found, or that a person named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Found {
-    /// Its Query API.
-    pub addr: SocketAddr,
+    /// Its Query API, and the way to it.
+    pub addr: At,
     /// Its priority: a lower number is better.
     pub priority: u32,
     /// Why it cannot be used, if the caller knows that already.
@@ -170,6 +184,11 @@ pub struct Found {
     /// A person named it: it is read whatever its priority, and no
     /// registry that is only found is.
     pub named: bool,
+    /// The network's own DNS server names it (DNS-SD over unicast DNS). It
+    /// is tried before any that only announces itself by multicast,
+    /// whatever their priorities (IS-04 v1.3 "Discovery"): somebody runs
+    /// that server, and anybody can announce.
+    pub by_dns: bool,
 }
 
 /// What a listed registry is to this program now.
@@ -241,8 +260,8 @@ impl core::fmt::Display for Doubt {
 pub struct Copied<'a> {
     /// The resource.
     pub entry: &'a Entry,
-    /// Where its source was reached.
-    pub from: SocketAddr,
+    /// Where its source was reached, and which way.
+    pub from: At,
     /// Why nothing may be taken there.
     pub doubt: Option<Doubt>,
 }
@@ -254,7 +273,7 @@ pub trait Holds {
 
     /// The copy that the source at `from` holds: what goes with a
     /// resource of that source (a Sender's Device).
-    fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry>;
+    fn find_at(&self, from: At, kind: Kind, id: Uuid) -> Option<&Entry>;
 }
 
 impl Holds for Mirror {
@@ -266,7 +285,7 @@ impl Holds for Mirror {
         })
     }
 
-    fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry> {
+    fn find_at(&self, from: At, kind: Kind, id: Uuid) -> Option<&Entry> {
         self.get(kind, id).filter(|_| self.source().addr == from)
     }
 }
@@ -280,7 +299,7 @@ impl Holds for Sources {
         })
     }
 
-    fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry> {
+    fn find_at(&self, from: At, kind: Kind, id: Uuid) -> Option<&Entry> {
         let past = self.past.iter().map(|p| &p.mirror);
         self.shown()
             .map(|r| &r.mirror)
@@ -317,7 +336,7 @@ struct Said {
 type DevicesRead = BTreeMap<(Where, Uuid), Option<DeviceSaid>>;
 
 /// A source, in an order: whether it is a Node, and its address.
-type Where = (bool, SocketAddr);
+type Where = (bool, At);
 
 impl DeviceSaid {
     fn read(entry: &Entry) -> DeviceSaid {
@@ -491,14 +510,14 @@ pub struct Sources {
     found: Vec<Found>,
     registries: Vec<Found>,
     registries_left_out: usize,
-    nodes: Vec<SocketAddr>,
+    nodes: Vec<At>,
     nodes_left_out: usize,
     /// The sources read, by a number that is never used again.
     readers: BTreeMap<u64, Reader>,
     next_reader: u64,
     turn: u64,
     /// Of the registries found, when each was last given up.
-    given_up: BTreeMap<SocketAddr, Duration>,
+    given_up: BTreeMap<At, Duration>,
     /// What the registry that was found before this one held. Nothing is
     /// asked of it any more.
     past: Vec<Past>,
@@ -559,8 +578,13 @@ impl Sources {
     }
 
     /// (One that is both named and found is named.)
-    fn order(f: &Found) -> (bool, bool, u32) {
-        (!f.named, Self::barred(f).is_some(), f.priority)
+    fn order(f: &Found) -> (bool, bool, (bool, u32)) {
+        (!f.named, Self::barred(f).is_some(), Self::rank(f))
+    }
+
+    /// Which of two that are not tried yet comes first.
+    fn rank(f: &Found) -> (bool, u32) {
+        (!f.by_dns, f.priority)
     }
 
     /// Which of those found are listed: named ones; the one that is read,
@@ -577,7 +601,7 @@ impl Sources {
             let usable = Self::barred(f).is_none();
             let read = usable && self.is_read(f.addr);
             let tried = self.given_up.get(&f.addr).copied();
-            (!f.named, !read, !usable, tried, f.priority)
+            (!f.named, !read, !usable, tried, Self::rank(f))
         });
         self.registries_left_out = all.len().saturating_sub(MAX_REGISTRIES);
         self.registries.clone_from(&all);
@@ -589,10 +613,9 @@ impl Sources {
     }
 
     /// The Nodes that announce themselves now: the first [`MAX_NODES`].
-    pub fn set_nodes(&mut self, now: Duration, found: &[SocketAddr]) {
+    pub fn set_nodes(&mut self, now: Duration, found: &[At]) {
         let mut seen = BTreeSet::new();
-        let one_each: Vec<SocketAddr> =
-            found.iter().filter(|a| seen.insert(**a)).copied().collect();
+        let one_each: Vec<At> = found.iter().filter(|a| seen.insert(**a)).copied().collect();
         self.nodes_left_out = one_each.len().saturating_sub(MAX_NODES);
         self.nodes = one_each;
         self.nodes.truncate(MAX_NODES);
@@ -636,20 +659,21 @@ impl Sources {
             .map(|(f, _)| f)
     }
 
-    /// Others that were found with the priority of the one that is read:
+    /// Others that were found in the same way as the one that is read, with
+    /// its priority:
     /// the devices may be split between them, since Nodes choose among
     /// equals at random. For one warning.
-    pub fn others_like_it(&self) -> Vec<SocketAddr> {
+    pub fn others_like_it(&self) -> Vec<At> {
         let Some(reading) = self.reading() else {
             return Vec::new();
         };
         self.registries()
-            .filter(|(f, s)| *s == Standing::StandingBy && f.priority == reading.priority)
+            .filter(|(f, s)| *s == Standing::StandingBy && Self::rank(f) == Self::rank(&reading))
             .map(|(f, _)| f.addr)
             .collect()
     }
 
-    fn is_read(&self, addr: SocketAddr) -> bool {
+    fn is_read(&self, addr: At) -> bool {
         self.reader_of(Source {
             api: Api::Query,
             addr,
@@ -659,7 +683,7 @@ impl Sources {
 
     /// The registry that was found and is tried now: it has not been live
     /// yet, and nothing of it is in the list.
-    pub fn trying(&self) -> Option<SocketAddr> {
+    pub fn trying(&self) -> Option<At> {
         let mut readers = self.readers.values();
         let r = readers.find(|r| !r.shown)?;
         Some(r.mirror.source().addr)
@@ -779,8 +803,8 @@ impl Sources {
                 .filter(|(other, _)| other.is_node() == r.is_node())
                 .find(|(other, e)| own.differs(&Said::read(&other.mirror, kind, e, devices)))
                 .map(|(other, _)| Conflict {
-                    shown: r.mirror.source().addr,
-                    other: other.mirror.source().addr,
+                    shown: r.mirror.source().addr.addr,
+                    other: other.mirror.source().addr.addr,
                 });
         }
         Some(Seen {
@@ -961,7 +985,7 @@ impl Sources {
 
     /// The one registry to read of those that were found: the one that is
     /// read, for as long as it answers or there is no other.
-    fn one_found(&self, now: Duration) -> Option<SocketAddr> {
+    fn one_found(&self, now: Duration) -> Option<At> {
         let usable = || {
             self.registries
                 .iter()
@@ -987,21 +1011,21 @@ impl Sources {
         }
         // The next: one that was not given up, or was longest ago; the
         // best priority; and by chance among equals.
-        let chance = |addr: &SocketAddr| {
+        let chance = |addr: &At| {
             use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
             BuildHasherDefault::<DefaultHasher>::default().hash_one((self.seed, addr))
         };
         let current = read.map(|(addr, _)| addr);
         usable()
             .filter(|f| Some(f.addr) != current)
-            .min_by_key(|f| (self.given_up.get(&f.addr), f.priority, chance(&f.addr)))
+            .min_by_key(|f| (self.given_up.get(&f.addr), Self::rank(f), chance(&f.addr)))
             .map(|f| f.addr)
             .or(current)
     }
 
     /// What is to be read now.
     fn wanted(&self, now: Duration) -> Vec<Source> {
-        let query = |addr: SocketAddr| Source {
+        let query = |addr: At| Source {
             api: Api::Query,
             addr,
         };
@@ -1491,8 +1515,8 @@ impl Sources {
         })
     }
 
-    /// The address a call is to be made to: that of its source.
-    pub fn addr_of(&self, id: CallId) -> Option<SocketAddr> {
+    /// The address a call is to be made to, and the way: its source's.
+    pub fn addr_of(&self, id: CallId) -> Option<At> {
         let (key, _) = self.calls.get(&id)?;
         self.readers.get(key).map(|r| r.mirror.source().addr)
     }

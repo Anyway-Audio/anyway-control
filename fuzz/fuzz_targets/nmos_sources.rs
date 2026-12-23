@@ -12,7 +12,7 @@
 mod script;
 
 use std::collections::BTreeSet;
-use std::net::SocketAddr;
+use anyway_control_nmos::controller::link::At;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -26,8 +26,8 @@ use libfuzzer_sys::fuzz_target;
 use script::Script;
 use serde_json::{json, Value};
 
-fn at(n: usize) -> SocketAddr {
-    SocketAddr::from(([192, 0, 2, n as u8 + 1], 80))
+fn at(n: usize) -> At {
+    std::net::SocketAddr::from(([192, 0, 2, n as u8 + 1], 80)).into()
 }
 
 fn id(n: usize) -> Uuid {
@@ -219,6 +219,7 @@ fuzz_target!(|data: &[u8]| {
                         priority: if how & 1 != 0 { n as u32 } else { 10 },
                         not_used: (how & 2 != 0 && n == 1).then_some(NotUsed::SignIn),
                         named: how & 12 == 12 && n < 3,
+                        by_dns: how & 16 != 0,
                     })
                     .collect();
                 w.named = found.iter().any(|f| f.named);
@@ -227,7 +228,7 @@ fuzz_target!(|data: &[u8]| {
             8 => {
                 let some = script.byte();
                 let some = (0..6).filter(|n| some & (1 << n) != 0);
-                let nodes: Vec<SocketAddr> = some.map(|n| at(n + 6)).collect();
+                let nodes: Vec<At> = some.map(|n| at(n + 6)).collect();
                 w.s.set_nodes(w.now, &nodes);
                 if some_pinned(&mut script) {
                     w.s.set_pinned(&[(Kind::Node, id(1)), (Kind::Device, id(2))]);

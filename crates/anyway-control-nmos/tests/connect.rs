@@ -8,8 +8,9 @@
 
 mod support;
 
+use anyway_control_nmos::controller::link::At;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use anyway_control_nmos::api::{
@@ -163,7 +164,7 @@ impl Face for TestFace {
 struct Node {
     api: Api,
     face: TestFace,
-    addr: SocketAddr,
+    addr: At,
     receivers: Vec<Uuid>,
     /// It answers nothing.
     silent: bool,
@@ -206,7 +207,7 @@ thread_local! {
     };
 }
 
-fn host_addr() -> SocketAddr {
+fn host_addr() -> At {
     "192.0.2.99:8080".parse().unwrap()
 }
 
@@ -1919,7 +1920,7 @@ fn a_control_link_is_checked_and_never_called_on_sight() {
         &all,
     )
     .unwrap();
-    assert_eq!(c.addr, "192.0.2.10:3".parse().unwrap());
+    assert_eq!(c.addr, "192.0.2.10:3".parse::<At>().unwrap());
     assert_eq!(c.base(), "/x-nmos/connection/v1.2/");
     let c = control_of(
         &dev(json!([ctl(
@@ -2693,7 +2694,7 @@ struct Hall {
     /// When the Sender's file was asked for.
     files: Vec<Duration>,
     /// Whoever serves files here says nothing.
-    no_files_at: Option<SocketAddr>,
+    no_files_at: Option<At>,
     /// What is compared before each request.
     is: Option<std::rc::Rc<dyn Now>>,
 }
@@ -2706,7 +2707,7 @@ fn not_too_often(files: &[Duration]) {
 }
 
 impl Hall {
-    fn addr(n: usize) -> SocketAddr {
+    fn addr(n: usize) -> At {
         format!("10.0.{}.{}:80", n / 250, n % 250 + 1)
             .parse()
             .unwrap()
@@ -2755,8 +2756,7 @@ impl Hall {
         due: Option<Duration>,
         takes: &dyn Fn(usize) -> Option<Duration>,
     ) -> Duration {
-        let numbers: BTreeMap<SocketAddr, usize> =
-            (0..self.count).map(|n| (Hall::addr(n), n)).collect();
+        let numbers: BTreeMap<At, usize> = (0..self.count).map(|n| (Hall::addr(n), n)).collect();
         let mut out: Vec<(Duration, Call, bool)> = Vec::new();
         for _ in 0..100_000 {
             while let Some(call) = match &self.is {
@@ -2994,7 +2994,7 @@ fn slow_device(
     let mut on: BTreeMap<String, Value> = BTreeMap::new();
     let mut asked: BTreeMap<String, Duration> = BTreeMap::new();
     let mut oldest = Duration::ZERO;
-    let mut files: BTreeMap<SocketAddr, Vec<Duration>> = BTreeMap::new();
+    let mut files: BTreeMap<At, Vec<Duration>> = BTreeMap::new();
     let own = control_addr();
     let mut out: Vec<(Duration, Call)> = Vec::new();
     while !o.is_done() && now < start + secs(600) {
@@ -3082,7 +3082,7 @@ fn slow_device(
     )
 }
 
-fn control_addr() -> SocketAddr {
+fn control_addr() -> At {
     node().addr
 }
 
@@ -3825,7 +3825,7 @@ fn undo_puts_back_what_was_there_right_before_our_change() {
     let mut o = op(&n, vec![connect(n.receivers[1])], When::Now);
     let mut now = secs(10);
     let mut calls = 0;
-    let mut free: BTreeMap<SocketAddr, Duration> = BTreeMap::new();
+    let mut free: BTreeMap<At, Duration> = BTreeMap::new();
     let mut out: Vec<(Duration, Call)> = Vec::new();
     while !o.is_done() && calls < 100 {
         while let Some(call) = o.poll(now) {

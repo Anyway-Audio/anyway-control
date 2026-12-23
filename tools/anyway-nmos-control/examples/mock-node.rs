@@ -15,11 +15,12 @@
 mod mock;
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use anyway_control_nmos_net::controller::browse::NODE_TYPE;
+use anyway_control_nmos_net::controller::browse::{self, Door, ToRegister, NODE_TYPE};
 use anyway_control_nmos_net::controller::client::Network;
-use anyway_dns::driver::{InterfaceChoice, Mdns, MdnsConfig};
+use anyway_control_nmos_net::peer::{PeerFilter, Prefix};
+use anyway_dns::driver::{DnsBrowseConfig, InterfaceChoice, Mdns, MdnsConfig};
 use anyway_dns::responder::ServiceSpec;
 use anyway_dns::sd::ServiceType;
 use anyway_dns::Txt;
@@ -44,9 +45,20 @@ struct Args {
     /// Taken off, it goes on showing the file and the group it had.
     #[arg(long)]
     sticky: bool,
+    /// Answer callers in this prefix too, beyond the local subnets.
+    #[arg(long, value_name = "PREFIX")]
+    allow: Vec<Prefix>,
     /// Register with the Registration API there.
     #[arg(long, value_name = "ADDRESS:PORT")]
     register: Option<SocketAddr>,
+    /// Register with a registry that is found, through this computer's DNS
+    /// servers and by multicast DNS.
+    #[arg(long, conflicts_with = "register")]
+    find_registry: bool,
+    /// Of registries at one address on two network cards the one on this card
+    /// (its name, or its own address), and none that is found on another.
+    #[arg(long, value_name = "CARD", requires = "find_registry")]
+    card: Option<String>,
     /// Announce it by multicast DNS.
     #[arg(long)]
     announce: bool,
@@ -64,6 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sender: args.sender,
             refuses: args.refuses,
             sticky: args.sticky,
+            allow: args.allow.clone(),
         },
     );
     if let Some(registry) = args.register {
@@ -71,6 +84,67 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_loopback()
             .with_own_addresses();
         node.register(registry, Arc::new(Network::new(client)));
+    }
+    let mut _found = None;
+    if args.find_registry {
+        // As a program does it that shows its own Node: the client asks the
+        // door before each connection.
+        let door = Door::default();
+        let filter = PeerFilter::default();
+        let may = {
+            let door = door.clone();
+            move |to: SocketAddr| {
+                let by_filter = || !to.ip().is_loopback() && filter.admits(to.ip());
+                by_filter() || door.is_named_by_dns(to.ip())
+            }
+        };
+        let live: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
+        let mdns = Mdns::start(browse::config())?;
+        let to = ToRegister::start(
+            &mdns,
+            Some(DnsBrowseConfig::default().into()),
+            &door,
+            Arc::new(|_| true),
+            {
+                let live = Arc::clone(&live);
+                move |addr| *live.lock().unwrap() == Some(addr)
+            },
+            u64::from(std::process::id()),
+        )?;
+        to.set_card(args.card.as_deref());
+        let ways = Arc::new(move |to| door.way(to));
+        let net = Arc::new(Network::new(Client::new(may)).with_ways(ways));
+        node.register_with(to.list(), net, live);
+        let to = Arc::new(to);
+        let shown = Arc::clone(&to);
+        std::thread::spawn(move || {
+            // What a screen would show, when it changes.
+            let (mut before, mut asks, mut one) = (Vec::new(), Vec::new(), Vec::new());
+            loop {
+                // (Nobody sits here: which one is said by --card.)
+                let now: Vec<_> = (shown.choices().into_iter())
+                    .map(|c| (c.addr, c.away.map(|(card, _)| card), c.there))
+                    .collect();
+                if now != asks {
+                    println!("not registered where there is more than one: {now:?}");
+                    asks = now;
+                }
+                let now = shown.taken_for_one();
+                if now != one {
+                    println!("heard on several cards and taken for one: {now:?}");
+                    one = now;
+                }
+                let now: Vec<_> = (shown.listed().into_iter())
+                    .map(|l| (l.registry.addr.addr, l.registry.not_used, l.way))
+                    .collect();
+                if now != before {
+                    println!("registries: {now:?}");
+                    before = now;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        });
+        _found = Some((to, mdns));
     }
     let mut _announced = None;
     if args.announce {

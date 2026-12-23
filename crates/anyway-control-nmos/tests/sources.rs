@@ -5,8 +5,8 @@
 //! registries that hold Nodes, go away and come back, and Nodes that
 //! answer for themselves.
 
+use anyway_control_nmos::controller::link::At;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::connect::{
@@ -40,7 +40,7 @@ fn mic(n: u32) -> Value {
     json!({"id": id(n), "version": "1:0", "label": "Mic"})
 }
 
-fn reg(n: u8) -> SocketAddr {
+fn reg(n: u8) -> At {
     format!("192.0.2.{n}:8010").parse().unwrap()
 }
 
@@ -50,6 +50,7 @@ fn found(n: u8, priority: u32) -> Found {
         priority,
         not_used: None,
         named: false,
+        by_dns: false,
     }
 }
 
@@ -75,11 +76,11 @@ struct Host {
 struct Net {
     s: Sources,
     now: Duration,
-    hosts: BTreeMap<SocketAddr, Host>,
+    hosts: BTreeMap<At, Host>,
     /// The sockets open, and what kind each is for.
-    sockets: BTreeMap<SocketId, (SocketAddr, usize)>,
+    sockets: BTreeMap<SocketId, (At, usize)>,
     /// The kinds subscribed to at a registry, in order.
-    asked: BTreeMap<SocketAddr, usize>,
+    asked: BTreeMap<At, usize>,
     /// What the changes given out add up to.
     told: BTreeSet<(Kind, Uuid)>,
     requests: usize,
@@ -106,11 +107,11 @@ impl Net {
         }
     }
 
-    fn host(&mut self, addr: SocketAddr) -> &mut Host {
+    fn host(&mut self, addr: At) -> &mut Host {
         self.hosts.entry(addr).or_default()
     }
 
-    fn grain(items: &[(u32, Option<u32>)], of: SocketAddr) -> String {
+    fn grain(items: &[(u32, Option<u32>)], of: At) -> String {
         let data: Vec<Value> = items
             .iter()
             .map(|(n, v)| match v {
@@ -122,7 +123,7 @@ impl Net {
     }
 
     /// Registers a Node, or changes it, or takes it off.
-    fn put(&mut self, at: SocketAddr, n: u32, v: Option<u32>) {
+    fn put(&mut self, at: At, n: u32, v: Option<u32>) {
         let host = self.host(at);
         match v {
             Some(v) => host.holds.insert(n, v),
@@ -139,7 +140,7 @@ impl Net {
     }
 
     /// Registers something that is no Node, or takes it off.
-    fn put_more(&mut self, at: SocketAddr, kind: Kind, id: Uuid, v: Option<Value>) {
+    fn put_more(&mut self, at: At, kind: Kind, id: Uuid, v: Option<Value>) {
         let place = Kind::ALL.iter().position(|k| *k == kind).unwrap();
         let more = &mut self.host(at).more;
         let item = match v {
@@ -160,7 +161,7 @@ impl Net {
     }
 
     /// A Device of Node `n` at `host`, with one Sender, `d + 1`.
-    fn put_device(&mut self, at: SocketAddr, n: u32, d: u32, host: &str, version: u32) {
+    fn put_device(&mut self, at: At, n: u32, d: u32, host: &str, version: u32) {
         let device = json!({"id": id(d), "version": format!("{version}:0"), "label": "Stagebox",
             "node_id": id(n), "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
                 "href": format!("http://{host}/x-nmos/connection/v1.1/")}]});
@@ -170,7 +171,7 @@ impl Net {
         self.put_more(at, Kind::Sender, id(d + 1), Some(sender));
     }
 
-    fn down(&mut self, at: SocketAddr, down: bool) {
+    fn down(&mut self, at: At, down: bool) {
         self.host(at).down = down;
         if down {
             let of: Vec<SocketId> = self
@@ -338,7 +339,7 @@ impl Net {
 const LIVE: Standing = Standing::Read(Freshness::Live);
 
 /// The devices of one half of a site: Node `n`, Device `d`, Sender `d + 1`.
-fn half(n: &mut Net, at: SocketAddr, node: u32, d: u32) {
+fn half(n: &mut Net, at: At, node: u32, d: u32) {
     n.put(at, node, Some(1));
     n.put_device(at, node, d, &format!("192.0.2.{}", 50 + node), 1);
 }
@@ -528,7 +529,7 @@ fn a_registry_that_never_answers_takes_no_node_away() {
     n.put(reg(1), 7, Some(1));
     n.put(reg(1), 6, Some(2));
     n.down(reg(1), false);
-    while n.s.standing(reg(1)) != Some(LIVE) {
+    while n.s.standing(reg(1).addr) != Some(LIVE) {
         n.pass(1);
     }
     n.pass(8);
@@ -570,7 +571,7 @@ fn a_registry_that_never_answers_takes_no_node_away() {
     assert_eq!(of(&n), beside);
     // It is back, and must prove itself again: the Nodes answer.
     n.down(reg(1), false);
-    while n.s.standing(reg(1)) != Some(LIVE) {
+    while n.s.standing(reg(1).addr) != Some(LIVE) {
         n.pass(1);
     }
     n.pass(7);
@@ -594,7 +595,7 @@ fn a_registry_that_answers_now_and_then_leaves_no_node_unsure() {
     for good_before in [false, true] {
         let mut n = Net::new(Config::default());
         n.nodes = true;
-        let nodes: Vec<SocketAddr> = (50..60).map(reg).collect();
+        let nodes: Vec<At> = (50..60).map(reg).collect();
         for (k, at) in nodes.iter().enumerate() {
             n.put(*at, k as u32, Some(1));
             n.put(reg(1), k as u32, Some(1));
@@ -609,7 +610,7 @@ fn a_registry_that_answers_now_and_then_leaves_no_node_unsure() {
             // (Up until it is seen to be live, or this would only be one
             // that is out.)
             n.down(reg(1), false);
-            while n.s.standing(reg(1)) != Some(LIVE) {
+            while n.s.standing(reg(1).addr) != Some(LIVE) {
                 n.pass(1);
             }
             n.pass(1);
@@ -655,7 +656,7 @@ fn one_that_is_live_at_last_is_not_left_for_another() {
     n.s.set_registries(n.now, &[found(1, 10)]);
     n.pass(100);
     n.down(reg(1), false);
-    while n.s.standing(reg(1)) != Some(LIVE) {
+    while n.s.standing(reg(1).addr) != Some(LIVE) {
         n.pass(1);
     }
     n.s.set_registries(n.now, &[found(1, 10), found(2, 0)]);
@@ -733,7 +734,7 @@ fn dead_registries_do_not_keep_the_right_one_out() {
         // changed.
         n.s.set_registries(n.now, &all);
         let from = n.now;
-        while n.s.standing(reg(200)) != Some(LIVE) {
+        while n.s.standing(reg(200).addr) != Some(LIVE) {
             n.pass(1);
             // (Each is tried for ten seconds, or a little less.)
             assert!(n.now < from + secs(u64::from(dead) * 10), "{dead}: never");
@@ -830,8 +831,8 @@ fn two_halves_of_a_site_are_read_side_by_side() {
 fn two_named_registries_that_differ_are_in_conflict_until_they_agree() {
     let conflict = |a, b| {
         Err(Doubt::Conflict(Conflict {
-            shown: reg(a),
-            other: reg(b),
+            shown: reg(a).addr,
+            other: reg(b).addr,
         }))
     };
     let setup = || {
@@ -997,12 +998,12 @@ fn nothing_is_taken_from_a_sender_in_doubt() {
 fn a_thousand_nodes_are_read_themselves_when_there_is_no_registry() {
     let mut n = Net::new(Config::default());
     n.nodes = true;
-    let at = |k: usize| -> SocketAddr {
+    let at = |k: usize| -> At {
         format!("10.1.{}.{}:80", k / 250, k % 250 + 1)
             .parse()
             .unwrap()
     };
-    let all: Vec<SocketAddr> = (0..MAX_NODES + 5).map(at).collect();
+    let all: Vec<At> = (0..MAX_NODES + 5).map(at).collect();
     for (k, addr) in all.iter().enumerate() {
         n.host(*addr).holds.insert(k as u32, 1);
     }
@@ -1090,7 +1091,7 @@ fn one_first_grain_and_sixteen_calls_are_under_way_at_most() {
     assert_ne!(s.addr_of(id), Some(addr));
 
     let mut s = Sources::new(Config::default(), Limits::default(), 9);
-    let nodes: Vec<SocketAddr> = (1..=40).map(reg).collect();
+    let nodes: Vec<At> = (1..=40).map(reg).collect();
     s.set_nodes(secs(1), &nodes);
     let mut out = Vec::new();
     while let Some(Call::Http { id, limit, .. }) = s.poll(secs(1)) {
@@ -1159,7 +1160,7 @@ fn sixteen_announced_first_do_not_hide_the_right_one() {
     n.put(reg(1), 1, Some(1));
     n.s.set_registries(n.now, &many);
     n.pass(1);
-    let first: Vec<SocketAddr> = n.s.registries().map(|(f, _)| f.addr).take(2).collect();
+    let first: Vec<At> = n.s.registries().map(|(f, _)| f.addr).take(2).collect();
     assert_eq!(
         (first, n.s.not_listed().0),
         (vec![reg(1), reg(2)], 22 - MAX_REGISTRIES)
@@ -1250,7 +1251,7 @@ fn the_bound_holds_whoever_comes_and_no_node_loses_by_it() {
     assert!(n.s.trying().is_some());
     assert_eq!(count(&n, 1), 399, "what the Node leaves");
     // More Nodes come: each whole, and the one on trial yields.
-    let nodes: Vec<SocketAddr> = (50..70).map(reg).collect();
+    let nodes: Vec<At> = (50..70).map(reg).collect();
     for k in 51..70 {
         node(&mut n, k);
     }
@@ -1297,7 +1298,7 @@ fn a_large_node_keeps_what_it_has_when_more_are_announced() {
         all.find(|m| m.source().addr == reg(1)).unwrap().len()
     };
     assert_eq!(held(&n), 81);
-    let many: Vec<SocketAddr> = (1..=200).map(reg).collect();
+    let many: Vec<At> = (1..=200).map(reg).collect();
     for k in 2..=200u8 {
         n.put(reg(k), u32::from(k), Some(1));
     }
@@ -1374,7 +1375,7 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
                 }
                 1 => {
                     let some = own.iter().filter(|_| below(4) > 0);
-                    let some: Vec<SocketAddr> = some.copied().collect();
+                    let some: Vec<At> = some.copied().collect();
                     n.s.set_nodes(n.now, &some);
                 }
                 2 => {
@@ -1395,7 +1396,7 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
         n.s.set_nodes(n.now, &own);
         n.pass(400);
         // What the one that is read holds, or what both that are named.
-        let read: Vec<SocketAddr> = n.s.mirrors().map(|m| m.source().addr).collect();
+        let read: Vec<At> = n.s.mirrors().map(|m| m.source().addr).collect();
         assert_eq!(read.len(), if n.named { 2 } else { 1 }, "seed {seed}");
         let want: BTreeSet<Uuid> = read
             .iter()
@@ -1414,4 +1415,49 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
 
 fn all(_: std::net::IpAddr) -> bool {
     true
+}
+
+#[test]
+fn one_that_the_dns_server_names_is_tried_before_all_that_announce_themselves() {
+    let by_dns = |n: u8, priority: u32| Found {
+        by_dns: true,
+        ..found(n, priority)
+    };
+    let mut n = Net::new(Config::default());
+    for k in [1, 2, 7] {
+        n.put(reg(k), u32::from(k), Some(1));
+    }
+    let dns = by_dns(7, 90);
+    n.s.set_registries(n.now, &[found(1, 0), dns, found(2, 1)]);
+    n.pass(3);
+    assert_eq!(
+        (n.s.reading(), n.labels()),
+        (Some(dns), vec!["node 7 at 1".into()])
+    );
+    // (Not even one of the same priority is like it.)
+    n.s.set_registries(n.now, &[found(1, 90), dns]);
+    assert!(n.s.others_like_it().is_empty());
+    n.s.set_registries(n.now, &[found(1, 90), dns, by_dns(8, 90)]);
+    assert_eq!(n.s.others_like_it(), [reg(8)]);
+    // At one address by both ways: the server's word counts.
+    n.s.set_registries(n.now, &[found(7, 1), dns, found(1, 0)]);
+    assert_eq!(n.s.reading(), Some(dns));
+
+    // It is out: one that announces itself takes its place, and stays as
+    // long as it answers.
+    n.down(reg(7), true);
+    n.pass(60);
+    assert_eq!(n.s.reading(), Some(found(1, 0)));
+    n.down(reg(7), false);
+    n.pass(60);
+    assert_eq!(n.s.reading(), Some(found(1, 0)));
+    // It stands by, and is not used for development, nor beside a named one.
+    n.s.set_registries(n.now, &[by_dns(7, 100), found(1, 0)]);
+    let development = Standing::NotUsed(NotUsed::Development);
+    assert_eq!(n.s.standing(reg(7).addr), Some(development));
+    n.s.set_registries(n.now, &[dns, named(2)]);
+    assert_eq!(
+        n.s.standing(reg(7).addr),
+        Some(Standing::NotUsed(NotUsed::OthersNamed))
+    );
 }

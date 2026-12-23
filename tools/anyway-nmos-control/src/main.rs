@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+mod interrupt;
 mod journal;
 mod session;
 
@@ -14,7 +15,9 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyway_conformance::{id, resolve, DepartureSet, Product, Resolved, Setting, Source, Spec};
 use anyway_control_nmos_net::peer::Prefix;
+use anyway_dns::Name;
 use clap::Parser;
 use tokio::sync::watch;
 
@@ -29,18 +32,43 @@ use session::Session;
 #[command(version, after_help = session::HELP)]
 pub struct Args {
     /// Read this registry (its Query API) and no other. Repeatable: a site
-    /// with several names them all. Without it one is found by multicast
-    /// DNS, and the Nodes themselves are read where there is none.
+    /// with several names them all. Without it one is found, through the
+    /// network's DNS server or by multicast DNS, and the Nodes themselves are
+    /// read where there is none.
     #[arg(long, value_name = "ADDRESS:PORT")]
     registry: Vec<SocketAddr>,
+    /// Go by this network card alone: its name as the system shows it, or its
+    /// own address. For a computer with two whose networks have the same
+    /// addresses; with --registry too.
+    #[arg(long, value_name = "CARD")]
+    card: Option<String>,
     /// Look on the interface with this address only.
     #[arg(long, value_name = "ADDRESS", conflicts_with = "registry")]
     interface: Option<Ipv4Addr>,
+    /// Ask this DNS server for registries, and not those this computer is set
+    /// up with. Repeatable.
+    #[arg(long, value_name = "ADDRESS[:PORT]", value_parser = dns_server, conflicts_with = "registry")]
+    dns_server: Vec<SocketAddr>,
+    /// Look for registries in this domain, and not in this computer's own
+    /// search domains. Repeatable.
+    #[arg(long, value_name = "DOMAIN", value_parser = dns_domain, conflicts_with = "registry")]
+    dns_domain: Vec<Name>,
+    /// Ask no DNS server: look by multicast DNS only.
+    #[arg(long, conflicts_with_all = ["registry", "dns_server", "dns_domain"])]
+    no_dns: bool,
+    /// Which standards are followed to the letter: `strict`, `nmos=strict`, or
+    /// `anyway`, the default, with the departures that the standards page
+    /// lists. Strictly, registries found through a DNS server and by
+    /// multicast have one order of priority, and multicast is not asked when
+    /// a DNS server names one, though it does not respond.
+    #[arg(long, value_name = "SPEC", value_parser = conformance, default_value = "anyway")]
+    conformance: Resolved,
     /// Call devices on this prefix (a.b.c.d/len) too, beyond the local
     /// subnets. Repeatable.
     #[arg(long, value_name = "PREFIX")]
     allow: Vec<Prefix>,
-    /// Call the --allow prefixes only, not the local subnets.
+    /// Call the --allow prefixes and the --registry only: not the local
+    /// subnets, and no registry because a DNS server names it.
     #[arg(long)]
     no_local_subnets: bool,
     /// Call this computer too (a registry or a device that runs here).
@@ -60,6 +88,30 @@ pub struct Args {
     /// The command, and what it is for.
     #[arg(trailing_var_arg = true)]
     command: Vec<String>,
+}
+
+fn dns_server(text: &str) -> Result<SocketAddr, String> {
+    let addr = text.parse().ok();
+    let addr = addr.or_else(|| Some(SocketAddr::new(text.parse().ok()?, 53)));
+    addr.ok_or_else(|| "an address, or address:port".into())
+}
+
+fn dns_domain(text: &str) -> Result<Name, String> {
+    Name::new(text).map_err(|e| e.to_string())
+}
+
+fn conformance(text: &str) -> Result<Resolved, String> {
+    let spec = Spec::parse(text).map_err(|e| e.to_string())?;
+    let setting = Setting::from_spec(Source::CommandLine, &spec);
+    resolve(&setting, Product::Control, DepartureSet::EMPTY).map_err(|e| e.to_string())
+}
+
+impl Args {
+    /// Whether what the DNS server names comes first, which IS-04 has
+    /// otherwise.
+    fn dns_registry_first(&self) -> bool {
+        self.conformance.is_on(id("nmos.dns-registry-first"))
+    }
 }
 
 /// The words of a line: split at spaces, with "..." kept together.
@@ -83,9 +135,11 @@ fn words(line: &str) -> Vec<String> {
 
 async fn run(args: Args) -> Result<bool, String> {
     let command = args.command.clone();
+    interrupt::end_at_the_second();
     let (told, pressed) = watch::channel(0);
+    let mut presses = interrupt::Presses::new().map_err(|e| format!("Ctrl-C: {e}"))?;
     tokio::spawn(async move {
-        while tokio::signal::ctrl_c().await.is_ok() {
+        while presses.next().await {
             told.send_modify(|n| *n += 1);
         }
     });
@@ -140,6 +194,21 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_is_is_04_to_the_letter() {
+        let first = |more: &[&str]| {
+            let args = ["anyway-nmos-control"].iter().chain(more);
+            Args::try_parse_from(args).map(|a| a.dns_registry_first())
+        };
+        assert!(first(&[]).unwrap());
+        assert!(!first(&["--conformance", "strict"]).unwrap());
+        assert!(!first(&["--conformance", "nmos=strict"]).unwrap());
+        assert!(first(&["--conformance", "strict,nmos.dns-registry-first=on"]).unwrap());
+        assert!(first(&["--conformance", "stern"]).is_err());
+    }
+
     #[test]
     fn a_line_is_split_at_spaces_outside_quotes() {
         let words = |s: &str| super::words(s).join("|");

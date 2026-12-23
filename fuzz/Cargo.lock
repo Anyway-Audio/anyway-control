@@ -131,8 +131,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.13"
-source = "git+https://github.com/Anyway-Audio/anyway-base?rev=a50d7528c18aa22325e6ca327e75622075f7fb46#a50d7528c18aa22325e6ca327e75622075f7fb46"
+version = "0.1.0-beta.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "076658872c822636e4ef18ec6f640cf8b41d8fa73110b551bd0cf46918edb476"
 dependencies = [
  "httparse",
  "if-addrs",

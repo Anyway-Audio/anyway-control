@@ -5,8 +5,9 @@
 //! registry, answering through a transport with no sockets, and a hall of
 //! devices played by numbers. Time is tokio's paused clock.
 
+use anyway_control_nmos::controller::link::At;
 use std::collections::{BTreeMap, HashMap};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -52,13 +53,13 @@ struct World {
     /// Where each connection's messages go.
     wires: HashMap<ConnectionId, mpsc::UnboundedSender<String>>,
     /// The devices' Receivers that play the Sender.
-    on: BTreeMap<SocketAddr, bool>,
+    on: BTreeMap<At, bool>,
     calls: Vec<(String, String)>,
     /// A call to this path panics, to this address says nothing.
     panics: Option<&'static str>,
-    dead: Vec<SocketAddr>,
+    dead: Vec<At>,
     /// Another device has this one's address.
-    another_at: Option<SocketAddr>,
+    another_at: Option<At>,
     /// What comes next on a WebSocket makes its task panic.
     socket_panics: Arc<Mutex<bool>>,
     /// A `PATCH` takes this long.
@@ -133,8 +134,8 @@ impl Net {
 
     /// A device of ours: a Node with one Device and one Receiver, and, for
     /// `n` 0, one Sender with what it sends.
-    fn device(&self, n: u32) -> SocketAddr {
-        let addr: SocketAddr = format!("192.0.2.{}:80", 100 + n).parse().unwrap();
+    fn device(&self, n: u32) -> At {
+        let addr: At = format!("192.0.2.{}:80", 100 + n).parse().unwrap();
         let k = n * 10 + 100;
         let core = |i: u32, label: &str| {
             json!({"id": id(i), "version": "1800000000:0", "label": label,
@@ -267,7 +268,7 @@ impl Transport for Net {
                 drop(w);
                 panic!("on purpose");
             }
-            if call.addr != REGISTRY.parse().unwrap() {
+            if call.addr != REGISTRY.parse::<At>().unwrap() {
                 let (status, body) = Net::device_says(&mut w, &call);
                 let head = Head {
                     status,
@@ -300,12 +301,7 @@ impl Transport for Net {
         })
     }
 
-    fn open(
-        &self,
-        _: SocketAddr,
-        target: String,
-        _: Duration,
-    ) -> Later<'static, Option<Box<dyn Socket>>> {
+    fn open(&self, _: At, target: String, _: Duration) -> Later<'static, Option<Box<dyn Socket>>> {
         let net = self.clone();
         Box::pin(async move {
             let mut w = net.world.lock().unwrap();
@@ -331,6 +327,7 @@ fn found() -> Found {
         priority: 10,
         not_used: None,
         named: false,
+        by_dns: false,
     }
 }
 
@@ -454,7 +451,7 @@ fn entries(r: &Reader, devices: &[u32]) -> Vec<Entry> {
 #[tokio::test(start_paused = true)]
 async fn a_take_is_carried_out_and_a_dead_device_is_said() {
     let net = Net::new();
-    let devices: Vec<SocketAddr> = (0..5).map(|n| net.device(n)).collect();
+    let devices: Vec<At> = (0..5).map(|n| net.device(n)).collect();
     let r = reader(&net);
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     net.world.lock().unwrap().dead = vec![devices[2]];
@@ -604,7 +601,7 @@ async fn a_socket_whose_task_panics_is_closed() {
 #[tokio::test(start_paused = true)]
 async fn a_take_that_is_dropped_begins_nothing_more() {
     let net = Net::new();
-    let devices: Vec<SocketAddr> = (0..5).map(|n| net.device(n)).collect();
+    let devices: Vec<At> = (0..5).map(|n| net.device(n)).collect();
     let r = reader(&net);
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     net.world.lock().unwrap().slow_patch = ms(300);
@@ -637,7 +634,7 @@ async fn a_take_that_is_dropped_begins_nothing_more() {
 #[tokio::test(start_paused = true)]
 async fn a_take_that_is_stopped_sends_nothing_more_and_hears_what_is_out() {
     let net = Net::new();
-    let devices: Vec<SocketAddr> = (0..20).map(|n| net.device(n)).collect();
+    let devices: Vec<At> = (0..20).map(|n| net.device(n)).collect();
     let r = reader(&net);
     wait(&net, &r, "live", |r| standing(r) == LIVE).await;
     net.world.lock().unwrap().slow_patch = ms(300);

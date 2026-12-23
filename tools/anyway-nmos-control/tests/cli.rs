@@ -59,6 +59,7 @@ async fn hall() -> Hall {
                 refuses,
                 // (The first: taken off, it goes on showing what it had.)
                 sticky: true,
+                allow: Vec::new(),
             };
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let node = mock::Node::start(listener, &kind);
@@ -102,7 +103,20 @@ impl Hall {
     }
 
     fn spawn(&self, command: &[&str]) -> tokio::process::Child {
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_anyway-nmos-control"))
+        let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_anyway-nmos-control"));
+        #[cfg(unix)]
+        // SAFETY: between fork and exec only `signal` is called, which is
+        // async-signal-safe, with a signal and a handler that exist.
+        #[allow(unsafe_code)]
+        unsafe {
+            // A closed terminal ends it, also where the tests were started by
+            // `nohup`, which has it ignored in all that they start.
+            program.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        program
             .args(["--this-machine", "--registry", &self.registry.to_string()])
             .arg("--undo-folder")
             .arg(&self.folder)
@@ -400,6 +414,26 @@ async fn ctrl_c_ends_a_watch() {
         let end = tokio::time::timeout(Duration::from_secs(5), child.wait());
         assert!(end.await.expect("one is enough").unwrap().success());
     }
+}
+
+/// And whatever hangs in it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_ctrl_c_ends_it_whatever_hangs() {
+    let h = hall().await;
+    let mut child = h.spawn(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    // Nobody reads what it prints: once the pipe is full it hangs there, in
+    // the middle of a command, with the lock of its output held.
+    let much = "help\n".repeat(200);
+    let _ = tokio::time::timeout(Duration::from_secs(3), stdin.write_all(much.as_bytes())).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    ctrl_c(&child);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(child.try_wait().unwrap().is_none(), "it does hang");
+    ctrl_c(&child);
+    let end = tokio::time::timeout(Duration::from_secs(6), child.wait());
+    assert!(!end.await.expect("it ends").unwrap().success());
 }
 
 /// A second Ctrl-C ends it at once: with the devices held up, so that no

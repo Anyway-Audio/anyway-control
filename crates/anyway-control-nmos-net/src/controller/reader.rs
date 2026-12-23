@@ -4,10 +4,10 @@
 //! The task that reads registries and Nodes.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
+use anyway_control_nmos::controller::link::At;
 use anyway_control_nmos::controller::mirror::{
     Call, Closed, Config, Failure, HttpAnswer, Outcome, SocketId,
 };
@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
+use super::order::{Held, Ordered, Place};
 use super::transport::{http, Calls, HttpCall, HttpEnd, Transport};
 
 /// The one list of what registries and Nodes hold, kept current by a task
@@ -39,17 +40,15 @@ impl Drop for Handle {
 }
 
 struct Shared {
-    sources: Mutex<Sources>,
+    sources: Ordered<Sources>,
     start: Instant,
     /// Something was set from outside: the task looks again.
     set: Notify,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Sources> {
-        // A panic of somebody who held it leaves whole resources: the
-        // machine has no half-made state between its calls.
-        self.sources.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> Held<'_, Sources> {
+        self.sources.lock()
     }
 
     fn now(&self) -> Duration {
@@ -62,7 +61,7 @@ impl Reader {
     /// `seed`: any number, to spread the waits of many programs.
     pub fn start(net: Arc<dyn Transport>, config: Config, limits: Limits, seed: u64) -> Reader {
         let shared = Arc::new(Shared {
-            sources: Mutex::new(Sources::new(config, limits, seed)),
+            sources: Ordered::new(Place::List, Sources::new(config, limits, seed)),
             start: Instant::now(),
             set: Notify::new(),
         });
@@ -83,7 +82,7 @@ impl Reader {
     }
 
     /// The Nodes that announce themselves ([`Sources::set_nodes`]).
-    pub fn set_nodes(&self, found: &[SocketAddr]) {
+    pub fn set_nodes(&self, found: &[At]) {
         let shared = &self.0.shared;
         shared.lock().set_nodes(shared.now(), found);
         shared.set.notify_one();
@@ -103,7 +102,9 @@ impl Reader {
     }
 
     /// Looks at the list. It is locked meanwhile, and the reading waits:
-    /// `look` copies out what it needs and returns.
+    /// `look` copies out what it needs and returns. It may ask whether an
+    /// address is called ([`order`](super::order)), and must not come back
+    /// to this Reader.
     pub fn with<T>(&self, look: impl FnOnce(&Sources) -> T) -> T {
         look(&self.0.shared.lock())
     }

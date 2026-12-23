@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyway_control_nmos::api::{Api, Applied, Cors, Face, NodeResources, TransportFileAnswer};
+use anyway_control_nmos::controller::link::At;
 use anyway_control_nmos::is05::{
     Connection, Constraints, FecMode, NmosError, ReceiverAuto, ReceiverLeg, ReceiverStaged,
     SenderStaged, TransportFile,
@@ -21,10 +22,11 @@ use anyway_control_nmos::registration::{Answer, Registrar, Registry};
 use anyway_control_nmos::{TaiTime, Uuid};
 use anyway_control_nmos_net::controller::transport::{HttpCall, HttpEnd, Transport};
 use anyway_control_nmos_net::node::{serve, Handler, Options};
-use anyway_control_nmos_net::peer::PeerFilter;
+use anyway_control_nmos_net::peer::{PeerFilter, Prefix};
 use anyway_control_nmos_net::tai_now;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 /// What it is.
 #[derive(Clone, Debug)]
@@ -40,6 +42,8 @@ pub struct Kind {
     /// Taken off, it goes on showing the file and the group it had, as many
     /// devices do.
     pub sticky: bool,
+    /// Whom it answers beyond its own subnets.
+    pub allow: Vec<Prefix>,
 }
 
 struct Mock {
@@ -135,7 +139,9 @@ fn typed<T: serde::de::DeserializeOwned>(v: Value) -> T {
 
 impl Node {
     fn lock(&self) -> MutexGuard<'_, (Api, Mock)> {
-        self.inner.lock().unwrap()
+        // (One that is held up keeps only its own thread: on a worker of the
+        // runtime it could keep the one that reads all sockets and clocks.)
+        tokio::task::block_in_place(|| self.inner.lock().unwrap())
     }
 
     /// Serves it on this listener, for as long as the runtime lives.
@@ -260,6 +266,7 @@ impl Node {
         });
         let mut options = Options::default();
         options.peers = PeerFilter::default();
+        options.peers.allow.clone_from(&kind.allow);
         options.max_connections = 64;
         options.max_per_peer = 32;
         let (_, serving) = serve(listener, options, handler);
@@ -319,6 +326,23 @@ impl Node {
     /// Registers it with the Registration API at `registry`, and keeps it
     /// registered, for as long as the runtime lives.
     pub fn register(&self, registry: SocketAddr, net: Arc<dyn Transport>) {
+        let one = Registry {
+            name: registry.to_string(),
+            pri: 0,
+        };
+        let (_, list) = watch::channel(vec![one]);
+        self.register_with(list, net, Arc::default());
+    }
+
+    /// Registers it with those of a list that changes, as a program does with
+    /// what `browse::ToRegister` finds. `live` is told which one it is
+    /// registered with.
+    pub fn register_with(
+        &self,
+        mut list: watch::Receiver<Vec<Registry>>,
+        net: Arc<dyn Transport>,
+        live: Arc<Mutex<Option<SocketAddr>>>,
+    ) {
         let node = self.clone();
         tokio::spawn(async move {
             let (resources, own) = {
@@ -330,36 +354,44 @@ impl Node {
             for r in resources {
                 registrar.set(r);
             }
-            registrar.set_registries(vec![Registry {
-                name: registry.to_string(),
-                pri: 0,
-            }]);
+            registrar.set_registries(list.borrow_and_update().clone());
             let start = std::time::Instant::now();
             loop {
+                if list.has_changed().unwrap_or(false) {
+                    registrar.set_registries(list.borrow_and_update().clone());
+                }
                 for changed in node.lock().0.take_changed() {
                     registrar.set(changed);
                 }
-                while let Some(call) = registrar.poll(start.elapsed()) {
-                    let call = HttpCall {
-                        addr: registry,
-                        method: call.method,
-                        target: call.path,
-                        body: call.body,
-                        limit: 64 * 1024,
-                        timeout: call.timeout,
-                    };
-                    let answer = match net.http(call, Arc::new(|| ())).await {
-                        HttpEnd::Answer(head, _) | HttpEnd::TooLarge(head) => {
-                            Answer::Status(head.status)
+                if let Some(call) = registrar.poll(start.elapsed()) {
+                    let answer = match At::from_name(&call.registry) {
+                        None => Answer::Failed,
+                        Some(addr) => {
+                            let call = HttpCall {
+                                addr,
+                                method: call.method,
+                                target: call.path,
+                                body: call.body,
+                                limit: 64 * 1024,
+                                timeout: call.timeout,
+                            };
+                            match net.http(call, Arc::new(|| ())).await {
+                                HttpEnd::Answer(head, _) | HttpEnd::TooLarge(head) => {
+                                    Answer::Status(head.status)
+                                }
+                                HttpEnd::Failed(_) => Answer::Failed,
+                            }
                         }
-                        HttpEnd::Failed(_) => Answer::Failed,
                     };
                     registrar.answer(start.elapsed(), answer);
+                } else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 for event in registrar.take_events() {
                     eprintln!("{}: {event:?}", node.at);
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                let at = registrar.registry().filter(|_| registrar.is_registered());
+                *live.lock().unwrap() = at.and_then(|r| Some(At::from_name(&r.name)?.addr));
             }
         });
     }

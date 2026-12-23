@@ -10,6 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyway_control_nmos::controller::link::At;
 use anyway_control_nmos::controller::mirror::{CallId, Closed, Failure};
 use tokio::task::JoinSet;
 
@@ -24,7 +25,7 @@ pub type Heard = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpCall {
     /// Where to connect. Never another address: nothing is looked up.
-    pub addr: SocketAddr,
+    pub addr: At,
     /// `GET`, `POST`, `PATCH`.
     pub method: &'static str,
     /// Path and query.
@@ -80,7 +81,7 @@ pub trait Transport: Send + Sync + 'static {
     /// Opens a WebSocket within `timeout`.
     fn open(
         &self,
-        addr: SocketAddr,
+        addr: At,
         target: String,
         timeout: Duration,
     ) -> Later<'static, Option<Box<dyn Socket>>>;

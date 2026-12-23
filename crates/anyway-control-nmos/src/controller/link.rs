@@ -32,6 +32,8 @@
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
+use serde::{Deserialize, Serialize};
+
 /// The scheme a link must have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
@@ -86,7 +88,7 @@ impl core::fmt::Display for LinkFault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     /// Where to connect (port 80 when the link names none).
-    pub addr: SocketAddr,
+    pub addr: At,
     /// The request target: the link's path and query, `/` when it has
     /// none.
     pub target: String,
@@ -107,18 +109,139 @@ impl<F: Fn(IpAddr) -> bool> PeerFilter for F {
     }
 }
 
+/// One of this computer's network cards: the system's number for it, and the
+/// address of its own that it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Card {
+    /// The interface's index.
+    pub index: u32,
+    /// Its own address.
+    pub own: IpAddr,
+}
+
+/// The way to an address, as it was found. Two cards of one computer may be in
+/// subnets of the same numbers, and then an address alone does not say who
+/// answers there.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum Via {
+    /// By the system's routes: nobody said more.
+    #[default]
+    Routes,
+    /// By the routes, which led out of this card when a DNS server named it.
+    RoutesBy(Card),
+    /// It was heard on this card.
+    Heard(Card),
+    /// By this card: a person's word.
+    Named(Card),
+}
+
+/// An address, and the way to it. It goes with every call to a source, and to
+/// a device that the source tells of: so no later word on the same address
+/// changes where that call goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct At {
+    /// The address.
+    pub addr: SocketAddr,
+    /// The way.
+    pub via: Via,
+}
+
+impl From<SocketAddr> for At {
+    /// By the routes.
+    fn from(addr: SocketAddr) -> At {
+        At {
+            addr,
+            via: Via::Routes,
+        }
+    }
+}
+
+impl At {
+    /// In words, for whoever knows a registry by its name (a
+    /// [`Registrar`](crate::registration::Registrar)): the address, and behind
+    /// a space the way, if more is known than the routes.
+    pub fn name(&self) -> String {
+        let (word, card) = match self.via {
+            Via::Routes => return self.addr.to_string(),
+            Via::RoutesBy(card) => ("by-routes", card),
+            Via::Heard(card) => ("heard-on", card),
+            Via::Named(card) => ("named-on", card),
+        };
+        format!("{} {word} {} {}", self.addr, card.index, card.own)
+    }
+
+    /// What [`name`](Self::name) says.
+    pub fn from_name(name: &str) -> Option<At> {
+        let mut words = name.split(' ');
+        let addr: SocketAddr = words.next()?.parse().ok()?;
+        let Some(word) = words.next() else {
+            return Some(addr.into());
+        };
+        let card = Card {
+            index: words.next()?.parse().ok()?,
+            own: words.next()?.parse().ok()?,
+        };
+        let via = match word {
+            "by-routes" => Via::RoutesBy(card),
+            "heard-on" => Via::Heard(card),
+            "named-on" => Via::Named(card),
+            _ => return None,
+        };
+        words.next().is_none().then_some(At { addr, via })
+    }
+}
+
+impl core::ops::Deref for At {
+    type Target = SocketAddr;
+
+    fn deref(&self) -> &SocketAddr {
+        &self.addr
+    }
+}
+
+impl core::fmt::Display for At {
+    /// The address.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.addr.fmt(f)
+    }
+}
+
+impl core::str::FromStr for At {
+    type Err = std::net::AddrParseError;
+
+    /// An address, by the routes.
+    fn from_str(text: &str) -> Result<At, Self::Err> {
+        text.parse::<SocketAddr>().map(At::from)
+    }
+}
+
+impl PartialEq<At> for SocketAddr {
+    fn eq(&self, other: &At) -> bool {
+        *self == other.addr
+    }
+}
+
+impl PartialEq<SocketAddr> for At {
+    /// The address, whatever the way.
+    fn eq(&self, other: &SocketAddr) -> bool {
+        self.addr == *other
+    }
+}
+
 /// A [`Link`] whose address the caller's [`PeerFilter`] admits: the only
 /// kind a call to a device is made from. There is no way to one but
 /// [`admit`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Admitted {
-    addr: SocketAddr,
+    addr: At,
     target: String,
 }
 
 impl Admitted {
     /// Where to connect.
-    pub fn addr(&self) -> SocketAddr {
+    pub fn addr(&self) -> At {
         self.addr
     }
 
@@ -154,16 +277,21 @@ pub(crate) fn same_host(a: IpAddr, b: IpAddr) -> bool {
 
 /// The address at which the source of a link was reached: from a
 /// `SocketAddr`, with the zone of an IPv6 link-local one; from an
-/// `IpAddr`, without.
+/// `IpAddr`, without; from an [`At`], with the way there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reached {
     ip: IpAddr,
     zone: u32,
+    via: Via,
 }
 
 impl From<IpAddr> for Reached {
     fn from(ip: IpAddr) -> Reached {
-        Reached { ip, zone: 0 }
+        Reached {
+            ip,
+            zone: 0,
+            via: Via::Routes,
+        }
     }
 }
 
@@ -176,6 +304,17 @@ impl From<SocketAddr> for Reached {
         Reached {
             ip: addr.ip(),
             zone,
+            via: Via::Routes,
+        }
+    }
+}
+
+impl From<At> for Reached {
+    /// What it tells of is called the same way.
+    fn from(at: At) -> Reached {
+        Reached {
+            via: at.via,
+            ..at.addr.into()
         }
     }
 }
@@ -266,6 +405,10 @@ pub fn check(href: &str, scheme: Scheme, from: impl Into<Reached>) -> Result<Lin
         // A query with no path.
         Some(_) => format!("/{tail}"),
     };
+    let addr = At {
+        addr,
+        via: from.via,
+    };
     Ok(Link { addr, target })
 }
 
@@ -288,6 +431,37 @@ pub fn check_ws(href: &str, own: impl Into<Reached>) -> Result<Link, LinkFault> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_way_is_the_same_when_it_is_read_again() {
+        let addr: SocketAddr = "192.0.2.5:8010".parse().unwrap();
+        let card = Card {
+            index: 7,
+            own: "192.0.2.1".parse().unwrap(),
+        };
+        let all = [
+            Via::Routes,
+            Via::RoutesBy(card),
+            Via::Heard(card),
+            Via::Named(card),
+        ];
+        for via in all {
+            let at = At { addr, via };
+            assert_eq!(At::from_name(&at.name()), Some(at));
+            // What is found by it goes the same way.
+            let link = check("http://192.0.2.9/x", Scheme::Http, at).unwrap();
+            assert_eq!((link.addr.addr.port(), link.addr.via), (80, via));
+        }
+        for not in [
+            "",
+            "x",
+            "192.0.2.5",
+            "192.0.2.5:80 heard-on 7",
+            "192.0.2.5:80 heard-on 7 192.0.2.1 x",
+        ] {
+            assert_eq!(At::from_name(not), None, "{not}");
+        }
+    }
+
     fn own() -> IpAddr {
         "192.0.2.5".parse().unwrap()
     }
@@ -298,7 +472,7 @@ mod tests {
         assert_eq!(
             ok("ws://192.0.2.5:8010/x-nmos/query/v1.3/subscriptions/a/ws"),
             Ok(Link {
-                addr: "192.0.2.5:8010".parse().unwrap(),
+                addr: "192.0.2.5:8010".parse::<SocketAddr>().unwrap().into(),
                 target: "/x-nmos/query/v1.3/subscriptions/a/ws".into()
             })
         );
@@ -365,10 +539,10 @@ mod tests {
     fn a_link_local_address_is_on_the_link_of_its_source() {
         let own: SocketAddr = "[fe80::5%3]:8010".parse().unwrap();
         let link = check_ws("ws://[fe80::5]:8011/ws", own).unwrap();
-        assert_eq!(link.addr, "[fe80::5%3]:8011".parse().unwrap());
+        assert_eq!(link.addr, "[fe80::5%3]:8011".parse::<At>().unwrap());
         // A device on the same link, and one that is not link-local.
         let link = check("http://[fe80::9]/", Scheme::Http, own).unwrap();
-        assert_eq!(link.addr, "[fe80::9%3]:80".parse().unwrap());
+        assert_eq!(link.addr, "[fe80::9%3]:80".parse::<At>().unwrap());
         assert!(check("http://192.0.2.9/", Scheme::Http, own).is_ok());
         // A link's own zone is never taken, nor is one guessed.
         for (href, from) in [
@@ -407,7 +581,7 @@ mod tests {
         // An `http` link may point at another host than its source (a
         // Device's controls are on its Node, not on the registry).
         let link = check("http://198.51.100.7:3212/x?y=1", Scheme::Http, lan).unwrap();
-        assert_eq!(link.addr, "198.51.100.7:3212".parse().unwrap());
+        assert_eq!(link.addr, "198.51.100.7:3212".parse::<At>().unwrap());
         assert_eq!(link.target, "/x?y=1");
         // No path is `/`; a query alone keeps its place.
         assert_eq!(

@@ -8,27 +8,31 @@ use std::future::Future;
 use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::connect::{
     self, manifest_call, transport_fit, AsHeld, Call, CallId, Control, Difference, Item, Now,
     Outcome, Reply, Saved, SavedNow, Shown, Side, Stage, Target, TransportFit, View, When,
 };
-use anyway_control_nmos::controller::link::PeerFilter as Admits;
+use anyway_control_nmos::controller::link::{At, PeerFilter as Admits, Via};
 use anyway_control_nmos::controller::mirror::{Change, Config, Failure, Freshness};
-use anyway_control_nmos::controller::sources::{Limits, Sources, Standing};
+use anyway_control_nmos::controller::registries::{is_private, Way};
+use anyway_control_nmos::controller::sources::{Found, Limits, NotUsed, Sources, Standing};
 use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::{TaiTime, Uuid};
-use anyway_control_nmos_net::controller::browse::{self, Look};
+use anyway_control_nmos_net::controller::browse::{
+    self, Choices, Dns, Door, LetIn, Look, TakenForOne,
+};
 use anyway_control_nmos_net::controller::client::Network;
+use anyway_control_nmos_net::controller::order::{Ordered, Place};
 use anyway_control_nmos_net::controller::reader::Reader;
 use anyway_control_nmos_net::controller::taker::{carry_out_until, Live};
 use anyway_control_nmos_net::controller::transport::{HttpCall, HttpEnd, Transport};
-use anyway_control_nmos_net::peer::PeerFilter;
+use anyway_control_nmos_net::peer::{canonical, PeerFilter, Prefix};
 use anyway_control_nmos_net::tai_now;
-use anyway_dns::driver::{InterfaceChoice, Mdns};
+use anyway_dns::driver::{DnsBrowseConfig, InterfaceChoice, Mdns};
 use anyway_dns::text::shown as plain;
 use anyway_http::client::Client;
 use serde::Deserialize;
@@ -54,6 +58,10 @@ one with spaces):
   take SECONDS              the same, to switch together that long from now, by
                             the devices' own PTP clocks. There is no default:
                             it must be longer than the slowest device needs
+  allow PREFIX              call devices in this prefix too (10.2.3.0/24)
+  use ADDRESS:PORT [CARD]   the registry there is the one that was found before
+                            the link to it was lost; of several at that address
+                            the one on this network card
   undo                      put back what the last take or connect changed, or
                             cancel it if its time has not come; not what
                             somebody else has changed since. In a new run of the
@@ -65,14 +73,30 @@ says for each whether that arrived. A second one ends the program at once.";
 
 /// How long no more Nodes must have been found for a list to be whole.
 const NO_MORE_NODES: Duration = Duration::from_secs(2);
+/// How long a registry that has never answered is asked again before it is
+/// said to be out of reach.
+const ASKED_AGAIN: Duration = Duration::from_secs(4);
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
-/// Whether an address may be called, looked up once in a second: a list
-/// asks for the same few a thousand times.
+/// Whom this program calls.
 struct Allowed {
-    filter: PeerFilter,
+    /// The person's rules, and what they said a moment ago (they look at the
+    /// interfaces, and a list asks for every device). One lock for both.
+    rules: Ordered<Rules>,
+    /// What was found, here or before this computer was moved.
+    door: Door,
     this_machine: bool,
-    known: Mutex<(Instant, HashMap<IpAddr, bool>)>,
+    /// `--no-local-subnets`: the `--allow` prefixes and the registries of
+    /// `--registry`, and nothing else.
+    by_hand_only: bool,
+    /// The registries of `--registry`: a person's word, wherever they are.
+    named: Vec<IpAddr>,
+}
+
+struct Rules {
+    filter: PeerFilter,
+    since: Instant,
+    known: HashMap<IpAddr, bool>,
 }
 
 impl Allowed {
@@ -80,13 +104,46 @@ impl Allowed {
         if ip.is_loopback() && !self.this_machine {
             return false;
         }
-        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        if known.0.elapsed() > Duration::from_secs(1) || known.1.len() > 10_000 {
-            *known = (Instant::now(), HashMap::new());
+        let mut rules = self.rules.lock();
+        if rules.since.elapsed() > Duration::from_secs(1) || rules.known.len() > 10_000 {
+            (rules.since, rules.known) = (Instant::now(), HashMap::new());
         }
-        let filter = &self.filter;
-        *known.1.entry(ip).or_insert_with(|| filter.admits(ip))
+        if let Some(known) = rules.known.get(&ip) {
+            return *known;
+        }
+        let admits = rules.filter.admits(ip);
+        rules.known.insert(ip, admits);
+        admits
     }
+
+    /// A device. (Which way it is called, and whether the network it was found
+    /// in is still there, is the Door's.)
+    fn admits_device(&self, ip: IpAddr) -> bool {
+        self.admits(ip)
+    }
+
+    /// Any connection: also to a registry that a person named, and to one
+    /// that this network's DNS server names, unless only what was allowed by
+    /// hand is called.
+    fn may_connect(&self, ip: IpAddr) -> bool {
+        if self.named.contains(&canonical(ip)) && (self.this_machine || !ip.is_loopback()) {
+            return true;
+        }
+        self.admits(ip) || !self.by_hand_only && self.door.is_named_by_dns(ip)
+    }
+
+    fn allow(&self, prefix: Prefix) {
+        let mut rules = self.rules.lock();
+        rules.filter.allow.push(prefix);
+        rules.known.clear();
+    }
+}
+
+/// Devices of the list that are not called, since they are in a private
+/// subnet that nobody has allowed yet.
+struct Offer {
+    prefix: Prefix,
+    devices: HashSet<Uuid>,
 }
 
 pub struct Session {
@@ -94,6 +151,7 @@ pub struct Session {
     reader: Reader,
     look: Option<Look>,
     peers: Arc<dyn Admits + Send + Sync>,
+    allowed: Arc<Allowed>,
     wait: Duration,
     start: Instant,
     held: Vec<(Entry, Words)>,
@@ -110,6 +168,8 @@ pub struct Session {
     /// The commands, and whether a person types them.
     lines: Lines<BufReader<Stdin>>,
     person: bool,
+    /// What a person was asked to choose, and has not yet.
+    asked: Said,
 }
 
 /// A change in words, by the names a person knows.
@@ -129,6 +189,15 @@ const LANDING: Duration = Duration::from_secs(1);
 const NAMED: usize = 8;
 /// How many devices an undo looks at together.
 const LOOKS_AT_ONCE: usize = 32;
+
+/// What became of cancels. The others got no answer, or none that says so:
+/// they may still switch.
+#[derive(Default)]
+struct Cancels {
+    cancelled: Vec<Uuid>,
+    /// Before the cancel came.
+    switched: Vec<Uuid>,
+}
 
 /// How a take ended.
 #[derive(Clone, Copy, PartialEq)]
@@ -150,22 +219,32 @@ impl Session {
                 "no folder is known to keep what an undo needs: --undo-folder, or --no-undo-file",
             )?),
         };
+        let filter = PeerFilter {
+            local_subnets: !args.no_local_subnets,
+            allow: args.allow.clone(),
+        };
+        let rules = Rules {
+            filter,
+            since: Instant::now(),
+            known: HashMap::new(),
+        };
         let allowed = Arc::new(Allowed {
-            filter: PeerFilter {
-                local_subnets: !args.no_local_subnets,
-                allow: args.allow.clone(),
-            },
+            rules: Ordered::new(Place::Rules, rules),
+            door: Door::default(),
             this_machine: args.this_machine,
-            known: Mutex::new((Instant::now(), HashMap::new())),
+            by_hand_only: args.no_local_subnets,
+            named: args.registry.iter().map(|a| canonical(a.ip())).collect(),
         });
         let mut client = {
             let allowed = Arc::clone(&allowed);
-            Client::new(move |to| allowed.admits(to.ip()))
+            Client::new(move |to: SocketAddr| allowed.may_connect(to.ip()))
         };
         if args.this_machine {
             client = client.with_loopback().with_own_addresses();
         }
-        let net = Arc::new(Network::new(client));
+        // (Each call goes the way its registry or its device was found.)
+        let door = allowed.door.clone();
+        let net = Arc::new(Network::new(client).with_ways(Arc::new(move |to| door.way(to))));
         let seed = u64::from(std::process::id()) ^ tai_now().secs();
         let reader = Reader::start(net.clone(), Config::default(), Limits::default(), seed);
         let mut look = None;
@@ -175,20 +254,40 @@ impl Session {
                 config.interfaces = InterfaceChoice::Addresses(vec![interface]);
             }
             let mdns = Mdns::start(config).map_err(|e| format!("multicast DNS: {e}"))?;
+            let door = allowed.door.clone();
             let allowed = Arc::clone(&allowed);
             let admits: browse::Admits = Arc::new(move |to: SocketAddr| allowed.admits(to.ip()));
-            look = Some(Look::start(&mdns, reader.clone(), admits).map_err(|e| e.to_string())?);
+            let reader = reader.clone();
+            let dns = (!args.no_dns).then(|| {
+                let mut dns = DnsBrowseConfig::default();
+                dns.servers = (!args.dns_server.is_empty()).then(|| args.dns_server.clone());
+                dns.domains = (!args.dns_domain.is_empty()).then(|| args.dns_domain.clone());
+                Dns {
+                    config: dns,
+                    strict: !args.dns_registry_first(),
+                }
+            });
+            let started = Look::start(&mdns, dns, &door, reader, admits);
+            let started = started.map_err(|e| e.to_string())?;
+            started.set_card(args.card.as_deref());
+            look = Some(started);
         } else {
+            allowed.door.set_named(&args.registry);
+            let via = match args.card.as_deref() {
+                None => Via::Routes,
+                Some(name) => Door::card(name)
+                    .map(Via::Named)
+                    .ok_or_else(|| format!("no network card {name} with a link is here"))?,
+            };
             let named = args.registry.iter().zip(0..);
             let named: Vec<_> = named
-                .map(
-                    |(addr, place)| anyway_control_nmos::controller::sources::Found {
-                        addr: *addr,
-                        priority: place,
-                        not_used: None,
-                        named: true,
-                    },
-                )
+                .map(|(addr, place)| Found {
+                    addr: At { addr: *addr, via },
+                    priority: place,
+                    not_used: None,
+                    named: true,
+                    by_dns: false,
+                })
                 .collect();
             reader.set_registries(&named);
         }
@@ -196,7 +295,11 @@ impl Session {
             net,
             reader,
             look,
-            peers: Arc::new(move |ip: IpAddr| allowed.admits(ip)),
+            peers: {
+                let allowed = Arc::clone(&allowed);
+                Arc::new(move |ip: IpAddr| allowed.admits_device(ip))
+            },
+            allowed,
             wait,
             start: Instant::now(),
             held: Vec::new(),
@@ -209,6 +312,7 @@ impl Session {
             stopped: false,
             lines: BufReader::new(tokio::io::stdin()).lines(),
             person: std::io::stdin().is_terminal(),
+            asked: Said::default(),
         })
     }
 
@@ -222,11 +326,27 @@ impl Session {
     /// when Ctrl-C is pressed.
     pub async fn next_line(&mut self) -> Result<Option<String>, String> {
         let stopped = self.pressed_times(*self.pressed.borrow() + 1);
-        tokio::select! {
-            line = self.lines.next_line() => line.map_err(|e| e.to_string()),
-            () = stopped => {
-                self.stopped = true;
-                Ok(None)
+        tokio::pin!(stopped);
+        loop {
+            tokio::select! {
+                line = self.lines.next_line() => {
+                    let line = line.map_err(|e| e.to_string())?;
+                    let is_yes = line.as_deref().is_some_and(|l| matches!(l.trim(), "y" | "yes"));
+                    return Ok(match self.offered().filter(|_| is_yes) {
+                        Some((addr, card)) => Some(format!("use {addr} {}", quoted(&card))),
+                        None => line,
+                    });
+                }
+                () = &mut stopped => {
+                    self.stopped = true;
+                    return Ok(None);
+                }
+                // (At once, while nobody types.)
+                () = tokio::time::sleep(ASKS), if self.person => {
+                    let mut asked = std::mem::take(&mut self.asked);
+                    self.say_choices(&mut asked, true);
+                    self.asked = asked;
+                }
             }
         }
     }
@@ -284,6 +404,7 @@ impl Session {
     /// Does a command. `false`: something of it was not done.
     pub async fn act(&mut self, words: &[String]) -> Result<bool, String> {
         self.before = *self.pressed.borrow();
+        crate::interrupt::a_command_begins();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["list"] => {
@@ -341,12 +462,89 @@ impl Session {
             ["disconnect", receiver] => self.one(receiver, None).await,
             ["undo"] => self.undo(false).await,
             ["undo", "yes"] => self.undo(true).await,
+            ["allow", prefix] => {
+                let prefix = prefix.parse().map_err(|e| format!("{prefix}: {e}"))?;
+                self.allowed.allow(prefix);
+                println!("devices in {prefix} are called, until this program ends");
+                Ok(true)
+            }
+            ["use", registry] => self.use_this(registry, None),
+            ["use", registry, card] => self.use_this(registry, Some(card)),
             ["help"] => {
                 println!("{HELP}");
                 Ok(true)
             }
             _ => Err(format!("no such command: {}\n{HELP}", words.join(" "))),
         }
+    }
+
+    fn use_this(&self, addr: &str, card: Option<&str>) -> Result<bool, String> {
+        let addr: SocketAddr = addr
+            .parse()
+            .map_err(|_| "use which registry? ADDRESS:PORT, as the list has it")?;
+        let became = self.look.as_ref().map(|l| l.let_in(addr, card));
+        match became.unwrap_or(LetIn::Unknown) {
+            LetIn::Done => {
+                let by = self.look.as_ref().and_then(|l| l.card(addr));
+                let by = by.map(|card| format!(", by {card}")).unwrap_or_default();
+                println!("{addr} is used{by}, until the link that leads to it is lost again");
+                Ok(true)
+            }
+            LetIn::Which(cards) => Err(format!(
+                "on which network card? use {addr} {}",
+                cards
+                    .iter()
+                    .map(|c| quoted(c))
+                    .collect::<Vec<_>>()
+                    .join(", or ")
+            )),
+            LetIn::Unknown => Err(format!(
+                "no registry at {addr} was found{}; name it with --registry",
+                card.map(|c| format!(" on {c}")).unwrap_or_default()
+            )),
+        }
+    }
+
+    /// Says what a person has to choose, and what is taken for one, once for
+    /// each time that it comes up. `asked`: what was said, and is so still.
+    fn say_choices(&self, asked: &mut Said, person: bool) {
+        let one = self.taken_for_one();
+        for o in one.iter().filter(|o| !asked.1.contains(o)) {
+            println!("{}", one_words(o));
+        }
+        asked.1 = one;
+        let asked = &mut asked.0;
+        let choices = self.look.as_ref().map(Look::choices).unwrap_or_default();
+        let key = |c: &Choices| {
+            let there = c.there.iter().map(|t| t.card.clone()).collect();
+            (c.addr, c.away.as_ref().map(|(card, _)| card.clone()), there)
+        };
+        let keys: Vec<Asked> = choices.iter().map(key).collect();
+        for (c, _) in choices
+            .iter()
+            .zip(&keys)
+            .filter(|(_, k)| !asked.contains(k))
+        {
+            println!("{}", asks_words(c, person));
+        }
+        *asked = keys;
+    }
+
+    fn taken_for_one(&self) -> Vec<TakenForOne> {
+        let one = self.look.as_ref().map(Look::taken_for_one);
+        one.unwrap_or_default()
+    }
+
+    /// The one that "y" is about: one that would take the place of the one
+    /// that is away, with nothing else to choose.
+    fn offered(&self) -> Option<(SocketAddr, String)> {
+        let mut all = self
+            .asked
+            .0
+            .iter()
+            .filter(|(_, away, there)| away.is_some() && there.len() == 1);
+        let (addr, _, there) = all.next()?;
+        all.next().is_none().then(|| (*addr, there[0].clone()))
     }
 
     // ---- The list. ----
@@ -368,13 +566,23 @@ impl Session {
             let n = self.reader.with(|s| s.mirrors().count());
             (self.reader.wants_nodes() && self.look.is_some()).then_some(n)
         };
+        let begun = Instant::now();
         let wait = async {
             let (mut found, mut since) = (nodes(), Instant::now());
             loop {
                 if nodes() != found {
                     (found, since) = (nodes(), Instant::now());
                 }
-                if is_ready() && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
+                // (One that has not answered yet is asked again: a busy one,
+                // or a busy computer, is not one that is out.)
+                let early = begun.elapsed() < ASKED_AGAIN;
+                let none = early && self.out_of_reach().is_some() && self.has_nothing();
+                // (Nothing is read before a person has chosen: said at once, and
+                // not after the wait.)
+                if self.is_asking() {
+                    return;
+                }
+                if is_ready() && !none && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
                     return;
                 }
                 // (Whether time or a change ends this wait is all one.)
@@ -382,12 +590,11 @@ impl Session {
             }
         };
         if tokio::time::timeout(self.wait, wait).await.is_ok() {
+            if self.is_asking() {
+                return Err("nothing is read before you choose: list says what".into());
+            }
             // A registry that never answered has given no list to look in.
-            let empty = self.reader.with(|s| {
-                let all = s.iter(Kind::Sender).chain(s.iter(Kind::Receiver));
-                { all }.next().is_none()
-            });
-            let away = self.out_of_reach().filter(|_| empty);
+            let away = self.out_of_reach().filter(|_| self.has_nothing());
             return away.map_or(Ok(()), Err);
         }
         let any = self.reader.with(|s| s.mirrors().next().is_some());
@@ -401,13 +608,27 @@ impl Session {
         })
     }
 
+    /// Whether nothing is read, for a person has to choose first.
+    fn is_asking(&self) -> bool {
+        let asks = self.look.as_ref().is_some_and(|l| !l.choices().is_empty());
+        asks && self.reader.with(|s| s.mirrors().next().is_none())
+    }
+
+    /// Whether no sender and no receiver is listed.
+    fn has_nothing(&self) -> bool {
+        self.reader.with(|s| {
+            let all = s.iter(Kind::Sender).chain(s.iter(Kind::Receiver));
+            { all }.next().is_none()
+        })
+    }
+
     /// Which registries that are to be read do not answer.
     fn out_of_reach(&self) -> Option<String> {
         let all: Vec<_> = self.reader.with(|s| s.registries().collect());
         let away: Vec<String> = all
             .iter()
             .filter(|(_, how)| matches!(how, Standing::Read(Freshness::Stale { .. })))
-            .map(|(f, _)| self.registry_words(f.addr))
+            .map(|(f, _)| self.registry_words(f.addr.addr))
             .collect();
         let are = if away.len() == 1 { "is" } else { "are" };
         (!away.is_empty()).then(|| format!("registry {} {are} out of reach", away.join(", ")))
@@ -431,9 +652,39 @@ impl Session {
                     "out of reach; what it had is not confirmed".to_string()
                 }
                 Standing::StandingBy => "standing by".to_string(),
+                Standing::NotUsed(NotUsed::NotPrivate) => {
+                    "not used: a DNS server names it, and its address is not one of a private \
+                     network; name it yourself with --registry"
+                        .to_string()
+                }
+                Standing::NotUsed(NotUsed::AnotherNetwork) => format!(
+                    "not found again since the link that leads to it was lost: not called; if it is \
+                     this one: use {}",
+                    found.addr
+                ),
+                Standing::NotUsed(NotUsed::OtherCard) => {
+                    "not used: a person has to choose, see below".to_string()
+                }
                 Standing::NotUsed(why) => format!("not used ({why:?})"),
             };
-            println!("registry {}: {standing}", self.registry_words(found.addr));
+            let way = self.look.as_ref().and_then(|l| l.found(found.addr.addr));
+            let way = way.map(|(way, ago)| found_words(way, ago));
+            let card = self.look.as_ref().and_then(|l| l.card(found.addr.addr));
+            let card = card.map(|card| format!("by {card}"));
+            let way: Vec<String> = card
+                .into_iter()
+                .chain(way.filter(|w| !w.is_empty()))
+                .collect();
+            let way = way.join(", ");
+            println!(
+                "registry {}: {standing}{}",
+                self.registry_words(found.addr.addr),
+                if way.is_empty() {
+                    way
+                } else {
+                    format!(" ({way})")
+                }
+            );
         }
         if let Some(look) = &self.look {
             for other in look.others_like_it() {
@@ -446,6 +697,34 @@ impl Session {
                 let n = look.nodes_not_usable();
                 println!("note: {n} nodes cannot be read (HTTPS only, no v1.3, or a sign-in)");
             }
+        }
+        let choices = self.look.as_ref().map(Look::choices).unwrap_or_default();
+        for c in &choices {
+            println!("{}", asks_words(c, false));
+        }
+        for o in self.taken_for_one() {
+            println!("{}", one_words(&o));
+        }
+        if self.net.is_refused_a_card() {
+            println!(
+                "note: not every registry or node can be called: what was heard on one network card \
+                 has to be called through that one, and the system does not let this program \
+                 choose it, or it is not there now"
+            );
+        }
+        if let Some(trouble) = self.look.as_ref().and_then(Look::dns_trouble) {
+            println!("note: DNS: {trouble}");
+        }
+        for offer in self.offers() {
+            let n = offer.devices.len();
+            let devices = if n == 1 { "device" } else { "devices" };
+            println!(
+                "note: {n} {devices} in {} not called: another subnet, by the word of {}. \
+                 To call them: allow {}",
+                offer.prefix,
+                self.who_says(),
+                offer.prefix
+            );
         }
         if let Some(words) = self.taken_over() {
             println!("{words}");
@@ -469,6 +748,67 @@ impl Session {
                 println!("receiver {id} {name}: {plays}{why}{}", doubt(seen.doubt()));
             }
         });
+    }
+
+    /// The private subnets with devices of the list that are not called.
+    fn offers(&self) -> Vec<Offer> {
+        let everybody = |_: IpAddr| true;
+        let mut all: Vec<Offer> = Vec::new();
+        self.reader.with(|s| {
+            for (side, kind) in [
+                (Side::Receiver, Kind::Receiver),
+                (Side::Sender, Kind::Sender),
+            ] {
+                for (id, _) in s.iter(kind) {
+                    let Ok(t) = Target::of(s, side, id, &everybody) else {
+                        continue;
+                    };
+                    let ip = canonical(t.control.addr.ip());
+                    if !is_private(ip) || self.peers.admits(ip) {
+                        continue;
+                    }
+                    let len = if ip.is_ipv4() { 24 } else { 64 };
+                    let Some(prefix) = Prefix::new(ip, len) else {
+                        continue;
+                    };
+                    match all.iter_mut().find(|o| o.prefix.contains(ip)) {
+                        Some(offer) => {
+                            offer.devices.insert(t.device);
+                        }
+                        None => all.push(Offer {
+                            prefix,
+                            devices: HashSet::from([t.device]),
+                        }),
+                    }
+                }
+            }
+        });
+        all
+    }
+
+    /// Whose list it is.
+    fn who_says(&self) -> String {
+        let reading: Vec<_> = self.reader.with(|s| {
+            let read = |(f, how): (Found, Standing)| matches!(how, Standing::Read(_)).then_some(f);
+            s.registries().filter_map(read).collect()
+        });
+        let of = |f: &Found| {
+            let by = self.look.as_ref().and_then(|l| l.found(f.addr.addr));
+            let by = by
+                .map(|(way, _)| found_words(way, None))
+                .filter(|w| !w.is_empty());
+            let by = by.map(|words| format!(", {words}"));
+            format!(
+                "registry {}{}",
+                self.registry_words(f.addr.addr),
+                by.unwrap_or_default()
+            )
+        };
+        let all: Vec<String> = reading.iter().map(of).collect();
+        match all.is_empty() {
+            true => "the devices themselves".into(),
+            false => all.join(" and "),
+        }
     }
 
     /// The Sender or Receiver that a person means: one, or none.
@@ -528,7 +868,9 @@ impl Session {
         let mut before = self.standings();
         let mut taken_over = self.taken_over();
         let until = secs.map(|s| Instant::now() + s);
+        let mut asked = (Vec::new(), self.taken_for_one());
         loop {
+            self.say_choices(&mut asked, false);
             let over = async {
                 match until {
                     Some(at) => tokio::time::sleep_until(at).await,
@@ -538,6 +880,7 @@ impl Session {
             tokio::select! {
                 told = changed.changed() => if told.is_err() { return Ok(true) },
                 () = over => return Ok(true),
+                () = tokio::time::sleep(ASKS) => {}
             }
             let now = self.standings();
             if now != before {
@@ -589,7 +932,7 @@ impl Session {
         Some(format!(
             "Now reading {}. {missing} {devices} seen before {are} not in it. \
              To read one registry always, name it: --registry ADDRESS:PORT",
-            self.registry_words(reading.addr)
+            self.registry_words(reading.addr.addr)
         ))
     }
 
@@ -601,7 +944,7 @@ impl Session {
                     Standing::Read(Freshness::Stale { .. }) => "out of reach".to_string(),
                     other => format!("{other:?}"),
                 };
-                format!("registry {}: {words}", self.registry_words(f.addr))
+                format!("registry {}: {words}", self.registry_words(f.addr.addr))
             })
             .collect()
     }
@@ -800,7 +1143,7 @@ impl Session {
             .collect();
         if end == End::Stopped {
             let pending = take.undo().pending;
-            for id in self.cancel(pending, when, &names).await? {
+            for id in self.cancel(pending, when, &names).await?.cancelled {
                 may.remove(&id);
             }
         }
@@ -818,16 +1161,16 @@ impl Session {
     }
 
     /// Cancels what is scheduled, says for each whether that arrived, and
-    /// gives those of which it did. Another Ctrl-C ends it at once, and says
+    /// gives those of which it did, and those that had switched. Another Ctrl-C ends it at once, and says
     /// what is still to happen.
     async fn cancel(
         &mut self,
         pending: Vec<Entry>,
         when: When,
         names: &HashMap<Uuid, Words>,
-    ) -> Result<Vec<Uuid>, String> {
+    ) -> Result<Cancels, String> {
         if pending.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Cancels::default());
         }
         println!("cancelling {}", pending.len());
         let (take, end) = self
@@ -852,8 +1195,13 @@ impl Session {
             }
             println!("ended at once; `undo` in a new run cancels or puts back what it can");
         }
-        let cancelled = report.done.iter().map(|l| l.id);
-        Ok(cancelled.collect())
+        let switched = |l: &&Line| l.outcome == Outcome::AlreadySwitched;
+        Ok(Cancels {
+            cancelled: report.done.iter().map(|l| l.id).collect(),
+            switched: (report.not_done.iter().filter(switched))
+                .map(|l| l.id)
+                .collect(),
+        })
     }
 
     /// Carries out a take until it is over, or Ctrl-C was pressed `times`
@@ -998,19 +1346,14 @@ impl Session {
         let mut good = true;
         let mut todo = journal.changes.clone();
         // Twice: a change may switch right before its cancel arrives.
+        let mut early: Vec<Uuid> = Vec::new();
         for pass in 0..2 {
             let looks = async { Ok(self.look_at(&todo).await) };
             let looks = self.unless_stopped(looks).await;
             // (What the first pass did is said above, one by one.)
             let looks = looks.map_err(|e| match pass {
                 0 => e,
-                _ => {
-                    let names: Vec<&str> = todo.iter().map(|c| c.on.as_str()).collect();
-                    format!(
-                        "stopped; switched before the cancel came, and not put back: {}",
-                        names.join(", ")
-                    )
-                }
+                _ => not_put_back(&todo, &early),
             })?;
             let mut settled: Vec<Uuid> = Vec::new();
             let (mut cancels, mut backs) = (Vec::new(), Vec::new());
@@ -1063,10 +1406,12 @@ impl Session {
                     due: self.start.elapsed() + left,
                 };
                 let all: Vec<Uuid> = cancels.iter().map(|e| e.item.id).collect();
-                let cancelled = self.cancel(cancels, when, &names).await?;
+                let ended = self.cancel(cancels, when, &names).await?;
+                early = ended.switched;
+                // (Looked at again: it has switched, or nobody knows.)
                 switched = all;
-                switched.retain(|id| !cancelled.contains(id));
-                settled.extend(cancelled);
+                switched.retain(|id| !ended.cancelled.contains(id));
+                settled.extend(ended.cancelled);
             }
             if !backs.is_empty() && !self.over {
                 // (Said the other way round: now what it had before.)
@@ -1261,6 +1606,100 @@ fn say(report: &Report, names: &HashMap<Uuid, Words>) {
     }
 }
 
+/// What an undo that was stopped in its second pass leaves: `early`, those
+/// that had switched before their cancel came.
+fn not_put_back(left: &[journal::Change], early: &[Uuid]) -> String {
+    let mut out = "stopped".to_string();
+    for c in left {
+        let words = match early.contains(&c.saved.id) {
+            true => "switched before the cancel came, and is not put back",
+            false => "did not answer the cancel, and may still switch",
+        };
+        out += &format!("; {} {words}", c.on);
+    }
+    out
+}
+
+/// An address, the card of the one that is away, and the cards of those that
+/// are there.
+type Asked = (SocketAddr, Option<String>, Vec<String>);
+
+/// What was said of that, and of those that are taken for one.
+type Said = (Vec<Asked>, Vec<TakenForOne>);
+
+fn one_words(o: &TakenForOne) -> String {
+    format!(
+        "note: {} is heard under one name on {}, and taken for one; it is called through {}. If \
+         they are two networks: --card",
+        o.addr,
+        o.cards.join(" and "),
+        o.using
+    )
+}
+
+/// How often it is looked whether a person has to choose.
+const ASKS: Duration = Duration::from_millis(500);
+
+fn quoted(word: &str) -> String {
+    if word.contains(char::is_whitespace) {
+        format!("\"{word}\"")
+    } else {
+        word.to_owned()
+    }
+}
+
+/// "The registry on Ethernet has been silent for 12 s. There is one on Wi-Fi
+/// at the same address ("Hall", 192.0.2.10:8010). Use it? y"
+fn asks_words(c: &Choices, person: bool) -> String {
+    let what = if c.nodes { "node" } else { "registry" };
+    let of = |t: &browse::Choice| {
+        let by = if t.by_dns {
+            ", by a DNS server's word"
+        } else {
+            ""
+        };
+        format!("{} ({}{by})", t.card, label(&t.label))
+    };
+    let there: Vec<String> = c.there.iter().map(of).collect();
+    let commands: Vec<String> = (c.there.iter())
+        .map(|t| format!("use {} {}", c.addr, quoted(&t.card)))
+        .collect();
+    let commands = commands.join(", or ");
+    match &c.away {
+        Some((away, silent)) => {
+            let how = match person && c.there.len() == 1 {
+                true => "Use it? y".to_string(),
+                false => format!("To use it: {commands}"),
+            };
+            format!(
+                "The {what} on {away} has been silent for {}. There is one on {} at the same \
+                 address, {}. {how}",
+                time(silent.as_secs()),
+                there.join(" and on "),
+                c.addr
+            )
+        }
+        None => format!(
+            "Two at {}, each on a network card of its own: a {what} on {}. None is called before \
+             you choose: {commands}",
+            c.addr,
+            there.join(" and on ")
+        ),
+    }
+}
+
+/// "found by DNS server 192.0.2.10, last confirmed 5 min ago". Of one that
+/// announces itself and is there, nothing: that is the usual case.
+fn found_words(way: Way, ago: Option<Duration>) -> String {
+    let way = match way {
+        Way::DnsServer(server) => Some(format!("found by DNS server {}", server.ip())),
+        Way::Multicast => None,
+    };
+    let ago = ago.map(|ago| format!("last confirmed {} ago", time(ago.as_secs())));
+    let words: Vec<String> = way.into_iter().chain(ago).collect();
+    words.join(", ")
+}
+
 fn label(text: &str) -> String {
     format!("\"{}\"", plain(text))
 }
@@ -1297,5 +1736,32 @@ fn plays(s: &Sources, receiver: &str) -> String {
                     .map_or(format!("sender {id}, in no list"), |s| format!("{s}"))
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_undo_that_is_stopped_says_what_it_leaves_and_no_more_than_it_knows() {
+        let change = |on: &str, id: u8| -> journal::Change {
+            let id = Uuid::new_v4([id; 16]);
+            let saved = serde_json::json!({"is_sender": false, "id": id,
+                "addr": {"addr": "192.0.2.1:80", "via": "Routes"}, "version": "v1.1", "base": "/", "node": null,
+                "node_api": null, "before": "{}", "asked": "{}", "time": null});
+            journal::Change {
+                saved: serde_json::from_value(saved).unwrap(),
+                on: on.into(),
+                before: String::new(),
+                given: String::new(),
+            }
+        };
+        let left = [change("In 1 on Amp 1", 1), change("In 1 on Amp 2", 2)];
+        assert_eq!(
+            not_put_back(&left, &[left[0].saved.id]),
+            "stopped; In 1 on Amp 1 switched before the cancel came, and is not put back; \
+             In 1 on Amp 2 did not answer the cancel, and may still switch"
+        );
     }
 }

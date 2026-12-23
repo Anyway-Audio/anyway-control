@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! What announces itself, and how long it is kept.
+//! What a TXT record says, and the Nodes that announce themselves.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -32,11 +32,6 @@ fn said(label: &str, addresses: &[SocketAddr], priority: u32) -> Announcement {
             not_used: None,
         },
     }
-}
-
-fn listed(a: &Announced) -> Vec<(SocketAddr, u32)> {
-    let all = a.found_registries().into_iter();
-    all.map(|f| (f.addr, f.priority)).collect()
 }
 
 #[test]
@@ -85,122 +80,27 @@ fn a_txt_record_says_whether_it_can_be_used() {
 }
 
 #[test]
-fn a_goodbye_takes_nothing_away_that_answers() {
-    let mut a = Announced::registries();
-    a.found(s(1), key("a", 1), said("A", &[at(1)], 10));
-    a.found(s(1), key("b", 1), said("B", &[at(2)], 20));
-    a.review(s(2), &|addr| addr == at(1));
-    // Both end. B was never read: it goes at once.
-    a.lost(s(3), &key("a", 1));
-    a.lost(s(3), &key("b", 1));
-    assert_eq!(listed(&a), [(at(1), 10)]);
-    // As long as it answers, and two minutes more.
-    for t in 4..1_000 {
-        a.review(s(t), &|addr| addr == at(1));
-    }
-    assert_eq!(a.label(at(1)), Some("A"));
-    let last = s(999);
-    a.review(last + KEPT_FOR - s(1), &|_| false);
-    assert_eq!(listed(&a), [(at(1), 10)]);
-    a.review(last + KEPT_FOR, &|_| false);
-    assert_eq!(listed(&a), []);
-    // One that is announced stays, whether it answers or not.
-    a.found(s(2_000), key("a", 1), said("A", &[at(1)], 11));
-    a.review(s(9_000), &|_| false);
-    assert_eq!(listed(&a), [(at(1), 11)]);
-}
-
-#[test]
-fn one_that_moved_is_at_its_new_address() {
-    let mut a = Announced::registries();
-    a.found(s(1), key("a", 1), said("A", &[at(1)], 10));
-    a.review(s(2), &|_| true);
-    a.found(s(3), key("a", 1), said("A", &[at(2)], 10));
-    assert_eq!(
-        listed(&a),
-        [(at(1), 10), (at(2), 10)],
-        "the old one answered"
-    );
-    a.review(s(2) + KEPT_FOR, &|addr| addr == at(2));
-    assert_eq!(listed(&a), [(at(2), 10)]);
-}
-
-#[test]
-fn nobody_can_talk_a_registry_down_by_its_address() {
-    let mut a = Announced::registries();
-    a.found(s(1), key("m", 1), said("Real", &[at(1)], 10));
-    for name in ["a", "z"] {
-        let mut bad = said("Bad", &[at(1)], 200);
-        a.found(s(1), key(name, 1), bad.clone());
-        bad.offer.not_used = Some(NotUsed::SignIn);
-        bad.offer.priority = 0;
-        a.found(s(1), key(&format!("{name}2"), 1), bad);
-    }
-    let all = a.found_registries();
-    assert_eq!((all.len(), all[0].not_used, all[0].priority), (1, None, 10));
-    assert_eq!(a.label(at(1)), Some("Real"));
-}
-
-#[test]
-fn no_announcement_bars_what_answers() {
-    // The review of db52fc4: a goodbye, and then its address with a
-    // sign-in, dropped a live registry. The same for a Node that is read,
-    // and for the registry that this program is registered with.
+fn no_announcement_bars_a_node_that_answers() {
     let live = |addr| addr == at(1);
-    for (not_used, priority) in [
-        (Some(NotUsed::SignIn), 10),
-        (Some(NotUsed::Protocol), 10),
-        (Some(NotUsed::Announcement), u32::MAX),
-        (None, 100),
-    ] {
-        for nodes in [false, true] {
-            let mut a = if nodes {
-                Announced::nodes()
-            } else {
-                Announced::registries()
-            };
-            a.found(s(1), key("a", 1), said("A", &[at(1)], 10));
-            a.found(s(1), key("b", 1), said("B", &[at(2)], 10));
-            a.review(s(2), &live);
-            a.lost(s(3), &key("a", 1));
-            let forged = Offer { priority, not_used };
-            for (name, addr) in [("a", at(1)), ("x", at(1)), ("b", at(2))] {
-                let mut said = said("A", &[addr], 0);
-                said.offer = forged;
-                a.found(s(3), key(name, 1), said);
-            }
-            for t in 4..500 {
-                a.review(s(t), &live);
-                let one = a.found_registries().into_iter().find(|f| f.addr == at(1));
-                let one = one.unwrap();
-                assert_eq!((one.not_used, one.priority), (None, 10));
-                assert!(!nodes || a.found_nodes().contains(&at(1)));
-            }
-            // Of the one that does not answer it counts.
-            let other = a.found_registries()[1];
-            assert_eq!((other.not_used, other.priority), (not_used, priority));
-            // It answers no more: then it was true, or it is gone.
-            a.review(s(499) + KEPT_FOR, &|_| false);
-            let one = a.found_registries()[0];
-            assert_eq!((one.not_used, one.priority), (not_used, priority));
+    for not_used in [NotUsed::SignIn, NotUsed::Protocol, NotUsed::Announcement] {
+        let mut a = Announced::nodes();
+        a.found(s(1), key("a", 1), said("A", &[at(1)], 0));
+        a.found(s(1), key("b", 1), said("B", &[at(2)], 0));
+        a.review(s(2), &live);
+        a.lost(s(3), &key("a", 1));
+        for (name, addr) in [("a", at(1)), ("x", at(1)), ("b", at(2))] {
+            let mut said = said("A", &[addr], 0);
+            said.offer.not_used = Some(not_used);
+            a.found(s(3), key(name, 1), said);
         }
+        for t in 4..500 {
+            a.review(s(t), &live);
+            assert_eq!((a.found_nodes(), a.not_usable()), (vec![at(1)], 1));
+        }
+        // It answers no more: then it was true, or it is gone.
+        a.review(s(499) + KEPT_FOR, &|_| false);
+        assert_eq!((a.found_nodes(), a.not_usable()), (vec![], 2));
     }
-}
-
-#[test]
-fn one_registry_at_two_addresses_is_not_two() {
-    let mut a = Announced::registries();
-    // On two networks, each with its own address; and one at two on one.
-    a.found(s(1), key("a", 1), said("A", &[at(1)], 10));
-    a.found(s(1), key("a", 2), said("A", &[at(2)], 10));
-    a.found(s(1), key("b", 1), said("B", &[at(3), at(4)], 10));
-    let all: Vec<SocketAddr> = listed(&a).iter().map(|(addr, _)| *addr).collect();
-    assert_eq!(all, [at(1), at(2), at(3), at(4)]);
-    assert_eq!(a.not_the_same(at(1), &all[1..]), [at(3), at(4)]);
-    assert_eq!(
-        a.not_the_same(at(3), &[at(1), at(2), at(4)]),
-        [at(1), at(2)]
-    );
 }
 
 #[test]

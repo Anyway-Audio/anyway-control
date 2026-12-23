@@ -37,7 +37,7 @@ fn network() -> Network {
 
 fn call(addr: SocketAddr, method: &'static str, target: &str, body: Option<&Value>) -> HttpCall {
     HttpCall {
-        addr,
+        addr: addr.into(),
         method,
         target: target.into(),
         body: body.map(|b| b.to_string().into_bytes()),
@@ -99,10 +99,11 @@ async fn a_registry_is_read_followed_lost_and_read_again() {
         1,
     );
     let found = Found {
-        addr: at,
+        addr: at.into(),
         priority: 0,
         not_used: None,
         named: true,
+        by_dns: false,
     };
     reader.set_registries(&[found]);
     let live = || {
@@ -158,7 +159,7 @@ where
 }
 
 async fn open(net: &Network, at: SocketAddr) -> Box<dyn Socket> {
-    let opened = net.open(at, "/ws".into(), ms(5_000)).await;
+    let opened = net.open(at.into(), "/ws".into(), ms(5_000)).await;
     opened.expect("it opens")
 }
 

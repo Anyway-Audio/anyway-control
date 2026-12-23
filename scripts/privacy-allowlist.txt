@@ -206,10 +206,41 @@ match fe80::5%3 crates/anyway-control-nmos/src/controller/link.rs 2 -- synthetic
 match fe80::9 crates/anyway-control-nmos/src/controller/link.rs 4 -- synthetic link-local address in the tests of the controller's link rules (the range and the zone are what is tested)
 match fe80::9%3 crates/anyway-control-nmos/src/controller/link.rs 1 -- synthetic link-local address in the tests of the controller's link rules (the range and the zone are what is tested)
 match fe80::9%4 crates/anyway-control-nmos/src/controller/link.rs 1 -- synthetic link-local address in the tests of the controller's link rules (the range and the zone are what is tested)
-match look-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 3 -- synthetic host name of a driver in the loopback multicast DNS tests
-match site-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 2 -- synthetic host name of a driver in the loopback multicast DNS tests
+match look-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 7 -- synthetic host name of a driver in the loopback multicast DNS tests
+match site-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 4 -- synthetic host name of a driver in the loopback multicast DNS tests
 match one-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match two-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match three-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match fe80::5%3 fuzz/fuzz_targets/nmos_link.rs 1 -- synthetic link-local address with a zone, where a registry was reached (the range and the zone are what is tested)
 match fe80::7 fuzz/corpus/nmos_link/zone 1 -- a link-local address made up for a fuzz seed: a link with a zone
+match 10.2.3.0 crates/anyway-control-nmos-net/src/peer.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.2.3.0 tools/anyway-nmos-control/src/session.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.1.2.3 crates/anyway-control-nmos/src/controller/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.0.0.1 crates/anyway-control-nmos/tests/registries.rs 2 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 100.64.0.1 crates/anyway-control-nmos/tests/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 169.254.1.1 crates/anyway-control-nmos/tests/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 172.16.0.1 crates/anyway-control-nmos/tests/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 192.168.7.7 crates/anyway-control-nmos/tests/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match fd12::1 crates/anyway-control-nmos/tests/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match fe80::1 crates/anyway-control-nmos/tests/registries.rs 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.0 scripts/nmos-control-check.sh 4 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.1 scripts/nmos-control-check.sh 4 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.11 scripts/nmos-control-check.sh 2 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.12 scripts/nmos-control-check.sh 2 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.5 scripts/nmos-control-check.sh 21 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.99 scripts/nmos-control-check.sh 1 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.98 scripts/nmos-control-check.sh 2 -- synthetic address of another private subnet (that it is private is what is tested or shown)
+match 10.77.0.50 scripts/nmos-control-check.sh 3 -- synthetic fixed address of the made-up laptop, in network namespaces
+match 10.77.0.6 scripts/nmos-control-check.sh 34 -- synthetic address of a made-up registry and of the stranger that has the same
+match 10.77.0.60 scripts/nmos-control-check.sh 14 -- synthetic address of a made-up Node and of the stranger that has the same
+match 10.77.0.71 scripts/nmos-control-check.sh 2 -- synthetic address of the made-up laptop on its second card
+match 10.77.0.70 scripts/nmos-control-check.sh 3 -- synthetic address of the made-up laptop on its first card
+match 10.77.0.7 scripts/nmos-control-check.sh 3 -- the start of the two synthetic addresses of the made-up laptop with two cards
+match 10.78.0.9 scripts/nmos-control-check.sh 2 -- synthetic address of a made-up computer in network namespaces
+match 10.78.0.72 scripts/nmos-control-check.sh 1 -- synthetic address of a made-up computer in network namespaces
+match 10.77.0.72 scripts/nmos-control-check.sh 1 -- synthetic address of a made-up computer in network namespaces
+match 100.64.0.7 crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic address of a registry that nobody has, in the shared range: that a DNS server may name one there is what is tested
+match 172.16.9.10 scripts/nmos-control-check.sh 4 -- synthetic address of a made-up DNS server behind a second card
+match 172.16.9.50 scripts/nmos-control-check.sh 1 -- synthetic address of the made-up laptop on its second card
+match 10.0.0.1 crates/anyway-control-nmos-net/src/controller/browse.rs 1 -- synthetic address of a made-up registry in a private network (that it is private is what is tested)
+match 10.0.0.2 crates/anyway-control-nmos-net/src/controller/browse.rs 1 -- synthetic address of a made-up registry in a private network (that it is private is what is tested)
