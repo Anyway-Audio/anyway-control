@@ -42,7 +42,7 @@ CHANGELOG.md, marked "Breaking", with a migration note.
 (under "## Unreleased", or under the heading of the version being released:
 a line naming the crate and each broken item in backquotes, marked "Breaking");
 `anyway-control-nmos` is reported only. When a release is made, the
-"## Unreleased" heading becomes the version's ("## 0.1.0-beta.9 (date), ..."),
+"## Unreleased" heading becomes the version's ("## 0.1.0-beta.10 (date), ..."),
 which the check reads until that version is on crates.io. Which crates are
 stable at 1.0 is decided for that release.
 

@@ -9,8 +9,20 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.10 (2026-12-22), the NMOS registry's memory
+
+Only `anyway-control-nmos` changes; the nine crates on crates.io move to `0.1.0-beta.10` together, each requiring the others at exactly that version. Nothing breaks: code that builds with `0.1.0-beta.9` builds with this release unchanged (`scripts/semver-report.sh` finds no breaking change in any crate). Anyone who runs the registry (`anyway-control-nmos` with feature `registry`, or the program `anyway-nmos-registry`, which is not on crates.io) should move to this release: `0.1.0-beta.8` and `0.1.0-beta.9` have the fault below.
+
+### Security
+
 - **Security** (`anyway-control-nmos`, feature `registry`, on crates.io in `0.1.0-beta.8` and `0.1.0-beta.9`; the program `anyway-nmos-registry`): the registry counted a resource as its JSON text, but holds it as values, which can take a hundred times as much. A Node of 211 kB with an attribute of its own made of many small objects was accepted and took 20.4 MB, so the limit of 64 MiB for all resources stood for about 6 GB (calculated from that one). Any peer that may register could do it. What is held is now counted as well (`Registry::held_bytes`), with a limit for all resources (`Config::max_held_bytes`, 512 MiB, past it 503) and for one (`Config::max_resource_held_bytes`, 4 MiB, past it 413). The limits on the text stay as they were. Ordinary resources are counted at 4.9 times their text (a Device) to 12.6 (a Receiver with BCP-004-01 Constraint Sets), so a store of resources above about 8 times is now full before it reaches 64 MiB of text. 1,500 Nodes with 51,000 resources in all are counted at 364 MB and take 325 MB, and none is refused; a Receiver of 250 kB, nearly all Constraint Sets, is still taken. The changes waiting in a subscription are held as text, as they were counted, and a list or a first Grain no longer copies a whole kind as values.
 - **Security** (`anyway-control-nmos`): a request body is weighed before it is read, and one that would take more than 8 MiB of memory is answered 413: a registration, an IS-05 `PATCH` and a bulk request (`SenderPatch::from_json`, `ReceiverPatch::from_json`, `parse_bulk`). In earlier releases with IS-05 a body of 256 KiB could take about 25 MB (calculated) for as long as it was read; nothing of it stayed.
+
+### NMOS: what can be used in this release
+
+- From crates.io, `anyway-control-nmos` `0.1.0-beta.10`: what `0.1.0-beta.9` had, with the fixes above. It is a library with no I/O.
+- Not on crates.io, so only from a checkout of this repository at the tag `v0.1.0-beta.10`: `anyway-control-nmos-net` and the program `anyway-nmos-registry`, as in `0.1.0-beta.9`.
+- Not in this release: IS-12, which is not released yet.
 
 ## 0.1.0-beta.9 (2026-12-22), level meters, BCP-004-01 Receiver constraint sets
 
