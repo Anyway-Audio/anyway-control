@@ -15,7 +15,11 @@
 //! - it has no userinfo (`user@host`);
 //! - it has no control character, space or backslash anywhere;
 //! - its host is an IP address literal, written the plain way: no name
-//!   is ever looked up for a link;
+//!   is ever looked up for a link. One host: no group, no broadcast, no
+//!   IPv4 address in an old IPv6 form;
+//! - it has only ASCII characters, as a URL does;
+//! - an IPv6 link-local address is on the link its source was reached
+//!   on: the source's own zone is taken, and none that a link names;
 //! - its host is not a loopback address, unless the source it came from
 //!   was itself reached on loopback, and is never the unspecified
 //!   address.
@@ -26,7 +30,7 @@
 //! nothing is fetched on sight: a `manifest_href` or a `controls[].href`
 //! is called only when a person acts on that resource.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 /// The scheme a link must have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,16 +152,53 @@ pub(crate) fn same_host(a: IpAddr, b: IpAddr) -> bool {
     plain(a) == plain(b)
 }
 
+/// The address at which the source of a link was reached: from a
+/// `SocketAddr`, with the zone of an IPv6 link-local one; from an
+/// `IpAddr`, without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reached {
+    ip: IpAddr,
+    zone: u32,
+}
+
+impl From<IpAddr> for Reached {
+    fn from(ip: IpAddr) -> Reached {
+        Reached { ip, zone: 0 }
+    }
+}
+
+impl From<SocketAddr> for Reached {
+    fn from(addr: SocketAddr) -> Reached {
+        let zone = match addr {
+            SocketAddr::V6(v6) => v6.scope_id(),
+            SocketAddr::V4(_) => 0,
+        };
+        Reached {
+            ip: addr.ip(),
+            zone,
+        }
+    }
+}
+
+/// Whether an address (an IPv4-mapped one as IPv4) is one host's.
+fn is_a_host(ip: IpAddr) -> bool {
+    match ip {
+        // 0.0.0.0/8 is "this network"; 240.0.0.0/4 holds the broadcast.
+        IpAddr::V4(v4) => !v4.is_multicast() && !matches!(v4.octets()[0], 0 | 240..),
+        // `::/96`: IPv4 addresses in a form no longer used, `::` and
+        // `::1`. The last alone is a host.
+        IpAddr::V6(v6) => !v6.is_multicast() && (v6.is_loopback() || v6.segments()[..6] != [0; 6]),
+    }
+}
+
 /// The longest request target taken from a link.
 pub const MAX_TARGET_BYTES: usize = 1_024;
 
 /// Reads `href`, which came from the source reached at `from`, and lets
 /// it through only by the rules of this module.
-pub fn check(href: &str, scheme: Scheme, from: IpAddr) -> Result<Link, LinkFault> {
-    if href
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-    {
+pub fn check(href: &str, scheme: Scheme, from: impl Into<Reached>) -> Result<Link, LinkFault> {
+    let from = from.into();
+    if href.chars().any(|c| !c.is_ascii_graphic() || c == '\\') {
         return Err(LinkFault::Character);
     }
     let prefix = match scheme {
@@ -177,7 +218,11 @@ pub fn check(href: &str, scheme: Scheme, from: IpAddr) -> Result<Link, LinkFault
     // An address literal with an optional port, as `std` reads them:
     // four decimal parts, or brackets around IPv6. No other spelling of
     // an address (hex, one number, a zone) is taken.
-    let addr: SocketAddr = match authority.parse::<SocketAddr>() {
+    // (`std` does read a zone that is a number, with a port.)
+    if authority.contains('%') {
+        return Err(LinkFault::NotAnAddress);
+    }
+    let mut addr: SocketAddr = match authority.parse::<SocketAddr>() {
         Ok(addr) => addr,
         Err(_) => {
             let bracketed = authority
@@ -194,11 +239,23 @@ pub fn check(href: &str, scheme: Scheme, from: IpAddr) -> Result<Link, LinkFault
         }
     };
     let ip = plain(addr.ip());
-    if ip.is_unspecified() || addr.port() == 0 {
+    if !is_a_host(ip) || addr.port() == 0 {
         return Err(LinkFault::NotAnAddress);
     }
-    if ip.is_loopback() && !plain(from).is_loopback() {
+    if ip.is_loopback() && !plain(from.ip).is_loopback() {
         return Err(LinkFault::Loopback);
+    }
+    if let SocketAddr::V6(v6) = &mut addr {
+        let link_local = |ip: &Ipv6Addr| ip.is_unicast_link_local();
+        if link_local(v6.ip()) {
+            match from.ip {
+                IpAddr::V6(own) if link_local(&own) && from.zone != 0 => {
+                    v6.set_scope_id(from.zone);
+                }
+                // Not known which link it is on.
+                _ => return Err(LinkFault::NotAnAddress),
+            }
+        }
     }
     if tail.len() > MAX_TARGET_BYTES || tail.contains('#') {
         return Err(LinkFault::BadPath);
@@ -215,9 +272,10 @@ pub fn check(href: &str, scheme: Scheme, from: IpAddr) -> Result<Link, LinkFault
 /// Reads a subscription's `ws_href`: by [`check`], and at the address of
 /// the registry that gave it (`own`), whatever the port. It must have a
 /// path.
-pub fn check_ws(href: &str, own: IpAddr) -> Result<Link, LinkFault> {
+pub fn check_ws(href: &str, own: impl Into<Reached>) -> Result<Link, LinkFault> {
+    let own = own.into();
     let link = check(href, Scheme::Ws, own)?;
-    if !same_host(link.addr.ip(), own) {
+    if !same_host(link.addr.ip(), own.ip) {
         return Err(LinkFault::Elsewhere);
     }
     if link.target == "/" && !href.ends_with('/') {
@@ -266,6 +324,16 @@ mod tests {
             ("ws://[192.0.2.5]/ws", LinkFault::NotAnAddress),
             ("ws://[2001:db8::1%eth0]/ws", LinkFault::NotAnAddress),
             ("ws://0.0.0.0/ws", LinkFault::NotAnAddress),
+            ("ws://0.0.0.1/ws", LinkFault::NotAnAddress),
+            ("ws://255.255.255.255/ws", LinkFault::NotAnAddress),
+            ("ws://239.1.1.1/ws", LinkFault::NotAnAddress),
+            ("ws://[ff02::1]/ws", LinkFault::NotAnAddress),
+            ("ws://[::ffff:239.1.1.1]/ws", LinkFault::NotAnAddress),
+            ("ws://[::127.0.0.1]/ws", LinkFault::NotAnAddress),
+            ("ws://[::192.0.2.5]/ws", LinkFault::NotAnAddress),
+            ("ws://[2001:db8::1%5]:80/ws", LinkFault::NotAnAddress),
+            ("ws://192.0.2.5/\u{e9}", LinkFault::Character),
+            ("ws://192.0.2.5/\u{202e}", LinkFault::Character),
             ("ws://[::]/ws", LinkFault::NotAnAddress),
             ("ws://198.51.100.7/ws", LinkFault::Elsewhere),
             ("ws://[2001:db8::1]:80/ws", LinkFault::Elsewhere),
@@ -291,6 +359,30 @@ mod tests {
         assert!(check_ws("ws://[2001:db8::1]:8010/ws", v6).is_ok());
         let mapped: IpAddr = "::ffff:192.0.2.5".parse().unwrap();
         assert!(check_ws("ws://192.0.2.5/ws", mapped).is_ok());
+    }
+
+    #[test]
+    fn a_link_local_address_is_on_the_link_of_its_source() {
+        let own: SocketAddr = "[fe80::5%3]:8010".parse().unwrap();
+        let link = check_ws("ws://[fe80::5]:8011/ws", own).unwrap();
+        assert_eq!(link.addr, "[fe80::5%3]:8011".parse().unwrap());
+        // A device on the same link, and one that is not link-local.
+        let link = check("http://[fe80::9]/", Scheme::Http, own).unwrap();
+        assert_eq!(link.addr, "[fe80::9%3]:80".parse().unwrap());
+        assert!(check("http://192.0.2.9/", Scheme::Http, own).is_ok());
+        // A link's own zone is never taken, nor is one guessed.
+        for (href, from) in [
+            ("http://[fe80::9%4]:80/", own),
+            ("http://[fe80::9]/", "192.0.2.5:80".parse().unwrap()),
+            ("http://[fe80::9]/", "[2001:db8::1]:80".parse().unwrap()),
+            ("http://[fe80::9]/", "[fe80::5]:80".parse().unwrap()),
+        ] {
+            assert_eq!(
+                check(href, Scheme::Http, from),
+                Err(LinkFault::NotAnAddress),
+                "{href} from {from}"
+            );
+        }
     }
 
     #[test]

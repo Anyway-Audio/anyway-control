@@ -133,7 +133,7 @@ use serde_json::value::RawValue;
 
 pub use super::link::LinkFault;
 use super::link::{self, Link};
-use super::Kind;
+use super::{clean, Kind};
 use crate::id::Uuid;
 use crate::tai::TaiTime;
 
@@ -162,7 +162,7 @@ pub struct Config {
     /// everything of its kind (default 16 MiB; 512 KiB small). A registry
     /// whose first Grain is larger is polled instead.
     pub sync_grain_bytes: usize,
-    /// The most bytes of a later Grain (default 1 MiB; 128 KiB small).
+    /// The most bytes of a later Grain (default 2 MiB; 128 KiB small).
     /// One over it closes the connection and syncs again; a second
     /// within twice [`Config::poll_max`], and the registry is polled
     /// instead.
@@ -202,6 +202,12 @@ pub struct Config {
     /// after every whole sync is asked no more often than one that
     /// never answers.
     pub backoff_reset: Duration,
+    /// How long after a registry was first polled a subscription is
+    /// tried again (default 1 h): it may have been one large Grain, or a
+    /// registry that has been replaced since. Each time that ends in
+    /// polling again within this time, the next waits twice as long, up
+    /// to a day.
+    pub resubscribe_after: Duration,
     /// The most changes held for [`Mirror::take_events`] (default
     /// 4,096). Past it they are dropped and [`Events::overflowed`] is
     /// set.
@@ -236,7 +242,7 @@ impl Default for Config {
             max_pages: 8_192,
             page_bytes: 1 << 20,
             sync_grain_bytes: 16 << 20,
-            grain_bytes: 1 << 20,
+            grain_bytes: 2 << 20,
             subscription_bytes: 16 << 10,
             call_timeout: Duration::from_secs(5),
             sync_timeout: Duration::from_secs(30),
@@ -248,6 +254,7 @@ impl Default for Config {
             backoff_first: Duration::from_secs(1),
             backoff_max: Duration::from_secs(64),
             backoff_reset: Duration::from_secs(60),
+            resubscribe_after: Duration::from_secs(3_600),
             max_events: 4_096,
             max_update_rate_ms: 100,
             label_chars: 64,
@@ -471,6 +478,9 @@ pub enum StaleReason {
     /// The mirror changed from subscribing to polling, and has not yet
     /// read everything again.
     ChangingToPolling,
+    /// The mirror was polling a registry that now takes subscriptions,
+    /// and has not yet had every first Grain.
+    ChangingToSubscribing,
 }
 
 /// Whether what is held is what the source holds.
@@ -745,6 +755,12 @@ pub struct Mirror {
     as_of_full: Option<Duration>,
     /// When a later Grain was last too large.
     grain_over: Option<Duration>,
+    /// When polling: a subscription being tried, when the next is, how
+    /// long after this one, and when one last took the place of polling.
+    probe: Option<CallId>,
+    probe_at: Option<Duration>,
+    probe_wait: Duration,
+    resubscribed: Option<Duration>,
     queue: VecDeque<Call>,
     next_id: u64,
     backoff: Duration,
@@ -760,12 +776,13 @@ pub struct Mirror {
 }
 
 fn clean_label(label: &str, chars: usize) -> Box<str> {
-    label
-        .chars()
-        .take(chars)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
+    clean(label, chars).into()
 }
+
+/// The most items without a readable ID that are looked at in one Grain
+/// or page: a source that sends more is not one to go on with (16 MB of
+/// `1,1,1` took seconds).
+const MAX_MALFORMED: usize = 4_096;
 
 /// The most memory the JSON reader takes for itself to read `text`: a
 /// byte for each level it is in, and a copy of a key that has escapes
@@ -885,6 +902,13 @@ impl<'de> Visitor<'de> for Elements<'_> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<usize, A::Error> {
         let mut n = 0;
+        let most = self.mirror.malformed.saturating_add(MAX_MALFORMED);
+        let check = |m: &Mirror| {
+            if m.malformed > most {
+                return Err(serde::de::Error::custom("nothing in it can be read"));
+            }
+            Ok(())
+        };
         if self.changes {
             while let Some(raw) = seq.next_element::<&'de RawValue>()? {
                 // One change that is not one is passed over, counted.
@@ -892,11 +916,13 @@ impl<'de> Visitor<'de> for Elements<'_> {
                     Ok(item) if raw.get().starts_with('{') => self.mirror.change(self.kind, &item),
                     _ => self.mirror.malformed += 1,
                 }
+                check(self.mirror)?;
                 n += 1;
             }
         } else {
             while let Some(raw) = seq.next_element::<&'de RawValue>()? {
                 self.mirror.upsert(self.kind, raw.get(), None);
+                check(self.mirror)?;
                 n += 1;
             }
         }
@@ -997,7 +1023,6 @@ impl Mirror {
         Mirror {
             source,
             backoff: config.backoff_first,
-            config,
             store: Default::default(),
             bytes: 0,
             memory: 0,
@@ -1033,6 +1058,10 @@ impl Mirror {
             as_of_changes: None,
             as_of_full: None,
             grain_over: None,
+            probe: None,
+            probe_at: None,
+            probe_wait: config.resubscribe_after,
+            resubscribed: None,
             queue: VecDeque::new(),
             next_id: 1,
             up_since: None,
@@ -1041,6 +1070,7 @@ impl Mirror {
             rng: seed | 1,
             events: BTreeMap::new(),
             overflowed: false,
+            config,
         }
     }
 
@@ -1656,6 +1686,50 @@ impl Mirror {
         self.next_full = now;
         self.retry_at = None;
         self.stale(now, StaleReason::ChangingToPolling);
+        let after = self.config.resubscribe_after;
+        let soon = self
+            .resubscribed
+            .take()
+            .is_some_and(|at| now.saturating_sub(at) < after);
+        self.probe_wait = if soon {
+            (self.probe_wait * 2).min(after.max(Duration::from_secs(86_400)))
+        } else {
+            after
+        };
+        self.probe = None;
+        self.probe_at = Some(now + self.probe_wait);
+    }
+
+    /// Whether a polled registry is to be asked for a subscription once
+    /// it is live: when.
+    fn next_probe(&self) -> Option<Duration> {
+        let polled = self.source.api == Api::Query && matches!(self.mode, Mode::Polled(_));
+        (polled && self.probe.is_none() && self.freshness == Freshness::Live)
+            .then_some(self.probe_at)?
+    }
+
+    /// The answer to the subscription tried while polling. Only one that
+    /// gives a socket changes anything: until then the pages go on.
+    fn probed(&mut self, now: Duration, outcome: Outcome) {
+        let Outcome::Answer(answer) = outcome else {
+            return;
+        };
+        if self.freshness != Freshness::Live || !matches!(answer.status, 200 | 201) {
+            return;
+        }
+        let Ok(link) = self.socket_of(&answer.body) else {
+            return;
+        };
+        self.drop_connections();
+        self.mode = Mode::Subscribed;
+        self.resubscribed = Some(now);
+        self.stale(now, StaleReason::ChangingToSubscribing);
+        // What a poll read has no identity: what the first Grains do not
+        // hold waits out the grace time.
+        self.lost.get_or_insert(now);
+        self.instance_before = None;
+        self.count_again();
+        self.open(0, link);
     }
 
     /// When [`poll`](Self::poll) next has something to do if nothing
@@ -1684,6 +1758,9 @@ impl Mirror {
         }
         if self.refill_wanted() {
             sooner(self.refill_at.max(now));
+        }
+        if let Some(at) = self.next_probe() {
+            sooner(at.max(now));
         }
         match self.retry_at {
             Some(retry) => sooner(retry),
@@ -1742,6 +1819,12 @@ impl Mirror {
         }
         if let Some(call) = self.poll_pin(now) {
             return Some(call);
+        }
+        if self.next_probe().is_some_and(|at| now >= at) {
+            let id = CallId(self.id());
+            self.probe = Some(id);
+            self.probe_at = Some(now + self.probe_wait);
+            return Some(self.subscribe(id, 0));
         }
         if self.refill_due(now) {
             // There is room, and something was left out (or something
@@ -1858,14 +1941,24 @@ impl Mirror {
         let i = self.next_subscription()?;
         if self.subs.iter().all(|s| *s == Sub::Idle) {
             // A sync of everything begins.
-            self.left_out = 0;
-            self.too_large = 0;
-            self.malformed = 0;
-            self.pinned_left_out = 0;
+            self.count_again();
         }
-        let kind = Kind::ALL[i];
         let id = CallId(self.id());
         self.subs[i] = Sub::Posting(id);
+        Some(self.subscribe(id, i))
+    }
+
+    /// What was passed over is counted from here on.
+    fn count_again(&mut self) {
+        self.left_out = 0;
+        self.too_large = 0;
+        self.malformed = 0;
+        self.pinned_left_out = 0;
+    }
+
+    /// The request for a subscription to one kind.
+    fn subscribe(&self, id: CallId, i: usize) -> Call {
+        let kind = Kind::ALL[i];
         let params = if self.downgrade {
             serde_json::json!({"query.downgrade": "v1.0"})
         } else {
@@ -1878,14 +1971,14 @@ impl Mirror {
             "persist": false,
             "secure": false,
         });
-        Some(Call::Http {
+        Call::Http {
             id,
             method: "POST",
             target: "/x-nmos/query/v1.3/subscriptions".into(),
             body: Some(body.to_string().into_bytes()),
             limit: self.config.subscription_bytes,
             timeout: self.config.call_timeout,
-        })
+        }
     }
 
     /// Whether this mirror asks for what changed between full walks: a
@@ -1918,10 +2011,7 @@ impl Mirror {
                 return None;
             };
             if full {
-                self.left_out = 0;
-                self.too_large = 0;
-                self.malformed = 0;
-                self.pinned_left_out = 0;
+                self.count_again();
                 self.begin(Kind::ALL[0]);
             }
             self.walk = Some(Walk {
@@ -1994,6 +2084,9 @@ impl Mirror {
     pub fn answer(&mut self, now: Duration, id: CallId, outcome: Outcome) {
         if let Some(i) = self.subs.iter().position(|s| *s == Sub::Posting(id)) {
             self.subscribed(now, i, outcome);
+        } else if self.probe == Some(id) {
+            self.probe = None;
+            self.probed(now, outcome);
         } else if let Some((_, kind, pin)) = self.pin_call.filter(|(c, ..)| *c == id) {
             self.pin_call = None;
             self.pin_answer(now, kind, pin, outcome);
@@ -2022,31 +2115,37 @@ impl Mirror {
             404 | 405 | 501 => return self.turn_to_polling(now, PolledWhy::NoSubscriptions),
             status => return self.fail(now, StaleReason::Status(status)),
         }
-        if answer.body.len() > self.config.subscription_bytes {
-            return self.fail(now, StaleReason::Call(Failure::TooLarge));
+        match self.socket_of(&answer.body) {
+            Ok(link) => self.open(i, link),
+            Err(reason) => self.fail(now, reason),
         }
+    }
+
+    /// The WebSocket an answer to a subscription request names.
+    fn socket_of(&self, body: &[u8]) -> Result<Link, StaleReason> {
         #[derive(Deserialize)]
         struct Subscription {
             ws_href: String,
         }
-        let Ok(Subscription { ws_href }) = serde_json::from_slice(&answer.body) else {
-            return self.fail(now, StaleReason::BadAnswer);
-        };
-        match link::check_ws(&ws_href, self.source.addr.ip()) {
-            Err(fault) => self.fail(now, StaleReason::Link(fault)),
-            Ok(Link { addr, target }) => {
-                let socket = SocketId(self.id());
-                self.subs[i] = Sub::Opening(socket);
-                self.queue.push_back(Call::Open {
-                    socket,
-                    addr,
-                    target,
-                    first_message_limit: self.config.sync_grain_bytes,
-                    message_limit: self.config.grain_bytes,
-                    timeout: self.config.call_timeout,
-                });
-            }
+        if body.len() > self.config.subscription_bytes {
+            return Err(StaleReason::Call(Failure::TooLarge));
         }
+        let Subscription { ws_href } =
+            serde_json::from_slice(body).map_err(|_| StaleReason::BadAnswer)?;
+        link::check_ws(&ws_href, self.source.addr).map_err(StaleReason::Link)
+    }
+
+    fn open(&mut self, i: usize, link: Link) {
+        let socket = SocketId(self.id());
+        self.subs[i] = Sub::Opening(socket);
+        self.queue.push_back(Call::Open {
+            socket,
+            addr: link.addr,
+            target: link.target,
+            first_message_limit: self.config.sync_grain_bytes,
+            message_limit: self.config.grain_bytes,
+            timeout: self.config.call_timeout,
+        });
     }
 
     /// A page was too large to read.

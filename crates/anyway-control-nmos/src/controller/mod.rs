@@ -103,8 +103,65 @@ pub fn node_versions(node: &str) -> Option<Vec<String>> {
     })
 }
 
+/// Somebody else's words for a person, cut to `chars`. Control
+/// characters are spaces. A character that shows nothing, or that turns
+/// the text around it, is shown as U+FFFD, so that two labels that
+/// differ look different; the two joiners stay where scripts and emoji
+/// need them, after a character that is not ASCII.
+pub(crate) fn clean(text: &str, chars: usize) -> String {
+    let mut before = ' ';
+    text.chars()
+        .take(chars)
+        .map(|c| {
+            let shown = match c {
+                c if c.is_control() => ' ',
+                '\u{200c}' | '\u{200d}' if !before.is_ascii() => c,
+                '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{17b4}'
+                | '\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e0fff}' => '\u{fffd}',
+                c => c,
+            };
+            before = shown;
+            shown
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn words_that_would_mislead_a_person_are_shown_as_what_they_are() {
+        use super::clean;
+        assert_eq!(clean("a\u{1b}[31mb\nc\u{85}d", 64), "a [31mb c d");
+        assert_eq!(clean("Mic\u{200b} 1", 64), "Mic\u{fffd} 1");
+        assert_eq!(clean("\u{202e}1 ciM", 64), "\u{fffd}1 ciM");
+        assert_eq!(clean("Mic\u{200d}1\u{feff}", 64), "Mic\u{fffd}1\u{fffd}");
+        // Persian with its joiner, a family, accents: as they are.
+        for good in [
+            "\u{645}\u{6cc}\u{200c}\u{62e}",
+            "\u{1f468}\u{200d}\u{1f467}",
+            "Fl\u{fc}gel",
+        ] {
+            assert_eq!(clean(good, 64), good);
+        }
+        // One joiner after another has nothing to join.
+        assert_eq!(clean("a\u{200d}\u{200d}", 64).chars().next(), Some('a'));
+        assert_eq!(clean("abc", 2), "ab");
+    }
+
     #[test]
     fn the_versions_a_node_speaks() {
         use super::node_versions;

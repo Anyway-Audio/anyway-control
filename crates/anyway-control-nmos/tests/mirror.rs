@@ -651,6 +651,102 @@ fn a_registry_without_subscriptions_is_read_by_pages() {
     assert_eq!(b.m.freshness(), Freshness::Live);
 }
 
+#[test]
+fn a_polled_registry_is_asked_for_a_subscription_again_after_an_hour() {
+    let posts = |b: &Rig| {
+        let post = |c: &&Call| matches!(c, Call::Http { method: "POST", .. });
+        b.calls.iter().filter(post).count()
+    };
+    // Lets time pass in steps no longer than a walk's interval.
+    let pass = |b: &mut Rig, s: u64| {
+        for _ in 0..s / 60 {
+            b.pass(secs(60));
+        }
+    };
+    let mut b = rig();
+    b.no_subscriptions = true;
+    b.register_all();
+    b.settle();
+    b.calls.clear();
+    // It still has none: one request, and nothing else changes.
+    pass(&mut b, 3_540);
+    assert_eq!(posts(&b), 0);
+    pass(&mut b, 120);
+    assert_eq!(posts(&b), 1);
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    assert_eq!(b.m.mode(), Mode::Polled(PolledWhy::NoSubscriptions));
+    let _ = b.m.take_events();
+    // An hour later it takes them: followed by Grains again, and
+    // nothing that is there was ever gone.
+    b.no_subscriptions = false;
+    pass(&mut b, 3_600);
+    assert_eq!(b.m.mode(), Mode::Subscribed);
+    assert_eq!(b.m.freshness(), Freshness::Live);
+    assert_eq!(b.m.take_events().changes, []);
+    b.assert_equal();
+    b.post("source", &numbered(3, "new"));
+    b.pass(secs(1));
+    assert!(b.m.get(Kind::Source, id_of(&numbered(3, ""))).is_some());
+    b.assert_equal();
+}
+
+#[test]
+fn a_registry_whose_grains_stay_too_large_is_tried_ever_less_often() {
+    let mut config = Config::default();
+    config.sync_grain_bytes = 2_000;
+    let mut b = rig_with(Api::Query, config);
+    b.register_all();
+    b.post("source", &heavy(1, 5_000));
+    b.settle();
+    assert_eq!(b.m.mode(), Mode::Polled(PolledWhy::GrainTooLarge));
+    let start = b.mono();
+    let mut tries = Vec::new();
+    for _ in 0..23 * 60 {
+        b.calls.clear();
+        b.pass(secs(60));
+        if b.calls.iter().any(|c| matches!(c, Call::Open { .. })) {
+            tries.push((b.mono() - start).as_secs() / 3_600);
+        }
+        assert_eq!(b.m.freshness(), Freshness::Live);
+    }
+    assert_eq!(tries, [1, 3, 7, 15]);
+    b.assert_equal();
+}
+
+#[test]
+fn a_grain_or_a_page_of_nothing_is_given_up_early() {
+    // 16 MB of `1,1,1` took 4.4 s to read to its end.
+    let ones = "1,".repeat(1_000_000);
+    let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+    let (id, _) = http(&mut m, secs(1));
+    m.answer(
+        secs(1),
+        id,
+        Outcome::Answer(HttpAnswer {
+            status: 201,
+            paging_until: None,
+            body: br#"{"ws_href":"ws://192.0.2.5:8010/ws"}"#.to_vec(),
+        }),
+    );
+    let Some(Call::Open { socket, .. }) = m.poll(secs(1)) else {
+        panic!("no socket")
+    };
+    m.opened(secs(1), socket);
+    m.grain(
+        secs(1),
+        socket,
+        &format!(r#"{{"grain":{{"data":[{ones}1]}}}}"#),
+    );
+    assert_eq!(m.malformed(), 4_097);
+    assert!(matches!(
+        m.freshness(),
+        Freshness::Stale {
+            reason: StaleReason::BadGrain,
+            ..
+        }
+    ));
+}
+
 // ---- Made-up answers. ----
 
 fn ok(body: Value) -> Outcome {

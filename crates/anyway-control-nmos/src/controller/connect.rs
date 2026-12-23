@@ -59,10 +59,10 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use super::link::{self, Admitted, LinkFault, PeerFilter, Scheme};
+use super::link::{self, Admitted, LinkFault, PeerFilter, Reached, Scheme};
 use super::mirror::Mirror;
 pub use super::mirror::{CallId, Failure};
-use super::Kind;
+use super::{clean, Kind};
 use crate::id::Uuid;
 use crate::is05::{
     Activation, ActivationMode, ApiVersion, BulkResult, ReceiverPatch, SenderPatch, TransportFile,
@@ -221,9 +221,10 @@ pub const MAX_CONTROLS: usize = 64;
 /// admits. Nothing is called.
 pub fn control_of(
     device: &str,
-    from: IpAddr,
+    from: impl Into<Reached>,
     peers: &dyn PeerFilter,
 ) -> Result<Control, ControlFault> {
+    let from = from.into();
     #[derive(Deserialize)]
     struct Ctl {
         #[serde(rename = "type", default)]
@@ -392,7 +393,7 @@ pub enum ManifestFault {
 /// reached at `from`). Nothing is called.
 pub fn manifest_link(
     sender: &str,
-    from: IpAddr,
+    from: impl Into<Reached>,
     peers: &dyn PeerFilter,
 ) -> Result<Admitted, ManifestFault> {
     #[derive(Deserialize)]
@@ -743,7 +744,7 @@ impl Shown {
         text: &str,
         label: &str,
         device_label: Option<&str>,
-        from: IpAddr,
+        from: impl Into<Reached>,
         peers: &dyn PeerFilter,
     ) -> Option<Shown> {
         #[derive(Deserialize)]
@@ -767,7 +768,7 @@ impl Shown {
     /// as it is held: losing a registry does not stop a Take.
     pub fn of(mirror: &Mirror, sender: Uuid, peers: &dyn PeerFilter) -> Option<Shown> {
         let entry = mirror.get(Kind::Sender, sender)?;
-        let from = mirror.source().addr.ip();
+        let from = mirror.source().addr;
         let mut shown = Shown::read(sender, &entry.text, &entry.label, None, from, peers)?;
         if let Some(device) = mirror.get(Kind::Device, shown.device) {
             shown.device_label = device.label.as_ref().into();
@@ -2458,14 +2459,6 @@ const GROWTH: usize = 8;
 fn text(body: Vec<u8>, limit: usize) -> Option<Box<str>> {
     let t = String::from_utf8(body).ok()?;
     object(&t, limit).is_some().then(|| t.into())
-}
-
-/// A device's words for a person: control characters to spaces, cut.
-fn clean(s: &str, chars: usize) -> String {
-    s.chars()
-        .take(chars)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
 }
 
 /// A value as JSON for a person, cut to 64 characters.
