@@ -25,3 +25,8 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# FOR THE REVIEW ONLY, never in `next`: Anyway Base's branch
+# feat/http-by-interface, until its 0.1.0-beta.14 is on crates.io.
+[patch.crates-io]
+anyway-http = { git = "https://github.com/Anyway-Audio/anyway-base", rev = "89da98b6baae55957e575cb05db41a54ad7f4b92" }

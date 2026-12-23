@@ -252,9 +252,8 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d4e01fe89ed4df68e31b8530c5c1a3520c1ba13057d92ce8b9d72960debded"
+version = "0.1.0-beta.13"
+source = "git+https://github.com/Anyway-Audio/anyway-base?rev=89da98b6baae55957e575cb05db41a54ad7f4b92#89da98b6baae55957e575cb05db41a54ad7f4b92"
 dependencies = [
  "base64ct",
  "httparse",
@@ -262,6 +261,7 @@ dependencies = [
  "ring",
  "socket2",
  "tokio",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
