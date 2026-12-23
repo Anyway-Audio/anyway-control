@@ -561,10 +561,10 @@ sleep 6
     echo 'disconnect "Alone/In 1"'
     sleep 3
     touch "$work/out"
-    sleep 5
-    echo list
-    sleep 9
-    echo list
+    for _ in $(seq 16); do
+        echo list
+        sleep 1
+    done
 } | on 70 timeout 90 "$bin/anyway-nmos-control" --undo-folder "$work/undo70" --wait 6 >"$work/13c" 2>&1 &
 laptop=$!
 while ! [ -e "$work/out" ]; do sleep 0.2; done

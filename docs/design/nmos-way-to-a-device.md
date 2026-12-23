@@ -58,7 +58,8 @@ address alone says nothing about who answers there. The code is
 hears the same registry twice. With the same full name at the same address on
 both, and none in use yet, it is one, and nobody is asked: it goes by the card
 that the routes lead out of, not by the one it was heard on first, which is a
-race that anybody can win. The program says it: "heard under one name on eth0
+race that anybody can win. If the routes lead there by neither, a person
+chooses. The program says it, once when it comes up and in the list: "heard under one name on eth0
 and eth1, and taken for one; it is called through eth0". The price: where the
 routes prefer the other network, somebody there who takes both the name and the
 address is taken for it. Once it is in use 5 holds.
