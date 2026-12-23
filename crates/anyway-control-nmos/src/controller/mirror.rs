@@ -1373,8 +1373,9 @@ impl Mirror {
                 .is_some_and(|e| e.seen >= self.whole[i] && !e.outdated)
     }
 
-    /// Drops what is over these bounds, the kinds first that are only
-    /// looked at.
+    /// Puts out what is over these bounds, the kinds first that are only
+    /// looked at, and nothing that is pinned; it is counted as left out
+    /// ([`left_out`](Self::left_out)), and read again when there is room.
     pub(super) fn cut(&mut self, max_bytes: usize, max_resources: usize) {
         for kind in [
             Kind::Flow,
@@ -1384,11 +1385,18 @@ impl Mirror {
             Kind::Device,
             Kind::Node,
         ] {
-            while self.memory > max_bytes || self.count > max_resources {
-                let Some(id) = self.store[kind.index()].keys().next_back().copied() else {
-                    break;
-                };
+            if self.memory <= max_bytes && self.count <= max_resources {
+                return;
+            }
+            let ids = self.store[kind.index()].keys().rev();
+            let ids = ids.filter(|id| self.pinned.binary_search(&(kind, **id)).is_err());
+            for id in ids.copied().collect::<Vec<Uuid>>() {
+                if self.memory <= max_bytes && self.count <= max_resources {
+                    return;
+                }
                 self.remove(kind, id);
+                self.left_out += 1;
+                self.full_at = (self.config.max_resources, self.config.max_bytes);
             }
         }
     }

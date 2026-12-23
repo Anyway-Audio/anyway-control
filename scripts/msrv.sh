@@ -74,7 +74,7 @@ for row in "${table[@]}"; do
 done
 while read -r crate version; do
     # Programs built from this repository, not libraries (not published).
-    case $crate in anyway-control-cli | anyway-control-gen | anyway-nmos-registry) continue ;; esac
+    case $crate in anyway-control-cli | anyway-control-gen | anyway-nmos-registry | anyway-nmos-control) continue ;; esac
     if ! printf '%s\n' "${table[@]}" | grep -q "^$crate|$version||"; then
         echo "error: $crate declares rust-version $version and scripts/msrv.sh has no entry for it" >&2
         bad=1

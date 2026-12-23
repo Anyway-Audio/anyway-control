@@ -57,9 +57,11 @@
 //! All mirrors together hold what one alone may ([`Config::max_bytes`],
 //! [`Config::max_resources`], [`Config::pinned_bytes`],
 //! [`Config::max_events`]): in equal parts for the registries a person
-//! named, or for the Nodes; all of it for the one that was found. What a
-//! registry that is no longer read had is cut to half of the whole, so
-//! that no source can leave the next one without room. One first Grain is
+//! named, or for the Nodes; all of it for the one that was found. A Node
+//! keeps what it holds when more are announced, up to an eighth of the
+//! whole. What a source that is no longer read had is cut to half of the
+//! whole, and yields to Nodes, so that no source can leave the next one
+//! without room. One first Grain is
 //! asked for at a time, and at most [`Limits::calls`] HTTP calls are out
 //! at once.
 
@@ -451,6 +453,32 @@ struct Touched {
     /// It was new to the source that is no longer read, and the caller was
     /// not told yet.
     new_in_past: bool,
+}
+
+/// The parts of `all` for Nodes that hold this much each: even ones; but
+/// one that holds more than that keeps it, up to an eighth of all, and the
+/// others share what is left. Never more than `all` together.
+fn parts(all: usize, held: Vec<usize>) -> Vec<usize> {
+    let most = all / 8;
+    let keeps: Vec<usize> = held.iter().map(|h| (*h).min(most)).collect();
+    let mut order: Vec<usize> = keeps.clone();
+    order.sort_unstable_by_key(|h| Reverse(*h));
+    // From the one that holds most: whoever has more than an even part of
+    // what is left keeps that.
+    let (mut left, mut n) = (all, order.len());
+    let mut even = left.checked_div(n).unwrap_or(0).min(most);
+    for keep in order {
+        if keep <= even {
+            break;
+        }
+        left = left.saturating_sub(keep);
+        n -= 1;
+        even = left.checked_div(n).unwrap_or(0).min(most);
+    }
+    keeps
+        .into_iter()
+        .map(|keep| if keep > even { keep } else { even })
+        .collect()
 }
 
 /// All sources of one program.
@@ -1043,7 +1071,6 @@ impl Sources {
         if !one_found {
             self.forget(|_| true);
         }
-        self.trim_past();
         let read: BTreeMap<_, u64> = self
             .readers
             .iter()
@@ -1187,15 +1214,10 @@ impl Sources {
         }
     }
 
-    /// No more than half of what may be held is of sources before.
-    fn trim_past(&mut self) {
-        let over = |past: &[Past], bytes: usize, count: usize| {
-            let sum = past.iter().map(|p| (p.mirror.memory(), p.mirror.len()));
-            let (b, c) = sum.fold((0, 0), |(b, c), (x, y)| (b + x, c + y));
-            b > bytes || c > count
-        };
-        let (bytes, count) = (self.config.max_bytes / 2, self.config.max_resources / 2);
-        if !over(&self.past, bytes, count) {
+    /// No more than this is of sources before.
+    fn trim_past(&mut self, bytes: usize, count: usize) {
+        let (b, c) = Self::sum(self.past.iter().map(|p| &p.mirror));
+        if b <= bytes && c <= count {
             return;
         }
         let n = self.past.len();
@@ -1205,6 +1227,13 @@ impl Sources {
             p.mirror.cut(bytes / n, count / n);
         }
         self.past = past;
+    }
+
+    /// The memory and the number of resources that these hold.
+    fn sum<'a>(mirrors: impl Iterator<Item = &'a Mirror>) -> (usize, usize) {
+        mirrors.fold((0, 0), |(bytes, count), m| {
+            (bytes + m.memory(), count + m.len())
+        })
     }
 
     /// What a source holds is in the list from now on.
@@ -1240,25 +1269,52 @@ impl Sources {
         how(self.touched.entry((kind, id)).or_default());
     }
 
-    /// Gives each mirror its part: an even one of all but what the
-    /// registry before still holds. A registry with Nodes read beside it
-    /// takes nothing from them: it has what they leave.
+    /// Gives each mirror its part of what all together may hold.
+    ///
+    /// Registries: an even one of all but what sources before still hold;
+    /// what one holds beyond that is put out, and counted. Nodes: an even
+    /// one, too, but none loses what it holds because more are announced:
+    /// one with more than its part keeps it, up to an eighth of the whole,
+    /// and the others share the rest. A registry beside Nodes, and what
+    /// sources before held, have what the Nodes leave.
     fn share(&mut self) {
-        let nodes_read = self.readers.values().filter(|r| r.is_node());
-        let (read, theirs, their_count) = nodes_read.fold((0, 0, 0), |(n, bytes, count), r| {
-            (n + 1, bytes + r.mirror.memory(), count + r.mirror.len())
-        });
-        let n = if read > 0 { read } else { self.readers.len() };
+        let n = self.readers.len();
         if n == 0 {
             return;
         }
-        let past = self
-            .past
+        let (all_bytes, all_count) = (self.config.max_bytes, self.config.max_resources);
+        let nodes: Vec<u64> = self
+            .readers
             .iter()
-            .map(|p| (p.mirror.memory(), p.mirror.len()));
-        let past = past.fold((0, 0), |(bytes, count), (b, c)| (bytes + b, count + c));
-        let bytes = self.config.max_bytes.saturating_sub(past.0) / n;
-        let resources = self.config.max_resources.saturating_sub(past.1) / n;
+            .filter(|(_, r)| r.is_node())
+            .map(|(k, _)| *k)
+            .collect();
+        let of_nodes = self.readers.values().filter(|r| r.is_node());
+        let held: Vec<(usize, usize)> = of_nodes
+            .map(|r| (r.mirror.memory(), r.mirror.len()))
+            .collect();
+        let bytes = parts(all_bytes, held.iter().map(|h| h.0).collect());
+        let counts = parts(all_count, held.iter().map(|h| h.1).collect());
+        let theirs = held.iter().zip(bytes.iter().zip(&counts));
+        // (What each will hold when it is held to its part.)
+        let theirs = theirs.fold((0, 0), |(b, c), (h, part)| {
+            (b + h.0.min(*part.0), c + h.1.min(*part.1))
+        });
+        let mut budgets: BTreeMap<u64, (usize, usize)> = nodes
+            .into_iter()
+            .zip(bytes.into_iter().zip(counts))
+            .collect();
+        let left = (
+            all_bytes.saturating_sub(theirs.0),
+            all_count.saturating_sub(theirs.1),
+        );
+        self.trim_past(left.0.min(all_bytes / 2), left.1.min(all_count / 2));
+        let past = Self::sum(self.past.iter().map(|p| &p.mirror));
+        let registries = n - budgets.len();
+        for (key, _) in self.readers.iter().filter(|(_, r)| !r.is_node()) {
+            let part = |left: usize, past: usize| left.saturating_sub(past) / registries;
+            budgets.insert(*key, (part(left.0, past.0), part(left.1, past.1)));
+        }
         let pinned = self.config.pinned_bytes / n;
         let events = (self.config.max_events / n).max(16);
         let nodes = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
@@ -1278,17 +1334,9 @@ impl Sources {
                 Api::Node => node_poll,
                 Api::Query => self.config.poll_min,
             };
-            if read > 0 && m.source().api == Api::Query {
-                let left = |all: usize, past: usize, theirs: usize| {
-                    all.saturating_sub(past).saturating_sub(theirs)
-                };
-                m.set_budget(
-                    left(self.config.max_resources, past.1, their_count),
-                    left(self.config.max_bytes, past.0, theirs),
-                );
-            } else {
-                m.set_budget(resources, bytes);
-            }
+            let (bytes, count) = budgets.get(key).copied().unwrap_or_default();
+            m.set_budget(count, bytes);
+            m.cut(bytes, count);
             m.set_part(pinned, events, poll_min);
             m.hold_sync(syncing.is_some_and(|s| s != *key));
         }
@@ -1501,6 +1549,43 @@ impl Sources {
                 r.mirror.closed(now, s, why);
             }
             self.after(now, key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parts_of_nodes_are_never_more_than_all_and_take_nothing_away() {
+        assert_eq!(parts(800, vec![]), Vec::<usize>::new());
+        assert_eq!(parts(800, vec![0]), [100], "an eighth, and no more");
+        assert_eq!(parts(800, vec![0; 16]), [50; 16]);
+        assert_eq!(parts(800, vec![500, 0]), [100, 100]);
+        let mut x = 1u64;
+        let mut below = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let all = 1 + below(5_000);
+            // What was held within the bound: each took from what was left.
+            let mut left = all;
+            let held: Vec<usize> = (0..below(40))
+                .map(|_| {
+                    let one = below(left + 1).min(all / 8);
+                    left -= one;
+                    one
+                })
+                .collect();
+            let got = parts(all, held.clone());
+            assert!(got.iter().sum::<usize>() <= all, "{all} {held:?} {got:?}");
+            for (part, had) in got.iter().zip(&held) {
+                assert!(part >= had && *part <= all / 8, "{all} {held:?} {got:?}");
+            }
         }
     }
 }
