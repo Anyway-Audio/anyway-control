@@ -54,7 +54,7 @@ fn measured<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
 
 const MIB: usize = 1024 * 1024;
 /// The most one body may take while it is read.
-const BODY: usize = 8 * MIB;
+const BODY: usize = 256 * 1024 * size_of::<Value>();
 
 /// So many of something, as a JSON value.
 type Shape = fn(usize) -> String;
@@ -110,9 +110,9 @@ fn post(r: &mut Registry, text: &str) -> u16 {
 fn node(n: usize, extra: &str) -> String {
     let mut node = serde_json::to_value(engine().node).unwrap();
     node["id"] = json!(format!("6b6b6b6b-0000-4000-8000-{n:012x}"));
+    node["x-extra"] = json!("@");
     let text = json!({"type": "node", "data": node}).to_string();
-    let end = text.rfind("},\"type\"").unwrap();
-    format!("{},\"x-extra\":{extra}{}", &text[..end], &text[end..])
+    text.replacen("\"@\"", extra, 1)
 }
 
 /// That what was added to the registry, `live` bytes, is no more than it
@@ -181,7 +181,7 @@ fn what_is_held_is_what_is_counted() {
             n
         });
         truthful(what, &r, first, live);
-        assert!(n >= 5, "{what}: {n}");
+        assert!(n >= 3, "{what}: {n}");
         assert!(r.held_bytes() <= 6 * MIB, "{what}: {}", r.held_bytes());
         // An update is counted by its difference, a removal gives it back.
         assert_eq!(post(&mut r, &node(0, "0")), 200);
@@ -209,7 +209,7 @@ fn what_is_held_is_what_is_counted() {
         assert!(matches!(status, 400 | 413), "{n} faults: {status}");
         worst = worst.max(peak);
     }
-    assert!(worst <= 24 * MIB, "{worst}");
+    assert!(worst <= 2 * BODY + 8 * MIB, "{worst}");
 
     ordinary();
 }

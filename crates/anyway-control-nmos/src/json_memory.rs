@@ -7,21 +7,32 @@
 //! The figures are for a 64-bit machine and the standard library's
 //! `BTreeMap`: a `Value` is 32 bytes; a map allocates a node of 632 bytes
 //! for up to 11 entries, and past that has at least 5 entries in each node.
+//!
+//! A program that turns on serde_json's `preserve_order` anywhere in its
+//! build gets another map: a hash table beside a list that doubles, and a
+//! `Value` of 72 bytes. The size of a `Value` tells which it is.
 
-#[cfg(feature = "registry")]
 use serde_json::Value;
 
 use crate::is05::NmosError;
 
-/// The most memory a request's body may take while it is read. 256 KiB of
-/// ordinary registrations, patches or bulk elements are within it.
-pub(crate) const MAX_BODY_MEMORY: usize = 8 * 1024 * 1024;
+const VALUE: usize = size_of::<Value>();
+const PRESERVES_ORDER: bool = VALUE > 32;
 
-const VALUE: usize = 32;
+/// The most memory a request's body may take while it is read: 8 MiB (18
+/// with `preserve_order`). 256 KiB of ordinary registrations, patches or
+/// bulk elements are within it.
+pub(crate) const MAX_BODY_MEMORY: usize = 256 * 1024 * VALUE;
+
 /// The first node of a map, and for each entry after the first, its share
-/// of the nodes that follow.
+/// of the nodes that follow; or of the list, the one it grew out of, and
+/// the table.
 const MAP: usize = 640;
-const ENTRY: usize = 160;
+const ENTRY: usize = if PRESERVES_ORDER {
+    3 * (VALUE + 32) + 32
+} else {
+    160
+};
 
 /// At least the bytes `text` takes while it is read as JSON, before it is:
 /// one pass, which allocates nothing. An array starts with 4 values and
@@ -69,6 +80,9 @@ pub(crate) fn held(v: &Value) -> usize {
         Value::Object(o) => {
             let nodes = match o.len() {
                 0 => 0,
+                // A copy's list has the room of its table: 3 entries at
+                // least, at most twice as many as there are.
+                n if PRESERVES_ORDER => MAP / 2 + n * (2 * (VALUE + 32) + 32),
                 1..=11 => MAP + 16,
                 n => MAP + n * ENTRY,
             };
