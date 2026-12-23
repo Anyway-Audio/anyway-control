@@ -18,10 +18,11 @@ use anyway_control_nmos::api::{
 use anyway_control_nmos::controller::connect::{
     self, connect_patch, control_of, disconnect_patch, manifest_call, manifest_link, read, read_as,
     sdp_legs, Call, CallId, Config, Control, ControlFault, Failure, IdentifiedBy, Item, Leg,
-    ManifestFault, Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply, Shown,
-    Side, Stage, View, When,
+    ManifestFault, Now, Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply,
+    Shown, Side, Stage, Target, View, When,
 };
 use anyway_control_nmos::controller::link::{self, LinkFault, Scheme};
+use anyway_control_nmos::controller::sources::{Conflict, Doubt};
 use anyway_control_nmos::controller::take::{Entry, Silent, Take, TakeFault};
 use anyway_control_nmos::is05::{
     Connection, Constraints, FecMode, NmosError, ReceiverAuto, ReceiverLeg, ReceiverStaged,
@@ -552,6 +553,79 @@ fn still(_: Uuid) -> Option<Shown> {
     Some(saw())
 }
 
+thread_local! {
+    /// What each Receiver is now, for `Is`: as it was seen, until a test
+    /// says otherwise.
+    static NOW: std::cell::RefCell<BTreeMap<Uuid, Option<Target>>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// A Receiver as a person saw it.
+fn seen(control: &Control, side: Side, id: Uuid) -> Target {
+    Target {
+        side,
+        id,
+        label: "In 1".into(),
+        device: Uuid::new_v4([0x0d; 16]),
+        device_label: "Amp A".into(),
+        control: control.clone(),
+        doubt: None,
+    }
+}
+
+/// What is held now: each Sender by this, and every Receiver that a change
+/// was made for.
+struct Is<F>(F);
+
+impl<F: Fn(Uuid) -> Option<Shown>> Now for Is<F> {
+    fn sender(&self, id: Uuid) -> Option<Shown> {
+        (self.0)(id)
+    }
+
+    fn target(&self, _: Side, id: Uuid) -> Option<Target> {
+        NOW.with_borrow(|now| now.get(&id).cloned().flatten())
+    }
+}
+
+/// The change with its Receiver as it was seen, if it does not say.
+fn with_target(control: &Control, side: Side, item: Item) -> Item {
+    if item.target().is_some() {
+        return item;
+    }
+    let target = seen(control, side, item.id);
+    NOW.with_borrow_mut(|now| now.insert(item.id, Some(target.clone())));
+    item.on(target)
+}
+
+fn new_op(
+    control: Control,
+    side: Side,
+    items: Vec<Item>,
+    when: When,
+    first: CallId,
+    config: Config,
+    is: &dyn Fn(Uuid) -> Option<Shown>,
+) -> Result<Operation, OperationFault> {
+    let items = items.into_iter();
+    let items = items.map(|i| with_target(&control, side, i)).collect();
+    Operation::new(control, side, items, when, first, config, &Is(is))
+}
+
+fn new_take(
+    entries: Vec<Entry>,
+    when: When,
+    list_age: Option<Duration>,
+    config: &Config,
+    is: &dyn Fn(Uuid) -> Option<Shown>,
+) -> Result<Take, TakeFault> {
+    let entries = entries.into_iter();
+    let entries = entries.map(|mut e| {
+        e.item = with_target(&e.control, e.side, e.item);
+        e
+    });
+    Take::new(entries.collect(), when, list_age, config, &Is(is))
+}
+
 /// A Receiver connected to the Sender seen; its device serves the file.
 fn connect(id: Uuid) -> Item {
     host(Some(SDP));
@@ -559,7 +633,7 @@ fn connect(id: Uuid) -> Item {
 }
 
 fn op(node: &Node, items: Vec<Item>, when: When) -> Operation {
-    Operation::new(
+    new_op(
         node.control(),
         Side::Receiver,
         items,
@@ -657,7 +731,7 @@ fn a_device_is_asked_who_it_is_before_anything_is_sent_to_it() {
             item,
         };
         let entries = vec![entry(connect(ids[0])), entry(connect(other))];
-        let mut take = Take::new(entries, When::Now, None, &Config::default(), &still).unwrap();
+        let mut take = new_take(entries, When::Now, None, &Config::default(), &still).unwrap();
         run(&mut take, &mut [&mut n], secs(1));
         let report = take.report();
         assert_eq!((report.done.len(), report.not_done.len()), (1, 1), "{no:?}");
@@ -683,7 +757,14 @@ fn a_device_is_asked_who_it_is_before_anything_is_sent_to_it() {
         ),
         (status(404, Value::Null), Outcome::NotIdentified),
         (status(200, json!({})), Outcome::NotIdentified),
-        (Reply::Failed(Failure::Timeout), Outcome::NotIdentified),
+        // (Silent: that is no word on who it is.)
+        (
+            Reply::Failed(Failure::Timeout),
+            Outcome::NoAnswer {
+                stage: Stage::Before,
+                failure: Failure::Timeout,
+            },
+        ),
     ] {
         let mut n = node();
         n.who.insert("v1.3", status(404, Value::Null));
@@ -709,6 +790,380 @@ fn a_device_is_asked_who_it_is_before_anything_is_sent_to_it() {
 }
 
 #[test]
+fn who_answers_is_asked_again_while_changes_are_still_to_go_out() {
+    // The review of ac0ee53: a slow device of 40 Receivers, and after 3 s
+    // another has its address, with the very same Receivers (a copy). It
+    // was asked once, and 34 of 40 changes went to the other.
+    let other = Uuid::new_v4([0x55; 16]);
+    let ms = Duration::from_millis;
+    let taken_over = secs(3);
+    for (lag, bulk) in [
+        (100, false),
+        (300, false),
+        (700, false),
+        (1_300, false),
+        (300, true),
+    ] {
+        let lag = ms(lag);
+        let ids: Vec<Uuid> = (0..40).map(Hall::receiver).collect();
+        let items = ids.iter().map(|id| connect(*id)).collect();
+        let mut o = op(&node(), items, When::Now);
+        let mut on = BTreeSet::new();
+        let mut late = Duration::ZERO;
+        let mut now = Duration::ZERO;
+        let mut out: Vec<(Duration, Call)> = Vec::new();
+        while !o.is_done() {
+            assert!(now < secs(120), "{lag:?}: it does not end");
+            while let Some(call) = o.poll(now) {
+                if call.method != "GET" && now > taken_over {
+                    late = late.max(now - taken_over);
+                }
+                let file = call.addr == host_addr();
+                out.push((now + if file { ms(1) } else { lag }, call));
+            }
+            let next = out.iter().map(|(due, _)| *due).chain(o.wake_at(now)).min();
+            now = next.unwrap_or(now).max(now);
+            let Some(k) = out.iter().position(|(due, _)| *due <= now) else {
+                continue;
+            };
+            let (_, call) = out.remove(k);
+            let of: Vec<Uuid> = ids
+                .iter()
+                .filter(|id| {
+                    let body = call.body.as_deref().unwrap_or_default();
+                    let text = String::from_utf8_lossy(body);
+                    call.target.contains(&id.to_string()) || text.contains(&id.to_string())
+                })
+                .copied()
+                .collect();
+            let (mut status, mut body) = (200, b"{}".to_vec());
+            if call.addr == host_addr() {
+                body = SDP.into();
+            } else if call.target.ends_with("/self") {
+                // (What it says is what is so when the question is there.)
+                let there = now - lag >= taken_over;
+                let id = if there { other } else { node_id() };
+                body = json!({"id": id}).to_string().into_bytes();
+            } else if call.method == "GET" {
+                body = Hall::shows(on.contains(&of[0]));
+            } else if call.target.contains("/bulk/") {
+                if bulk {
+                    let each: Vec<Value> =
+                        of.iter().map(|id| json!({"id": id, "code": 200})).collect();
+                    body = json!(each).to_string().into_bytes();
+                    on.extend(of);
+                } else {
+                    status = 404;
+                }
+            } else {
+                on.extend(of);
+            }
+            o.answer(now, call.id, Reply::Answer { status, body });
+        }
+        let done = o.outcomes().filter(|(_, o)| o.is_shown()).count();
+        println!("{lag:?} an answer, bulk {bulk}: {done} of 40, the last {late:?} after");
+        // As old as an answer may be: a second, or for a slow device
+        // twice its answer.
+        assert!(late <= secs(1).max(lag * 2 + ms(250)), "{late:?}");
+        let another = |o: &Outcome| matches!(o, Outcome::AnotherDevice { .. });
+        assert!(o.outcomes().all(|(_, o)| o.is_shown() || another(o)));
+    }
+}
+
+#[test]
+fn a_dead_device_gave_no_answer_whatever_it_was_asked() {
+    // Its other Receivers read "does not say who it is".
+    let mut n = node();
+    n.silent = true;
+    let ids = n.receivers.clone();
+    let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    let want = Outcome::NoAnswer {
+        stage: Stage::Before,
+        failure: Failure::Timeout,
+    };
+    assert!(o.outcomes().all(|(_, o)| *o == want));
+    // It says who it is, and then no more: likewise, for each of them.
+    let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
+    n.who.insert(
+        "v1.3",
+        Reply::Answer {
+            status: 200,
+            body: json!({"id": node_id()}).to_string().into_bytes(),
+        },
+    );
+    run(&mut o, &mut [&mut n], secs(1));
+    assert!(o.outcomes().all(|(_, o)| *o == want));
+}
+
+#[test]
+fn what_is_known_of_who_answers_grows_old() {
+    let now = secs(10);
+    let other = Uuid::new_v4([0x55; 16]);
+    let ms = Duration::from_millis;
+    let ok = |id: Uuid| Reply::Answer {
+        status: 200,
+        body: json!({"id": id}).to_string().into_bytes(),
+    };
+    let start = |n: &mut Node| {
+        let mut o = op(n, vec![connect(n.receivers[0])], When::Now);
+        // It says who it is; its `/active` is awaited.
+        let active = o.poll(now).unwrap();
+        assert!(active.target.ends_with("/active"));
+        let who = o.poll(now).unwrap();
+        assert!(who.target.ends_with("/self"));
+        o.answer(now, who.id, ok(node_id()));
+        let file = o.poll(now).unwrap();
+        o.answer(now, file.id, host_answer(&file));
+        assert_eq!(o.poll(now), None);
+        (o, active)
+    };
+    let id = |n: &Node| n.receivers[0];
+    // A second later it is asked again, and nothing goes out before that
+    // is answered.
+    for (is, sent) in [(node_id(), true), (other, false)] {
+        let mut n = node();
+        let (mut o, active) = start(&mut n);
+        let mut at = o.wake_at(now).unwrap();
+        assert!(at <= now + secs(1), "{at:?}");
+        let late = now + ms(1_500);
+        let reply = n.answer(&active, tai(late));
+        o.answer(late, active.id, reply);
+        at = at.max(late);
+        let mut who = None;
+        let mut rest = Vec::new();
+        while let Some(call) = o.poll(at) {
+            assert_eq!(call.method, "GET", "sent on an old answer");
+            if call.target.ends_with("/self") {
+                who = Some(call);
+            } else {
+                rest.push(call);
+            }
+        }
+        for call in rest {
+            let reply = n.answer(&call, tai(at));
+            o.answer(at, call.id, reply);
+        }
+        assert_eq!(o.poll(at), None, "it waits for the word who it is");
+        o.answer(at, who.unwrap().id, ok(is));
+        run(&mut o, &mut [&mut n], at);
+        assert_eq!(
+            (n.sent("PATCH") == 1, o.outcome(id(&n)).unwrap().is_shown()),
+            (sent, sent)
+        );
+        if !sent {
+            let is = Some(other);
+            let node = Some(node_id());
+            assert_eq!(
+                o.outcome(id(&n)),
+                Some(&Outcome::AnotherDevice { node, is })
+            );
+        }
+        // By what it was known stays said.
+        assert_eq!(o.identified_by(), Some(IdentifiedBy::Node));
+    }
+
+    // One lost answer is asked for again; two are no word on who it is,
+    // and its list will not do in place of its own word.
+    let not_json = Reply::Answer {
+        status: 404,
+        body: Vec::new(),
+    };
+    let silent = Reply::Failed(Failure::Timeout);
+    let no_answer = Outcome::NoAnswer {
+        stage: Stage::Before,
+        failure: Failure::Timeout,
+    };
+    for (lost, times, want) in [
+        (silent.clone(), 1, None),
+        (not_json.clone(), 1, None),
+        (silent, 2, Some(no_answer)),
+        (not_json, 2, Some(Outcome::NotIdentified)),
+    ] {
+        let mut n = node();
+        let (mut o, active) = start(&mut n);
+        let at = now + ms(1_100);
+        for _ in 0..times {
+            let who = o.poll(at).unwrap();
+            assert!(who.target.ends_with("/self"), "{}", who.target);
+            o.answer(at, who.id, lost.clone());
+        }
+        let reply = n.answer(&active, tai(at));
+        o.answer(at, active.id, reply);
+        run(&mut o, &mut [&mut n], at);
+        match want {
+            None => assert!(o.outcome(id(&n)).unwrap().is_shown()),
+            Some(want) => assert_eq!(o.outcome(id(&n)), Some(&want)),
+        }
+        assert_eq!(n.sent("PATCH"), usize::from(times == 1));
+    }
+}
+
+#[test]
+fn a_change_is_for_exactly_the_receiver_that_was_seen() {
+    let now = secs(10);
+    let n = node();
+    let (id, control) = (n.receivers[0], n.control());
+    let was = seen(&control, Side::Receiver, id);
+    let elsewhere = |addr: &str, node: Uuid| {
+        let device = json!({"controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
+            "href": format!("http://{addr}/x-nmos/connection/v1.1/")}]});
+        control_of(&device.to_string(), ip("192.0.2.5"), &all)
+            .unwrap()
+            .of_node(node, None, ip("192.0.2.5"), &all)
+    };
+    let other = Uuid::new_v4([0x55; 16]);
+    let with = |change: &dyn Fn(&mut Target)| {
+        let mut t = was.clone();
+        change(&mut t);
+        Some(t)
+    };
+    let conflict = Doubt::Conflict(Conflict {
+        shown: "192.0.2.5:80".parse().unwrap(),
+        other: "192.0.2.6:80".parse().unwrap(),
+    });
+    let same = "\"In 1\" on \"Amp A\"";
+    for (is, words) in [
+        (
+            with(&|t| t.label = "Main PA".into()),
+            "\"Main PA\" on \"Amp A\"".into(),
+        ),
+        (
+            with(&|t| t.device_label = "Amp B".into()),
+            "\"In 1\" on \"Amp B\"".into(),
+        ),
+        (
+            with(&|t| t.device = other),
+            format!("{same} (another device, {other})"),
+        ),
+        (
+            with(&|t| t.control = elsewhere("192.0.2.11:3212", node_id())),
+            format!("{same} (controlled at another address, 192.0.2.11:3212)"),
+        ),
+        (
+            with(&|t| t.control = elsewhere("192.0.2.10:3212", other)),
+            format!("{same} (on another node, {other})"),
+        ),
+        (
+            with(&|t| t.doubt = Some(conflict)),
+            format!("{same}, and 192.0.2.5:80 and 192.0.2.6:80 differ on what it is"),
+        ),
+        (None, "gone".into()),
+    ] {
+        let want = Outcome::TargetChanged {
+            was: Box::new(was.clone()),
+            is: is.clone().map(Box::new),
+        };
+        assert_eq!(
+            want.to_string(),
+            format!("Changed meanwhile: was {same}, is now {words}")
+        );
+        assert!(want.is_final() && !want.is_shown());
+        // It changed right before the request: found by that comparison.
+        let mut n = node();
+        let mut o = op(&n, vec![connect(id)], When::Now);
+        loop {
+            let ready = o.wake_at(now) == Some(now) || o.wake_at(now).is_none();
+            assert!(ready);
+            NOW.with_borrow_mut(|now| now.insert(id, is.clone()));
+            let Some(call) = o.poll_compared(now, &Is(still)) else {
+                break;
+            };
+            assert_eq!(call.method, "GET");
+            let reply = n.answer(&call, tai(now));
+            o.answer(now, call.id, reply);
+        }
+        assert_eq!(o.outcome(id), Some(&want));
+        assert_eq!(n.sent("PATCH"), 0);
+        // It had changed while it was held.
+        NOW.with_borrow_mut(|now| now.insert(id, is.clone()));
+        let made = Operation::new(
+            control.clone(),
+            Side::Receiver,
+            vec![connect(id).on(was.clone())],
+            When::Now,
+            CallId(0),
+            Config::default(),
+            &Is(still),
+        );
+        match is.and_then(|t| t.doubt) {
+            Some(doubt) => {
+                assert_eq!(made.err(), Some(OperationFault::TargetInDoubt(id, doubt)));
+            }
+            None => assert_eq!(made.unwrap().outcome(id), Some(&want)),
+        }
+    }
+
+    // A registry that is out of reach meanwhile says nothing against it.
+    let mut n = node();
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let away = with(&|t| t.doubt = Some(Doubt::NotConfirmed));
+    NOW.with_borrow_mut(|now| now.insert(id, away));
+    o.compare(&Is(still));
+    run(&mut o, &mut [&mut n], now);
+    assert!(o.outcome(id).unwrap().is_shown());
+
+    // Every change says what was seen, and of the right one.
+    let make = |item: Item| {
+        Operation::new(
+            control.clone(),
+            Side::Receiver,
+            vec![item],
+            When::Now,
+            CallId(0),
+            Config::default(),
+            &Is(still),
+        )
+        .err()
+    };
+    let bare = Item::receiver(id, &disconnect_patch());
+    assert_eq!(make(bare.clone()), Some(OperationFault::TargetNotShown(id)));
+    for wrong in [
+        with(&|t| t.id = other),
+        with(&|t| t.side = Side::Sender),
+        with(&|t| t.control = elsewhere("192.0.2.11:3212", node_id())),
+    ] {
+        let made = make(bare.clone().on(wrong.unwrap()));
+        assert_eq!(made, Some(OperationFault::OtherTarget(id)));
+    }
+    let unsure = with(&|t| t.doubt = Some(Doubt::NotConfirmed)).unwrap();
+    let fault = OperationFault::TargetInDoubt(id, Doubt::NotConfirmed);
+    assert_eq!(make(bare.on(unsure)), Some(fault));
+}
+
+#[test]
+fn a_take_looks_each_change_up_once_before_its_request() {
+    struct Counts(std::cell::Cell<usize>);
+    impl Now for Counts {
+        fn sender(&self, _: Uuid) -> Option<Shown> {
+            self.0.set(self.0.get() + 1);
+            Some(saw())
+        }
+        fn target(&self, side: Side, id: Uuid) -> Option<Target> {
+            Is(still).target(side, id)
+        }
+    }
+    host(Some(SDP));
+    let made = new_take(
+        Hall::entries(150),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    );
+    let mut take = made.unwrap();
+    let is = std::rc::Rc::new(Counts(std::cell::Cell::new(0)));
+    let mut hall = Hall::new(150);
+    hall.is = Some(is.clone());
+    hall.run(&mut take, Duration::ZERO, None, &|_| {
+        Some(Duration::from_millis(20))
+    });
+    assert!(take.report().all_done(), "{}", take.report());
+    println!("{} look-ups for 150 devices", is.0.get());
+    assert!(is.0.get() <= 300, "{}", is.0.get());
+}
+
+#[test]
 fn a_nodes_own_api_is_asked_only_at_the_address_of_its_control() {
     // What is asked first of a Control with this Node resource.
     let first = |resource: Option<Value>, peers: &dyn link::PeerFilter| {
@@ -719,7 +1174,7 @@ fn a_nodes_own_api_is_asked_only_at_the_address_of_its_control() {
         let control = control_of(&device.to_string(), ip("192.0.2.5"), &all)
             .unwrap()
             .of_node(node_id(), text.as_deref(), ip("192.0.2.5"), peers);
-        let mut o = Operation::new(
+        let mut o = new_op(
             control,
             Side::Receiver,
             vec![connect(n.receivers[0])],
@@ -1372,7 +1827,7 @@ fn a_device_is_untrusted() {
     let many: Vec<Item> = (0..=256u32)
         .map(|k| connect(Uuid::new_v4((k as u128 + 1).to_be_bytes())))
         .collect();
-    let made = Operation::new(
+    let made = new_op(
         n.control(),
         Side::Receiver,
         many,
@@ -1382,7 +1837,7 @@ fn a_device_is_untrusted() {
         &still,
     );
     assert_eq!(made.err(), Some(OperationFault::TooMany));
-    let made = Operation::new(
+    let made = new_op(
         n.control(),
         Side::Receiver,
         vec![connect(id), connect(id)],
@@ -1598,7 +2053,7 @@ fn hold_five_take_and_one_refuses() {
         tai: tai(now + lead),
         due: now + lead,
     };
-    let mut take = Take::new(all, when, Some(secs(3)), &Config::default(), &still).unwrap();
+    let mut take = new_take(all, when, Some(secs(3)), &Config::default(), &still).unwrap();
     assert_eq!(take.operations().len(), 2, "one for each device");
     assert_eq!(take.report().waiting.len(), 5);
     assert!(!take.report().all_done());
@@ -1651,7 +2106,7 @@ fn hold_five_take_and_one_refuses() {
     assert!(undo.unread.is_empty() && undo.pending.is_empty());
     let undo = undo.entries;
     assert_eq!(undo.len(), 4);
-    let mut back = Take::new(undo, When::Now, None, &Config::default(), &still).unwrap();
+    let mut back = new_take(undo, When::Now, None, &Config::default(), &still).unwrap();
     run(&mut back, &mut [&mut a, &mut b], now + secs(10));
     assert!(back.report().all_done());
     assert_eq!(
@@ -1675,7 +2130,7 @@ fn a_device_that_does_not_answer_and_one_changed_meanwhile() {
     all[1].item = all[1].item.clone().held(&held);
     all.extend(entries(&b, &[0, 1]));
     // The list was read by a slow walk: 95 s old when the person decided.
-    let mut take = Take::new(all, When::Now, Some(secs(95)), &Config::default(), &still).unwrap();
+    let mut take = new_take(all, When::Now, Some(secs(95)), &Config::default(), &still).unwrap();
     run(&mut take, &mut [&mut a, &mut b], secs(200));
     let report = take.report();
     assert_eq!(
@@ -1693,7 +2148,7 @@ fn a_device_that_does_not_answer_and_one_changed_meanwhile() {
     assert_eq!(b.sent("POST") + b.sent("PATCH"), 0);
     // The age is said from ten seconds on, and "never read whole" too.
     let age = |age| {
-        Take::new(
+        new_take(
             entries(&a, &[0]),
             When::Now,
             age,
@@ -1707,7 +2162,7 @@ fn a_device_that_does_not_answer_and_one_changed_meanwhile() {
     assert_eq!(age(Some(Duration::from_millis(9_999))), None);
     assert_eq!(age(Some(secs(10))), Some(secs(10)));
     assert_eq!(age(None), None);
-    let never = Take::new(
+    let never = new_take(
         entries(&a, &[0]),
         When::Now,
         Some(Duration::MAX),
@@ -1727,7 +2182,7 @@ fn op_is(
     when: When,
     is: &dyn Fn(Uuid) -> Option<Shown>,
 ) -> Operation {
-    Operation::new(
+    new_op(
         node.control(),
         Side::Receiver,
         items,
@@ -1847,7 +2302,7 @@ fn a_sender_that_changes_up_to_the_moment_of_sending_stops_the_change() {
     let mut o = op(&a, vec![connect(a.receivers[0])], When::Now);
     let call = o.poll(now).unwrap();
     assert_eq!((call.method, call.addr), ("GET", a.addr));
-    o.compare(&|_| Some(is.clone()));
+    o.compare(&Is(|_| Some(is.clone())));
     assert_eq!(o.outcome(a.receivers[0]), Some(&Outcome::Waiting));
     assert_eq!(o.poll(now), None, "and nothing more is asked for it");
     let reply = a.answer(&call, tai(now));
@@ -1863,7 +2318,7 @@ fn a_sender_that_changes_up_to_the_moment_of_sending_stops_the_change() {
         let reply = a.answer(&call, tai(now));
         o.answer(now, call.id, reply);
     }
-    o.compare(&|_| None);
+    o.compare(&Is(|_| None));
     run(&mut o, &mut [&mut a], now);
     assert_eq!(o.outcome(a.receivers[0]), Some(&changed(&saw, None)));
     assert_eq!((a.sent("PATCH"), a.sent("POST")), (0, 0));
@@ -1873,7 +2328,7 @@ fn a_sender_that_changes_up_to_the_moment_of_sending_stops_the_change() {
     let mut o = op(&a, vec![connect(a.receivers[1])], When::Now);
     let call = to_request(&mut o, &mut a, now);
     assert_eq!(call.method, "PATCH");
-    o.compare(&|_| None);
+    o.compare(&Is(|_| None));
     let reply = a.answer(&call, tai(now));
     o.answer(now, call.id, reply);
     run(&mut o, &mut [&mut a], now);
@@ -1987,7 +2442,7 @@ fn a_change_that_names_a_sender_says_which_one_was_seen() {
     let a = node_at("192.0.2.10:3212", 1);
     let id = a.receivers[0];
     let make = |item: Item| {
-        Operation::new(
+        new_op(
             a.control(),
             Side::Receiver,
             vec![item],
@@ -2142,7 +2597,7 @@ fn one_receiver_twice_in_a_take_is_refused() {
         side: Side::Receiver,
         item: connect(a.receivers[0]),
     };
-    let made = Take::new(
+    let made = new_take(
         vec![by("v1.1"), by("v1.2")],
         When::Now,
         None,
@@ -2197,6 +2652,8 @@ struct Hall {
     first: BTreeMap<usize, Duration>,
     /// When the Sender's file was asked for.
     files: Vec<Duration>,
+    /// What is compared before each request.
+    is: Option<std::rc::Rc<dyn Now>>,
 }
 
 /// A file is asked for twice in half a second by nobody.
@@ -2260,7 +2717,10 @@ impl Hall {
             (0..self.count).map(|n| (Hall::addr(n), n)).collect();
         let mut out: Vec<(Duration, Call, bool)> = Vec::new();
         for _ in 0..100_000 {
-            while let Some(call) = take.poll(now) {
+            while let Some(call) = match &self.is {
+                Some(is) => take.poll_compared(now, &**is),
+                None => take.poll(now),
+            } {
                 let after = match numbers.get(&call.addr) {
                     None => {
                         self.files.push(now);
@@ -2327,6 +2787,7 @@ impl Hall {
             most: 0,
             first: BTreeMap::new(),
             files: Vec::new(),
+            is: None,
         }
     }
 }
@@ -2338,7 +2799,7 @@ fn forty_dead_devices_at_the_front_hold_up_nobody() {
     let when = When::At { tai: tai(due), due };
     let dead = |n: usize| (n >= 40).then_some(Duration::from_millis(20));
     let mut hall = Hall::new(300);
-    let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
+    let make = || new_take(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
     let mut take = make();
     hall.run(&mut take, start, Some(due), &dead);
     let report = take.report();
@@ -2380,7 +2841,7 @@ fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
         let is = |n: &usize| s.contains(now, Hall::addr(*n).ip());
         (0..300).filter(is).count()
     };
-    let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
+    let make = || new_take(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
     let mut hall = Hall::new(300);
     let mut take = make();
     hall.run(&mut take, start, Some(due), &dead);
@@ -2392,7 +2853,7 @@ fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
     let due = start + secs(1);
     let when = When::At { tai: tai(due), due };
     let mut hall = Hall::new(300);
-    let mut take = Take::new(Hall::entries(300), when, None, &Config::default(), &still)
+    let mut take = new_take(Hall::entries(300), when, None, &Config::default(), &still)
         .unwrap()
         .silent_last(&|ip| silent.contains(start, ip));
     hall.run(&mut take, start, Some(due), &dead);
@@ -2404,7 +2865,7 @@ fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
     // Ten are back, and are no longer put last after that.
     let back = |n: usize| (!(10..100).contains(&n)).then_some(Duration::from_millis(20));
     let mut hall = Hall::new(300);
-    let mut take = Take::new(
+    let mut take = new_take(
         Hall::entries(300),
         When::Now,
         None,
@@ -2441,7 +2902,7 @@ fn slow_device(
             Uuid::new_v4(id)
         })
         .collect();
-    let mut o = Operation::new(
+    let mut o = new_op(
         control,
         Side::Receiver,
         ids.iter()
@@ -2639,7 +3100,7 @@ fn a_file_that_many_devices_need_is_read_for_all_of_them() {
     // half a second.
     let quick = |_: usize| Some(Duration::from_millis(20));
     let mut hall = Hall::new(300);
-    let mut take = Take::new(
+    let mut take = new_take(
         Hall::entries(300),
         When::Now,
         None,
@@ -2664,7 +3125,7 @@ fn sixteen_devices_have_a_place_and_the_silent_wait_beside() {
     let quick = |_: usize| Some(Duration::from_millis(20));
     let mut hall = Hall::new(200);
     let make = |count| {
-        Take::new(
+        new_take(
             Hall::entries(count),
             When::Now,
             None,
@@ -2705,7 +3166,7 @@ fn sixteen_devices_have_a_place_and_the_silent_wait_beside() {
 
 #[test]
 fn a_device_whose_answer_has_begun_keeps_its_place() {
-    let mut take = Take::new(
+    let mut take = new_take(
         Hall::entries(17),
         When::Now,
         None,
@@ -3140,7 +3601,7 @@ fn a_cancel_stops_only_the_change_it_is_for() {
     // A cancel is nothing else, and nothing else is a cancel: with
     // "now" it would activate whatever is staged.
     let make = |item: Item, when| {
-        Operation::new(
+        new_op(
             n.control(),
             Side::Receiver,
             vec![item],
@@ -3195,7 +3656,7 @@ fn a_silent_sender_holds_up_nobody_and_no_check_grows_old() {
             .into_iter()
             .find(|s| s.sender == id)
     };
-    let mut o = Operation::new(
+    let mut o = new_op(
         n.control(),
         Side::Receiver,
         items,
@@ -3280,25 +3741,32 @@ fn undo_puts_back_what_was_there_right_before_our_change() {
         let reply = n.answer(&call, tai(at));
         o.answer(at, call.id, reply);
     }
-    assert_eq!(order[..2], ["GET", "PATCH"]);
+    // (Its `/active`, and who it is.)
+    assert_eq!(order[..3], ["GET", "GET", "PATCH"]);
 
     // A Sender's device that takes two seconds for each file, and a
-    // Receiver's that takes two for each read: no read is ever a second
-    // old, and still each is asked a few times at most.
+    // Receiver's that takes two for each read, and answers one after the
+    // other: no read is ever a second old, and still each is asked a few
+    // times at most.
     let mut o = op(&n, vec![connect(n.receivers[1])], When::Now);
     let mut now = secs(10);
     let mut calls = 0;
+    let mut free: BTreeMap<SocketAddr, Duration> = BTreeMap::new();
+    let mut out: Vec<(Duration, Call)> = Vec::new();
     while !o.is_done() && calls < 100 {
-        let Some(call) = o.poll(now) else {
-            // (It may have given up just now.)
-            now = o.wake_at(now).unwrap_or(now);
+        while let Some(call) = o.poll(now) {
+            calls += 1;
+            let slow = call.method == "GET" && o.outcome(n.receivers[1]) == Some(&Outcome::Waiting);
+            let free = free.entry(call.addr).or_default();
+            *free = now.max(*free) + if slow { secs(2) } else { Duration::ZERO };
+            out.push((*free, call));
+        }
+        let next = out.iter().map(|(at, _)| *at).chain(o.wake_at(now)).min();
+        now = next.unwrap_or(now).max(now);
+        let Some(k) = out.iter().position(|(at, _)| *at <= now) else {
             continue;
         };
-        calls += 1;
-        let slow = call.method == "GET" && o.outcome(n.receivers[1]) == Some(&Outcome::Waiting);
-        if slow {
-            now += secs(2);
-        }
+        let (_, call) = out.remove(k);
         let reply = if call.addr == host_addr() {
             host_answer(&call)
         } else {
@@ -3306,6 +3774,7 @@ fn undo_puts_back_what_was_there_right_before_our_change() {
         };
         o.answer(now, call.id, reply);
     }
+    println!("{calls} calls to a device that answers one at a time");
     assert!(calls <= 14, "{calls}");
     // It is slow, not silent: its change goes out, on reads as young as
     // it gives.
@@ -3330,7 +3799,7 @@ fn many_receivers_of_silent_senders_wait_for_one_time_out() {
         items.push(Item::connect(Uuid::new_v4([k; 16]), of(k % 40), SDP));
     }
     let is = |id: Uuid| (0..40).map(of).find(|s| s.sender == id);
-    let mut o = Operation::new(
+    let mut o = new_op(
         n.control(),
         Side::Receiver,
         // (Version and variant bits make some IDs equal: one each.)
@@ -3374,7 +3843,7 @@ fn a_stream_names_its_sender_or_says_that_it_has_none() {
     let id = n.receivers[0];
     let mut without = connect_patch(sender(), SDP);
     let make = |item: Item| {
-        Operation::new(
+        new_op(
             n.control(),
             Side::Receiver,
             vec![item],
@@ -3580,7 +4049,7 @@ fn undo_looks_at_what_nobody_asked_for_and_at_the_old_sender() {
     assert_eq!(items.len(), 1);
     let ours = n.active(id);
     let back = |n: &mut Node, item: Item, is: &dyn Fn(Uuid) -> Option<Shown>| {
-        let mut b = Operation::new(
+        let mut b = new_op(
             n.control(),
             Side::Receiver,
             vec![item],
@@ -3744,7 +4213,7 @@ fn active_is_what_the_device_shows_and_undo_touches_only_what_we_set() {
                 n.slow, n.behind, n.no_bulk
             );
         }
-        let mut take = Take::new(entries, when, Some(secs(1)), &Config::default(), &still).unwrap();
+        let mut take = new_take(entries, when, Some(secs(1)), &Config::default(), &still).unwrap();
         n.log.clear();
         n.bodies.clear();
         let mut said_active = BTreeSet::new();
@@ -3887,10 +4356,10 @@ fn active_is_what_the_device_shows_and_undo_touches_only_what_we_set() {
         }
         let pre: Vec<Value> = ids.iter().map(|id| n.active(*id)).collect();
         n.bodies.clear();
-        let mut back = Take::new(entries, When::Now, None, &Config::default(), &|_| None).unwrap();
+        let mut back = new_take(entries, When::Now, None, &Config::default(), &|_| None).unwrap();
         run(&mut back, &mut [&mut n], now);
         if !undo.pending.is_empty() {
-            let mut cancel = Take::new(
+            let mut cancel = new_take(
                 undo.pending,
                 When::Cancel,
                 None,
