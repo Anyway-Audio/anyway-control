@@ -340,8 +340,6 @@ async fn ctrl_c_cancels_what_is_not_due_and_a_new_run_can_undo() {
     assert_eq!(h.files(), 0);
 }
 
-/// A second Ctrl-C ends it at once: with the devices held up, so that no
-/// cancel is answered.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ctrl_c_ends_a_watch() {
@@ -358,6 +356,8 @@ async fn ctrl_c_ends_a_watch() {
     }
 }
 
+/// A second Ctrl-C ends it at once: with the devices held up, so that no
+/// cancel is answered.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_ctrl_c_ends_it_and_says_what_is_still_to_happen() {
