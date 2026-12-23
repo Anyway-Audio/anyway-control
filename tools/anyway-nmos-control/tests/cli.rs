@@ -372,12 +372,24 @@ async fn a_second_ctrl_c_ends_it_and_says_what_is_still_to_happen() {
     assert_eq!(h.files(), 1, "and can be cancelled by a new run");
 }
 
+/// An address that nothing listens on: a socket bound there and kept bound,
+/// never listening, for as long as the returned socket lives. A port bound
+/// and let go can be given to another test's server before the connect; a
+/// socket that is bound and does not listen refuses the connect as a free
+/// port does. Keep the first of the pair until the test ends.
+fn nobody_there() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().unwrap())
+        .expect("a free port");
+    let addr = socket.local_addr().expect("a bound address");
+    (socket, addr)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_registry_that_is_down_is_said_and_no_undo_file_no_change() {
-    // Nobody listens there any more.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let down = listener.local_addr().unwrap();
-    drop(listener);
+    // Nobody listens there, and no other test is given the port.
+    let (_nobody, down) = nobody_there();
     let mut h = hall().await;
     let up = std::mem::replace(&mut h.registry, down);
     let id = h.amps[0].receivers[0].to_string();
