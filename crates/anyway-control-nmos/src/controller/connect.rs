@@ -87,14 +87,14 @@
 use core::fmt;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use super::link::{self, Admitted, LinkFault, PeerFilter, Reached, Scheme};
+use super::link::{self, Admitted, At, LinkFault, PeerFilter, Reached, Scheme};
 use super::mirror::Entry;
 pub use super::mirror::{CallId, Failure};
 use super::sources::{Copied, Doubt, Holds};
@@ -209,8 +209,8 @@ impl Side {
 /// One device's Connection API: where it is, and its version.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Control {
-    /// Where to connect.
-    pub addr: SocketAddr,
+    /// Where to connect, and which way.
+    pub addr: At,
     /// The version of the API there.
     pub version: ApiVersion,
     /// The path of the API, with a `/` at its end.
@@ -325,11 +325,7 @@ pub fn control_for(
 
 /// The Device of a resource by the word of the same source, or else of any:
 /// with where that was reached, and why nothing may be taken by it.
-fn device_of(
-    held: &dyn Holds,
-    from: SocketAddr,
-    device: Uuid,
-) -> Option<(&Entry, SocketAddr, Option<Doubt>)> {
+fn device_of(held: &dyn Holds, from: At, device: Uuid) -> Option<(&Entry, At, Option<Doubt>)> {
     match held.find_at(from, Kind::Device, device) {
         Some(entry) => Some((entry, from, None)),
         None => held
@@ -560,8 +556,8 @@ pub fn control_of(
 pub struct Call {
     /// Its number.
     pub id: CallId,
-    /// Where: an address, never a name.
-    pub addr: SocketAddr,
+    /// Where: an address, never a name, and which way.
+    pub addr: At,
     /// `GET`, `PATCH` or `POST`.
     pub method: &'static str,
     /// The request target.
@@ -2146,12 +2142,12 @@ pub struct Saved {
     /// Its ID.
     pub id: Uuid,
     /// The device's Connection API: its address, version and path.
-    addr: SocketAddr,
+    addr: At,
     version: String,
     base: String,
     /// The Node that a registry says is there, and its `/self`.
     node: Option<Uuid>,
-    node_api: Option<(SocketAddr, String)>,
+    node_api: Option<(At, String)>,
     /// Its `/active` before (JSON text), and the patch.
     before: Box<str>,
     asked: Box<str>,
@@ -2213,7 +2209,7 @@ impl Saved {
 
     /// The device's Connection API, if `peers` admits it now.
     pub fn control(&self, peers: &dyn PeerFilter) -> Result<Control, LinkFault> {
-        let link = |addr: SocketAddr, target: &str| {
+        let link = |addr: At, target: &str| {
             let good = target.starts_with('/')
                 && target.len() <= link::MAX_TARGET_BYTES
                 && target.bytes().all(|b| b.is_ascii_graphic() && b != b'#');

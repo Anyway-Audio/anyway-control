@@ -4,10 +4,10 @@
 //! The task that reads registries and Nodes.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyway_control_nmos::controller::link::At;
 use anyway_control_nmos::controller::mirror::{
     Call, Closed, Config, Failure, HttpAnswer, Outcome, SocketId,
 };
@@ -82,7 +82,7 @@ impl Reader {
     }
 
     /// The Nodes that announce themselves ([`Sources::set_nodes`]).
-    pub fn set_nodes(&self, found: &[SocketAddr]) {
+    pub fn set_nodes(&self, found: &[At]) {
         let shared = &self.0.shared;
         shared.lock().set_nodes(shared.now(), found);
         shared.set.notify_one();

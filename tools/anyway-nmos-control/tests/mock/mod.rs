@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyway_control_nmos::api::{Api, Applied, Cors, Face, NodeResources, TransportFileAnswer};
+use anyway_control_nmos::controller::link::At;
 use anyway_control_nmos::is05::{
     Connection, Constraints, FecMode, NmosError, ReceiverAuto, ReceiverLeg, ReceiverStaged,
     SenderStaged, TransportFile,
@@ -363,9 +364,9 @@ impl Node {
                     registrar.set(changed);
                 }
                 if let Some(call) = registrar.poll(start.elapsed()) {
-                    let answer = match call.registry.parse() {
-                        Err(_) => Answer::Failed,
-                        Ok(addr) => {
+                    let answer = match At::from_name(&call.registry) {
+                        None => Answer::Failed,
+                        Some(addr) => {
                             let call = HttpCall {
                                 addr,
                                 method: call.method,
@@ -390,7 +391,7 @@ impl Node {
                     eprintln!("{}: {event:?}", node.at);
                 }
                 let at = registrar.registry().filter(|_| registrar.is_registered());
-                *live.lock().unwrap() = at.and_then(|r| r.name.parse().ok());
+                *live.lock().unwrap() = at.and_then(|r| Some(At::from_name(&r.name)?.addr));
             }
         });
     }

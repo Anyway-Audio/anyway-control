@@ -36,6 +36,11 @@ pub struct Args {
     /// read where there is none.
     #[arg(long, value_name = "ADDRESS:PORT")]
     registry: Vec<SocketAddr>,
+    /// Go by this network card alone: its name as the system shows it, or its
+    /// own address. For a computer with two whose networks have the same
+    /// addresses; with --registry too.
+    #[arg(long, value_name = "CARD")]
+    card: Option<String>,
     /// Look on the interface with this address only.
     #[arg(long, value_name = "ADDRESS", conflicts_with = "registry")]
     interface: Option<Ipv4Addr>,
