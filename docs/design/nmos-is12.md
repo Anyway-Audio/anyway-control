@@ -126,6 +126,19 @@ message and nothing of the message is done. The connection stays open.
 
 No TLS and no authorization (BCP-003, IS-10): as the other NMOS APIs here.
 
+## Later
+
+- **Labels by a token.** Without a login an NMOS peer sets no user label.
+  Once IS-10 authorization is in (the authorization server of
+  `anyway-http`), a session whose token grants writing to `ncp` may be given
+  *administer*, and so set them. Nothing is prepared for it.
+- **Silence at a Sender's input.** Not looked for today. When the engine
+  measures its input levels, an input that is silent can be told in
+  `essenceStatus` (BCP-008-02, "Essence status", names it as an example of
+  a message).
+- **The link on macOS and Windows.** Both systems say whether an interface
+  has a link; it is not read yet.
+
 ## Tested
 
 On 2026-12-22, on Linux, in network namespaces that hold only loopback (or
