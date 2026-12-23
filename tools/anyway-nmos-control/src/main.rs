@@ -81,11 +81,26 @@ fn words(line: &str) -> Vec<String> {
     out
 }
 
+#[cfg(unix)]
+fn interrupts() -> std::io::Result<tokio::signal::unix::Signal> {
+    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+}
+
+#[cfg(windows)]
+fn interrupts() -> std::io::Result<tokio::signal::windows::CtrlC> {
+    tokio::signal::windows::ctrl_c()
+}
+
 async fn run(args: Args) -> Result<bool, String> {
     let command = args.command.clone();
     let (told, pressed) = watch::channel(0);
+    // One listener for the whole run, made before anything else happens:
+    // `tokio::signal::ctrl_c()` makes a new one on every call, and a Ctrl-C
+    // that arrives between one call's end and the next call's start (a busy
+    // machine, a second press close after the first) is seen by none.
+    let mut interrupts = interrupts().map_err(|e| format!("cannot listen for Ctrl-C: {e}"))?;
     tokio::spawn(async move {
-        while tokio::signal::ctrl_c().await.is_ok() {
+        while interrupts.recv().await.is_some() {
             told.send_modify(|n| *n += 1);
         }
     });
