@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Security** (`anyway-control-net`, features `websocket` and `web`): a WebSocket that sends pings, pongs or empty messages without end is closed with 1008. Each ping is answered, so that a few connections could slow every session of a device. A connection has 60 of them when it is new (`ws::IDLE_FRAMES`) and 10 more each second, of which it keeps up to 600: a client that pings ten times a second notices nothing. The same holds for a controller's WebSocket to a device.
+
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 
 The nine crates on crates.io move to `0.1.0-beta.11` together, each requiring the others at exactly that version. `anyway-dns`, `anyway-http` and `anyway-trust`, crates of Anyway Base, are now required at `0.1.0-beta.11`.
