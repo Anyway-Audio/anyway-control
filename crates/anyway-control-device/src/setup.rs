@@ -45,7 +45,11 @@ pub struct DeviceInfo {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Limits {
-    /// Sessions open at once (default 16).
+    /// Sessions open at once (default 16). The addresses of one IPv6 /64
+    /// together get three quarters of it unless
+    /// `max_sessions_per_ipv6_subnet` says otherwise: a site whose
+    /// controllers are all in one /64 sets that, or makes this a third
+    /// larger than the sessions it wants.
     pub max_sessions: usize,
     /// The largest PDU accepted, sync byte included (default
     /// [`DEFAULT_MAX_PDU_LEN`]).
@@ -145,7 +149,14 @@ pub struct Limits {
     /// too), loopback and no address are in no /64. A newcomer from a /64
     /// at its limit takes only the place of a session of that /64, by the
     /// rule of `max_sessions_per_address`, and is refused otherwise.
-    /// (Provisional.)
+    ///
+    /// The default grows with `max_sessions` (192 of 256, 768 of 1,024),
+    /// so a host that raises the table need not set this. But the last
+    /// quarter is never the /64's: a site where every controller is in
+    /// one IPv6 /64, a common LAN, and nothing comes by IPv4 gets three
+    /// quarters of `max_sessions` and no more. Such a site sets
+    /// `Some(usize::MAX)`, or `Some(n)`, or a `max_sessions` a third
+    /// larger than the sessions it wants. (Provisional.)
     pub max_sessions_per_ipv6_subnet: Option<usize>,
     /// How long a session that holds a lock may stay silent (nothing
     /// received), in ms, before its locks are released and their end
