@@ -142,6 +142,52 @@ fn nobody_can_talk_a_registry_down_by_its_address() {
 }
 
 #[test]
+fn no_announcement_bars_what_answers() {
+    // The review of db52fc4: a goodbye, and then its address with a
+    // sign-in, dropped a live registry. The same for a Node that is read,
+    // and for the registry that this program is registered with.
+    let live = |addr| addr == at(1);
+    for (not_used, priority) in [
+        (Some(NotUsed::SignIn), 10),
+        (Some(NotUsed::Protocol), 10),
+        (Some(NotUsed::Announcement), u32::MAX),
+        (None, 100),
+    ] {
+        for nodes in [false, true] {
+            let mut a = if nodes {
+                Announced::nodes()
+            } else {
+                Announced::registries()
+            };
+            a.found(s(1), key("a", 1), said("A", &[at(1)], 10));
+            a.found(s(1), key("b", 1), said("B", &[at(2)], 10));
+            a.review(s(2), &live);
+            a.lost(s(3), &key("a", 1));
+            let forged = Offer { priority, not_used };
+            for (name, addr) in [("a", at(1)), ("x", at(1)), ("b", at(2))] {
+                let mut said = said("A", &[addr], 0);
+                said.offer = forged;
+                a.found(s(3), key(name, 1), said);
+            }
+            for t in 4..500 {
+                a.review(s(t), &live);
+                let one = a.found_registries().into_iter().find(|f| f.addr == at(1));
+                let one = one.unwrap();
+                assert_eq!((one.not_used, one.priority), (None, 10));
+                assert!(!nodes || a.found_nodes().contains(&at(1)));
+            }
+            // Of the one that does not answer it counts.
+            let other = a.found_registries()[1];
+            assert_eq!((other.not_used, other.priority), (not_used, priority));
+            // It answers no more: then it was true, or it is gone.
+            a.review(s(499) + KEPT_FOR, &|_| false);
+            let one = a.found_registries()[0];
+            assert_eq!((one.not_used, one.priority), (not_used, priority));
+        }
+    }
+}
+
+#[test]
 fn one_registry_at_two_addresses_is_not_two() {
     let mut a = Announced::registries();
     // On two networks, each with its own address; and one at two on one.

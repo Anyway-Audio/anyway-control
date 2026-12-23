@@ -2652,6 +2652,8 @@ struct Hall {
     first: BTreeMap<usize, Duration>,
     /// When the Sender's file was asked for.
     files: Vec<Duration>,
+    /// Whoever serves files here says nothing.
+    no_files_at: Option<SocketAddr>,
     /// What is compared before each request.
     is: Option<std::rc::Rc<dyn Now>>,
 }
@@ -2722,6 +2724,7 @@ impl Hall {
                 None => take.poll(now),
             } {
                 let after = match numbers.get(&call.addr) {
+                    None if self.no_files_at == Some(call.addr) => None,
                     None => {
                         self.files.push(now);
                         Some(Duration::from_millis(5))
@@ -2787,9 +2790,40 @@ impl Hall {
             most: 0,
             first: BTreeMap::new(),
             files: Vec::new(),
+            no_files_at: None,
             is: None,
         }
     }
+}
+
+#[test]
+fn forty_devices_of_silent_senders_at_the_front_hold_up_nobody() {
+    // The review of 2a680fe: such a device answers for itself, again and
+    // again who it is, and waits for a file that never comes. Each of its
+    // answers kept its place: 24 of 300 were done, 236 too late.
+    let start = secs(10);
+    let due = start + secs(3);
+    let when = When::At { tai: tai(due), due };
+    let silent = |n: usize| Shown {
+        manifest: saw_at(200).manifest,
+        ..saw_at(100 + n as u8)
+    };
+    let mut entries = Hall::entries(300);
+    for (n, e) in entries.iter_mut().take(40).enumerate() {
+        e.item = Item::connect(e.item.id, silent(n), SDP);
+    }
+    let is = |id: Uuid| {
+        let theirs = (0..40).map(silent).find(|s| s.sender == id);
+        theirs.or_else(|| still(id))
+    };
+    let mut hall = Hall::new(300);
+    hall.no_files_at = silent(0).manifest.map(|m| m.addr());
+    let mut take = new_take(entries, when, None, &Config::default(), &is).unwrap();
+    hall.run(&mut take, start, Some(due), &|_| {
+        Some(Duration::from_millis(20))
+    });
+    let report = take.report();
+    assert_eq!((report.done.len(), report.not_done.len()), (260, 40));
 }
 
 #[test]

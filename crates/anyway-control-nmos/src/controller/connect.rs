@@ -2664,8 +2664,14 @@ impl Operation {
 
     /// An answer to one of its calls has begun: the caller may say so,
     /// for a [`Take`](super::take::Take) to keep a place for it.
-    pub fn heard(&mut self, now: Duration) {
-        self.quiet_since = now;
+    ///
+    /// The word who answers there, asked for once more, does not count: a
+    /// device gives it again and again while it waits for a file that
+    /// never comes, and would keep its place for that.
+    pub fn heard(&mut self, now: Duration, id: CallId) {
+        if !self.renewal.is_some_and(|(c, _)| c == id) {
+            self.quiet_since = now;
+        }
     }
 
     fn call_id(&mut self) -> CallId {
@@ -3249,7 +3255,7 @@ impl Operation {
     /// Takes what came of a call. An answer to a call this operation did
     /// not make, or made and has had answered, is ignored.
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
-        self.heard(now);
+        self.heard(now, id);
         // (An answer to a call that is not out says nothing of the device.)
         let of_the_device =
             self.slots.iter().any(|s| s.phase.call() == Some(id)) || self.is_who(id);

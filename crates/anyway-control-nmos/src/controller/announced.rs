@@ -8,12 +8,17 @@
 //! no clock: a browse tells what it found and lost.
 //!
 //! An announcement is anybody's word and proves nothing, neither that
-//! something is there nor that it is gone:
+//! something is there nor that it is gone. **What a device answers on its
+//! own connection counts more than anything announced: an announcement may
+//! add a candidate, and never takes away what works.** So:
 //!
 //! - One that ended (a goodbye that anyone can send, packets lost, a
 //!   registry that is started again) takes nothing away that still
 //!   answers, and what did answer is kept for [`KEPT_FOR`] after its last
 //!   answer: its devices stay in the list, not confirmed.
+//! - Of what answers, or did within that time, no announcement says that
+//!   it cannot be used (a sign-in, HTTPS only, a priority for
+//!   development): if that is so, it stops answering.
 //! - Two that announce one address: the one that says it can be used
 //!   counts, and the better priority.
 //! - What the TXT record says decides only whether it is asked at all.
@@ -24,7 +29,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use super::sources::{Found, NotUsed};
+use super::sources::{Found, NotUsed, DEVELOPMENT_PRIORITY};
 use crate::is04::API_VERSION;
 
 /// How long something stays listed after its announcement ended and it
@@ -47,6 +52,11 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// Whether it is used without a person's word.
+    fn is_usable(&self) -> bool {
+        self.not_used.is_none() && self.priority < DEVELOPMENT_PRIORITY
+    }
+
     /// A registry's TXT record (IS-04 v1.3 "Discovery - Registered
     /// Operation", "DNS-SD TXT Records"): `txt` gives the value of a key.
     pub fn of_registry<'a>(txt: impl Fn(&str) -> Option<&'a str>) -> Offer {
@@ -193,8 +203,14 @@ impl Announced {
 
     /// Brings what is known in line with what is announced.
     fn list(&mut self, now: Duration) {
-        for k in self.known.values_mut() {
+        let answers = |k: &Known| k.last_live.is_some_and(|at| now < at + KEPT_FOR);
+        // What was said of those that answer.
+        let mut said_before = BTreeMap::new();
+        for (addr, k) in &mut self.known {
             k.announced = false;
+            if answers(k) && k.offer.is_usable() {
+                said_before.insert(*addr, k.offer);
+            }
         }
         let one = self.one_address;
         for s in self.seen.values() {
@@ -214,10 +230,12 @@ impl Announced {
                 known.announced = true;
             }
         }
-        self.known.retain(|_, k| {
-            let answered = k.last_live.is_some_and(|at| now < at + KEPT_FOR);
-            k.announced || answered
-        });
+        for (addr, offer) in said_before {
+            if let Some(k) = self.known.get_mut(&addr).filter(|k| !k.offer.is_usable()) {
+                k.offer = offer;
+            }
+        }
+        self.known.retain(|_, k| k.announced || answers(k));
         let mut kept: Vec<(Duration, SocketAddr)> = self
             .known
             .iter()

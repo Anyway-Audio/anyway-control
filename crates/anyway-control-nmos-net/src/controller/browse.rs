@@ -8,9 +8,8 @@
 //! host name either.
 //!
 //! - [`Look`] browses for `_nmos-query._tcp` and gives the list to a
-//!   [`Reader`], with the registries that a person named. Only while there
-//!   is no registry that can be used does it browse for `_nmos-node._tcp`
-//!   too, as IS-04 v1.3 has it ("Discovery - Peer to Peer Operation",
+//!   [`Reader`], with the registries that a person named. Only while none
+//!   answers does it browse for `_nmos-node._tcp` too, as IS-04 v1.3 has it ("Discovery - Peer to Peer Operation",
 //!   "Client Interaction Procedure").
 //! - [`ToRegister`] browses for `_nmos-register._tcp`, for a program that
 //!   shows its own Node.
@@ -48,7 +47,7 @@ pub const REGISTER_TYPE: &str = "_nmos-register._tcp";
 /// The Node API's service type.
 pub const NODE_TYPE: &str = "_nmos-node._tcp";
 
-/// How long there must have been no registry before Nodes are browsed for:
+/// How long no registry must have answered before Nodes are browsed for:
 /// registries answer within a second or two.
 pub const NODES_AFTER: Duration = Duration::from_secs(3);
 
@@ -298,7 +297,7 @@ struct Looking {
     mdns: Mdns,
     query: One,
     nodes: Option<One>,
-    /// Since when there has been no registry that can be used.
+    /// Since when no registry has answered.
     none_since: Option<Duration>,
     reader: Reader,
     admits: Admits,
@@ -326,9 +325,8 @@ impl Looking {
             }
         }
         let registries = self.registries();
-        let usable =
-            |f: &Found| f.named || (f.not_used.is_none() && f.priority < DEVELOPMENT_PRIORITY);
-        if registries.iter().any(usable) {
+        // (By what answers, not by what is announced.)
+        if !self.reader.wants_nodes() {
             self.none_since = None;
             self.nodes = None;
         } else {
