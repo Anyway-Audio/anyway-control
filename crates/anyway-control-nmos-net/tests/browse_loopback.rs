@@ -133,6 +133,8 @@ async fn registries_and_nodes_are_found_and_looking_announces_nothing() {
     // A registry comes: it alone is read.
     let q = announce(&theirs, QUERY_TYPE, "Hall A", 49110, &GOOD);
     wait("the registry is read", || read(&r) == [at(49110)]);
+    // The browse for Nodes has ended with it, and what it counted.
+    wait("no Nodes are looked for", || look.nodes_not_usable() == 0);
     assert_eq!(look.label(at(49110)).as_deref(), Some("Hall A"));
     assert!(look.others_like_it().is_empty());
     let q2 = announce(&theirs, QUERY_TYPE, "Hall B", 49111, &GOOD);
