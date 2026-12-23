@@ -36,6 +36,10 @@ fn node(n: u32, v: u32) -> Value {
     json!({"id": id(n), "version": format!("{v}:0"), "label": format!("node {n} at {v}")})
 }
 
+fn mic(n: u32) -> Value {
+    json!({"id": id(n), "version": "1:0", "label": "Mic"})
+}
+
 fn reg(n: u8) -> SocketAddr {
     format!("192.0.2.{n}:8010").parse().unwrap()
 }
@@ -62,6 +66,8 @@ struct Host {
     down: bool,
     /// The Nodes it holds, by number, at a version.
     holds: BTreeMap<u32, u32>,
+    /// Of a Node: how many Senders its own API lists.
+    senders: u32,
     /// What else it holds: by the place of its kind, and its ID.
     more: BTreeMap<(usize, Uuid), Value>,
 }
@@ -80,11 +86,14 @@ struct Net {
     /// A person named some of its registries; or it has none.
     named: bool,
     nodes: bool,
+    /// The bytes and the resources that may be held.
+    most: (usize, usize),
 }
 
 impl Net {
     fn new(config: Config) -> Net {
         Net {
+            most: (config.max_bytes, config.max_resources),
             s: Sources::new(config, Limits::default(), 9),
             now: secs(1),
             hosts: BTreeMap::new(),
@@ -195,6 +204,10 @@ impl Net {
                         Some((n, v)) => (200, node(*n, *v)),
                         None => (500, Value::Null),
                     }
+                } else if target.ends_with("/senders") {
+                    let all = 0..host.senders;
+                    let sender = |n| mic(n + 9_000);
+                    (200, all.map(sender).collect())
                 } else {
                     (200, json!([]))
                 };
@@ -265,8 +278,8 @@ impl Net {
     /// What holds at any time.
     fn check(&mut self) {
         let (memory, count) = self.s.held();
-        // (No Node of these tests is large.)
-        assert!(memory <= 48 << 20 && count <= 65_536);
+        assert!(memory <= self.most.0, "{memory} bytes held");
+        assert!(count <= self.most.1, "{count} resources held");
         let listed: BTreeSet<(Kind, Uuid)> = Kind::ALL
             .into_iter()
             .flat_map(|k| self.s.iter(k).map(move |(id, _)| (k, id)))
@@ -1206,6 +1219,91 @@ fn no_registry_leaves_the_next_one_without_room() {
     n.s.set_registries(n.now, &[named(1), named(2)]);
     n.pass(5);
     assert_eq!((of(&n, 1), of(&n, 2)), (200, 200));
+}
+
+#[test]
+fn the_bound_holds_whoever_comes_and_no_node_loses_by_it() {
+    // Found by fuzzing: a registry on trial had filled all there is, and
+    // the Nodes' lists came on top. (`check` holds it to the bound at
+    // every step.)
+    let small = || {
+        let mut config = Config::default();
+        config.max_resources = 400;
+        config
+    };
+    let count = |n: &Net, k: u8| {
+        let mut all = n.s.mirrors();
+        all.find(|m| m.source().addr == reg(k))
+            .map_or(0, Mirror::len)
+    };
+    let node = |n: &mut Net, k: u8| n.put(reg(k), u32::from(k), Some(1));
+    let mut n = Net::new(small());
+    n.nodes = true;
+    for k in 0..1_000 {
+        n.put(reg(1), k + 2_000, Some(1));
+    }
+    node(&mut n, 50);
+    n.s.set_nodes(n.now, &[reg(50)]);
+    n.pass(1);
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(5);
+    assert!(n.s.trying().is_some());
+    assert_eq!(count(&n, 1), 399, "what the Node leaves");
+    // More Nodes come: each whole, and the one on trial yields.
+    let nodes: Vec<SocketAddr> = (50..70).map(reg).collect();
+    for k in 51..70 {
+        node(&mut n, k);
+    }
+    n.s.set_nodes(n.now, &nodes);
+    n.pass(3);
+    assert_eq!((n.labels().len(), count(&n, 1)), (20, 380));
+    // It takes over, and has all but half of a half for what was there.
+    n.pass(80);
+    assert_eq!((n.s.mirrors().count(), count(&n, 1)), (1, 400));
+
+    // A second named registry: equal parts, and what is over is put out.
+    let mut n = Net::new(small());
+    n.named = true;
+    for k in 0..1_000 {
+        n.put(reg(1), k, Some(1));
+        n.put(reg(2), k + 2_000, Some(1));
+    }
+    n.s.set_registries(n.now, &[named(1)]);
+    n.pass(5);
+    assert_eq!(count(&n, 1), 400);
+    n.s.set_registries(n.now, &[named(1), named(2)]);
+    n.pass(5);
+    assert_eq!((count(&n, 1), count(&n, 2)), (200, 200));
+    // And alone again it has all.
+    n.s.set_registries(n.now, &[named(1)]);
+    n.pass(400);
+    assert_eq!(count(&n, 1), 400);
+}
+
+#[test]
+fn a_large_node_keeps_what_it_has_when_more_are_announced() {
+    // An eighth of all at most, and that is not taken from it by others'
+    // announcements.
+    let mut config = Config::default();
+    config.max_resources = 800;
+    let mut n = Net::new(config);
+    n.nodes = true;
+    n.hosts.entry(reg(1)).or_default().senders = 80;
+    n.hosts.entry(reg(1)).or_default().holds.insert(1, 1);
+    n.s.set_nodes(n.now, &[reg(1)]);
+    n.pass(3);
+    let held = |n: &Net| {
+        let mut all = n.s.mirrors();
+        all.find(|m| m.source().addr == reg(1)).unwrap().len()
+    };
+    assert_eq!(held(&n), 81);
+    let many: Vec<SocketAddr> = (1..=200).map(reg).collect();
+    for k in 2..=200u8 {
+        n.put(reg(k), u32::from(k), Some(1));
+    }
+    n.s.set_nodes(n.now, &many);
+    n.pass(60);
+    assert_eq!((held(&n), n.labels().len()), (81, 200));
 }
 
 #[test]
