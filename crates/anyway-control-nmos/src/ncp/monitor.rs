@@ -131,6 +131,9 @@ const SYNC: usize = 2;
 const STREAM: usize = 3;
 const DOMAINS: [&str; 4] = ["Link", "Connection", "Synchronization", "Stream"];
 
+/// Beside `Healthy`, while an activation's grace runs and no packet came.
+const JUST_ON: &str = "Just switched on: no packets yet";
+
 const NOT_MEASURED: &str = "Not measured: ";
 
 /// What is left of a message after a recovery. That something was not
@@ -298,6 +301,8 @@ pub struct Monitor {
     off_since: Option<Duration>,
     /// Whether a packet was seen since that grace began.
     heard: bool,
+    /// Whether [`JUST_ON`] was said in that grace.
+    said_on: bool,
     alive: u64,
     /// When it was last observed, and with what.
     last: Option<(Duration, Observation)>,
@@ -342,6 +347,7 @@ impl Monitor {
             grace_until: None,
             off_since: None,
             heard: false,
+            said_on: false,
             alive: 0,
             last: None,
             source: None,
@@ -419,6 +425,7 @@ impl Monitor {
         if fresh || (activated && self.heard) {
             self.grace_until = Some(now + delay);
             self.heard = false;
+            self.said_on = false;
         }
         if activated {
             let shown_healthy = self.grace_until.is_some_and(|t| now < t) || fresh;
@@ -462,7 +469,24 @@ impl Monitor {
             self.domains[CONNECTION].read(&used(&o.connection), now, delay, grace);
             self.domains[STREAM].read(&used(&o.stream), now, delay, grace);
         }
+        self.say_just_on(o, grace && !activated);
         self.sum_up();
+    }
+
+    /// `Healthy` in the grace is the specification's word, not a
+    /// measurement. While no packet came, the message says so ("the reason
+    /// and further details as to why the current status value was chosen"),
+    /// from the look after the activation on, whose own messages are reset.
+    /// Once in a grace: a reset takes it away for good.
+    fn say_just_on(&mut self, o: &Observation, grace: bool) {
+        let d = &mut self.domains[CONNECTION];
+        let silent = grace && !self.heard && o.connection != Reading::Healthy;
+        if silent && !self.said_on && d.shown == Some(Level::Healthy) {
+            self.said_on = true;
+            d.message = Some(JUST_ON.into());
+        } else if !silent && d.message.as_deref() == Some(JUST_ON) {
+            d.message = None;
+        }
     }
 
     fn synchronization(&mut self, o: &Observation, now: Duration, delay: Duration, grace: bool) {
@@ -502,6 +526,10 @@ impl Monitor {
             // With no cause left to name (the messages were reset), none.
             self.overall_message = (!causes.is_empty()).then(|| causes.join("; "));
         } else if overall == 0 {
+            self.overall_message = None;
+        } else if self.domains[CONNECTION].message.as_deref() == Some(JUST_ON) {
+            self.overall_message = Some(JUST_ON.into());
+        } else if self.overall_message.as_deref() == Some(JUST_ON) {
             self.overall_message = None;
         } else if self.overall > 1 {
             self.overall_message = self.overall_message.as_deref().and_then(previously);

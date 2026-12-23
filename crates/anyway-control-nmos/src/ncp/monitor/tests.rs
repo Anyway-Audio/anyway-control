@@ -535,3 +535,44 @@ fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
     }
     assert!(looked > 50_000, "{looked}");
 }
+
+#[test]
+fn healthy_with_no_packet_yet_says_so() {
+    let said = |m: &Monitor| {
+        let text = |l, i| {
+            m.property(l, i)
+                .and_then(|v| v.as_str().map(str::to_string))
+        };
+        (shown(m)[0], text(3, 2), text(4, 5))
+    };
+    let just = Some(JUST_ON.to_string());
+    let mut m = Monitor::new();
+    m.observe(&idle(), s(0));
+    // The activation resets every message; the next look says why.
+    m.observe(&dead(1), s(1_000));
+    assert_eq!(said(&m), (1, None, None));
+    m.observe(&dead(1), s(1_250));
+    assert_eq!(said(&m), (1, just.clone(), just.clone()));
+    // Packets come: nothing more to say.
+    let o = Observation { alive: 1, ..good() };
+    m.observe(&o, s(1_500));
+    assert_eq!(said(&m), (1, None, None));
+    // None come: the fault takes its place at the end of the delay.
+    let mut m = Monitor::new();
+    m.observe(&idle(), s(0));
+    for t in (1_000..4_000).step_by(250) {
+        m.observe(&dead(1), s(t));
+    }
+    assert_eq!(said(&m), (1, just.clone(), just));
+    m.observe(&dead(1), s(4_000));
+    let fault = Some("no packets".to_string());
+    assert_eq!(said(&m), (3, Some("Connection: no packets".into()), fault));
+    // A reset in the delay takes it away for good, as any message.
+    let mut m = Monitor::new();
+    m.observe(&idle(), s(0));
+    m.observe(&dead(1), s(1_000));
+    m.observe(&dead(1), s(1_250));
+    m.reset();
+    m.observe(&dead(1), s(1_500));
+    assert_eq!(said(&m), (1, None, None));
+}

@@ -83,6 +83,12 @@ domains: healthy, partially healthy (why), unhealthy (why), **not measured
 - When it is turned on, the connection and the stream read `Healthy`, and
   no status gets worse until the delay is over (the grace). The counters and
   messages are reset unless `autoResetCountersAndMessages` is off.
+- **Healthy in the grace is the specification's word, not a measurement.**
+  While no packet has come, the connection's and the overall message say
+  "Just switched on: no packets yet". BCP-008 lets a message give further
+  details beside any status ("Connection status"); the activation itself
+  resets the messages, so it stands from the next look on (0.25 s in Anyway
+  Route), and a reset takes it away.
 - **A dead stream cannot be kept healthy by activating it.** An activation
   that changes nothing gives no grace and resets nothing. One that changes
   something, while it is on, gives another grace only if a packet came since
