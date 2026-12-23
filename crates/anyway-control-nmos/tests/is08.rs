@@ -236,7 +236,8 @@ fn an_action_reads_as_the_schemas_mean_it() {
     }
 }
 
-/// A Device in memory: applies all or, when told to fail, nothing.
+/// A Device in memory: applies all or, when told to fail, nothing. Its Input
+/// `free` went by `was-free` before.
 struct Device {
     io: Io,
     applied: usize,
@@ -246,6 +247,9 @@ struct Device {
 impl MapFace for Device {
     fn io(&mut self) -> Io {
         self.io.clone()
+    }
+    fn renamed(&mut self, action: Action) -> Action {
+        action.with_inputs(|id| (id == "was-free").then(|| "free".into()))
     }
     fn apply(&mut self, action: &Action, due: TaiTime) -> Result<TaiTime, NmosError> {
         if self.fail {
@@ -421,6 +425,29 @@ fn an_immediate_activation_is_one_change_and_is_never_listed() {
     let after = b.active();
     assert_eq!(after["map"]["a"]["1"]["input"], Value::Null);
     assert_eq!(after["activation"], active["activation"]);
+}
+
+#[test]
+fn an_input_that_got_another_identifier_is_known_by_the_old_one() {
+    let mut b = bench();
+    let old = on_a("was-free", &[(0, 1)]).with("b", 0, None);
+    let (status, answer) = b.post(immediate(&old));
+    assert_eq!(status, 200);
+    assert_eq!(b.dev.io.outputs["a"].map[0], to("free", 1));
+    let made = answer.as_object().unwrap().values().next().unwrap();
+    assert_eq!(made["action"]["a"]["0"]["input"], "free", "as it was made");
+    // Scheduled under the new name, due under the old: asked again then.
+    let later = on_a("was-free", &[(0, 6)]);
+    assert_eq!(
+        b.post(at("activate_scheduled_relative", "1:0", &later)).0,
+        202
+    );
+    assert_eq!(b.api.poll(t(1001, 0), &mut b.dev).len(), 1);
+    assert_eq!(b.dev.io.outputs["a"].map[0], to("free", 6));
+    // Any other is refused as before, and so is an Output that is not there.
+    assert_eq!(b.post(immediate(&on_a("was-fixed", &[(0, 1)]))).0, 400);
+    let ghost = json!({"activation": {"mode": "activate_immediate"}, "action": {"ghost": {}}});
+    assert_eq!(b.post(ghost).0, 400);
 }
 
 #[test]

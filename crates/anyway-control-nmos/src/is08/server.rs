@@ -28,6 +28,14 @@ pub trait MapFace {
     /// The Inputs, the Outputs and the active map, now.
     fn io(&mut self) -> Io;
 
+    /// `action` with each Input by its identifier now, for a platform whose
+    /// Input got another one while it stayed the same (a client may hold a
+    /// map read before). Asked before each check; what it returns is
+    /// checked, made and answered. As it is, unless the platform says else.
+    fn renamed(&mut self, action: Action) -> Action {
+        action
+    }
+
     /// Makes every entry of `action` (already checked against
     /// [`io`](Self::io)), **or none of them**, due at TAI time `due`, and
     /// returns the time it took effect. An error is the answer to an
@@ -145,7 +153,8 @@ impl ChannelMapping {
             .filter(|&i| self.pending[i].activation_time <= now)
             .min_by_key(|&i| (self.pending[i].activation_time, i))
         {
-            let p = self.pending.remove(i);
+            let mut p = self.pending.remove(i);
+            p.action = face.renamed(p.action);
             let result = face
                 .io()
                 .check(&p.action)
@@ -294,6 +303,7 @@ impl ChannelMapping {
         face: &mut impl MapFace,
     ) -> Result<(u16, Value), NmosError> {
         let (activation, action) = read_request(body)?;
+        let action = face.renamed(action);
         let mode = activation
             .mode
             .ok_or_else(|| NmosError::bad_request("activation mode is not to be null here"))?;

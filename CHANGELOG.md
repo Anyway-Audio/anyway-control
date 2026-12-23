@@ -10,7 +10,7 @@ note were written under the old names and stay as written.
 ## Unreleased
 
 - **Added: NMOS IS-08 and IS-09's server** (`anyway-control-nmos`; docs/design/plans/nmos-is08-is09.md).
-  - `is08`: the audio channel map of a device (`Io`, `Action`, every constraint checked), the Channel Mapping API v1.0 as a request handler (`ChannelMapping`, `MapFace`), and a controller's side with no I/O (`is08::client`). `api::Api::set_other_apis` lists it under `/x-nmos/`.
+  - `is08`: the audio channel map of a device (`Io`, `Action`, every constraint checked), the Channel Mapping API v1.0 as a request handler (`ChannelMapping`, `MapFace`), and a controller's side with no I/O (`is08::client`). `api::Api::set_other_apis` lists it under `/x-nmos/`. A platform whose Input got another identifier while it stayed the same can still take the old one (`MapFace::renamed`).
   - `is09::handle` serves a System API's `/global`; `is09::Reader` reads one at start, the next if it fails.
   - `anyway-nmos-registry --system FILE` serves a System API beside the registry, advertised as `_nmos-system._tcp` with `--announce`. `registry::Config` has a field `system`. **Breaking** (`anyway-control-nmos-net`, not published): `announce::start` takes whether to advertise one.
   - `registration::Registrar`: a call is given up after 5 s at most, however long the heartbeat interval, and a registry that forgets the Node under a longer interval is sent heartbeats every 5 s again. `registration::Registry::from_txt`: the first of a repeated TXT key counts (RFC 6763).

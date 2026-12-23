@@ -427,6 +427,17 @@ impl Action {
         self
     }
 
+    /// With each Input named as `to` says; where it says nothing, as it was.
+    #[must_use]
+    pub fn with_inputs(mut self, to: impl Fn(&str) -> Option<String>) -> Action {
+        for route in self.0.values_mut().flat_map(|m| m.values_mut()).flatten() {
+            if let Some(id) = to(&route.input) {
+                route.input = id;
+            }
+        }
+        self
+    }
+
     /// Whether it names no channel.
     pub fn is_empty(&self) -> bool {
         self.outputs().next().is_none()
