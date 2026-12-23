@@ -9,6 +9,7 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Fixed** (`anyway-control-nmos`, feature `is12-net`): a controller whose IS-12 session is ended while it still sends reads the reason. The connection was closed with its bytes unread, which resets it, and on Windows a reset takes away what was not read yet: it saw a lost connection. The server now ends its sending side and reads on until the controller closes, for at most 1 s and 1 MiB. A controller's own close is answered with one (RFC 6455 section 5.5.1), which it was not.
 - **Fixed** (`anyway-control-nmos`): an IS-05 or IS-08 body is read only in the form its schema has. A mode given as an object (`{"activate_immediate":null}`), and an object given as a list of its values, were taken as if they were right; they are answered 400. A program that counts or checks a request before handing it over could read it as something else than this crate did.
 - **Fixed** (`anyway-control-nmos`): what a registry refused for want of its parent (a Sender whose Device it had refused) is sent once it takes the parent. It stayed missing until it changed itself.
 - **Fixed** (`anyway-control-nmos`): a resource whose registration was on its way when its registry disappeared (from the list the program gives) is sent to the next one. One that still held the Node was never sent it.
