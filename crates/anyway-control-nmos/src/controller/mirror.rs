@@ -1855,6 +1855,8 @@ impl Mirror {
                     }
                 }
                 Mode::Polled(_) => match &self.walk {
+                    // (A walk waits for a read by ID that is out.)
+                    None if self.pin_call.is_some() => {}
                     None => {
                         sooner(self.next_full);
                         if self.asks_changes() {

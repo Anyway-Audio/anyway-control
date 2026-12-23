@@ -555,6 +555,22 @@ fn a_registry_that_never_answers_takes_no_node_away() {
         there("node 7 at 1", false),
     ];
     assert_eq!(of(&n), beside);
+    // It is back, and must prove itself again: the Nodes answer.
+    n.down(reg(1), false);
+    while n.s.standing(reg(1)) != Some(LIVE) {
+        n.pass(1);
+    }
+    n.pass(7);
+    assert!(n.s.wants_nodes(n.now));
+    assert_eq!(n.s.mirrors().count(), 3);
+    // Meanwhile a Node's own word goes before the registry's, however new
+    // that says it is, and is no conflict with it.
+    let six = n.s.get(Kind::Node, id(6)).unwrap();
+    assert_eq!(&*six.entry.label, "node 6 at 1");
+    assert!(six.confirmed && six.conflict.is_none());
+    n.pass(5);
+    assert!(!n.s.wants_nodes(n.now));
+    assert_eq!(n.s.mirrors().count(), 1);
 }
 
 #[test]
@@ -577,7 +593,12 @@ fn a_registry_that_answers_now_and_then_leaves_no_node_unsure() {
         assert_eq!(n.s.wants_nodes(n.now), !good_before);
         let mut unsure = 0;
         for _ in 0..40 {
+            // (Up until it is seen to be live, or this would only be one
+            // that is out.)
             n.down(reg(1), false);
+            while n.s.standing(reg(1)) != Some(LIVE) {
+                n.pass(1);
+            }
             n.pass(1);
             n.down(reg(1), true);
             for _ in 0..10 {
@@ -589,6 +610,46 @@ fn a_registry_that_answers_now_and_then_leaves_no_node_unsure() {
         println!("good before {good_before}: unsure for {unsure} s of 440");
         // (A good one that goes bad has its half minute first.)
         assert!(unsure <= if good_before { 40 } else { 0 }, "{unsure}");
+    }
+}
+
+#[test]
+fn what_nodes_had_goes_after_a_minute_whatever_the_registry_does() {
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.put(reg(50), 5, Some(1));
+    n.put(reg(1), 7, Some(1));
+    n.s.set_nodes(n.now, &[reg(50)]);
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(15);
+    assert_eq!(n.s.mirrors().count(), 1);
+    assert_eq!(n.labels(), ["node 5 at 1", "node 7 at 1"]);
+    // The registry goes, and the Node has gone too.
+    n.down(reg(1), true);
+    n.s.set_nodes(n.now, &[]);
+    n.pass(70);
+    assert_eq!(n.labels(), ["node 7 at 1"]);
+}
+
+#[test]
+fn one_that_is_live_at_last_is_not_left_for_another() {
+    // It took long to answer; now it does, and has not for ten seconds
+    // yet. Another is announced, and is no reason to leave it.
+    let mut n = Net::new(Config::default());
+    half(&mut n, reg(1), 1, 10);
+    n.down(reg(1), true);
+    n.down(reg(2), true);
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(100);
+    n.down(reg(1), false);
+    while n.s.standing(reg(1)) != Some(LIVE) {
+        n.pass(1);
+    }
+    n.s.set_registries(n.now, &[found(1, 10), found(2, 0)]);
+    for _ in 0..20 {
+        n.pass(1);
+        assert_eq!(n.s.reading().map(|f| f.addr), Some(reg(1)));
+        assert_eq!(taken(&n, 10), Ok(()));
     }
 }
 

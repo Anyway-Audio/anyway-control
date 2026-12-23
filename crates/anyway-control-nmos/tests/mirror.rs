@@ -2139,6 +2139,24 @@ fn a_pinned_resource_that_cannot_be_read_does_not_stop_the_mirror() {
 }
 
 #[test]
+fn a_walk_that_waits_for_a_read_by_id_wakes_nobody() {
+    // Found by fuzzing: the next walk is due while one resource is read by
+    // its ID. `poll` waits, and `wake_at` said "now", over and over.
+    let mut m = polled_with(Config::default());
+    answer_walk(&mut m, secs(0), &[thing(1)], "9:0");
+    m.set_pinned(&[(Kind::Sender, id_of(&thing(7)))]);
+    let (id, target) = http(&mut m, secs(1));
+    assert!(target.contains("/senders/"), "{target}");
+    for t in [1, 100, 1_000] {
+        while m.poll(secs(t)).is_some() {}
+        assert!(m.wake_at(secs(t)).is_none_or(|at| at > secs(t)), "at {t} s");
+    }
+    m.answer(secs(1_000), id, status(404));
+    assert!(m.wake_at(secs(1_000)).is_some_and(|at| at <= secs(1_000)));
+    assert!(m.poll(secs(1_000)).is_some());
+}
+
+#[test]
 fn a_shorter_list_of_pins_loses_no_call() {
     // 1b: the list shrinks between an answer and the next poll, and
     // while a read by ID is out.
