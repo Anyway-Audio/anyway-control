@@ -248,7 +248,9 @@ async fn dead_registries_there_first_do_not_keep_the_right_one_out() {
     ];
     let ours = driver(11, "look-test.local");
     let mut limits = Limits::default();
-    limits.try_for = Duration::from_secs(1);
+    // Long enough for the right one to be known before the first is given
+    // up.
+    limits.try_for = Duration::from_secs(6);
     let r = Reader::start(Arc::new(Nobody), Config::default(), limits, 1);
     let look = Look::start(&ours, r.clone(), all()).unwrap();
     let dead: Vec<Registration> = (0..16)
@@ -265,14 +267,16 @@ async fn dead_registries_there_first_do_not_keep_the_right_one_out() {
     wait("the right one is known", || {
         look.label(at(49190)).as_deref() == Some("Hall A")
     });
-    // (Two or three were tried by now, of sixteen of its priority; each of
-    // the others may come first.)
-    let from = Instant::now();
-    while r.with(|s| s.trying()) != Some(at(49190)) {
-        assert!(from.elapsed() < Duration::from_secs(25), "never tried");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    println!("and tried: {:?}", from.elapsed());
+    // It has no place on the list: the first of the sixteen is still tried.
+    assert!(
+        r.with(|s| s.standing(at(49190))).is_none(),
+        "listed at once"
+    );
+    // Nothing more is announced. When that one is given up, it has a place,
+    // and with it its turn.
+    wait("the right one is listed", || {
+        r.with(|s| s.standing(at(49190))).is_some()
+    });
     assert_eq!(r.with(|s| s.not_listed().0), 1);
     drop(dead);
 }
