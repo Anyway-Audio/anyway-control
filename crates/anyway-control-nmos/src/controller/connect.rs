@@ -1622,6 +1622,8 @@ pub struct Operation {
     no_bulk: bool,
     /// Whether it has asked for anything yet.
     started: bool,
+    /// Since when nothing has been heard of its calls.
+    quiet_since: Duration,
     list_age: Option<Duration>,
 }
 
@@ -1746,6 +1748,7 @@ impl Operation {
             sender_calls: 0,
             no_bulk: false,
             started: false,
+            quiet_since: Duration::ZERO,
             list_age: None,
         };
         op.compare(is);
@@ -1858,6 +1861,17 @@ impl Operation {
             || (self.started && self.slots.iter().any(Slot::unsent))
     }
 
+    /// While calls are out: since when nothing has been heard of any.
+    pub(super) fn quiet_since(&self) -> Option<Duration> {
+        (self.in_flight + self.sender_calls > 0).then_some(self.quiet_since)
+    }
+
+    /// An answer to one of its calls has begun: the caller may say so,
+    /// for a [`Take`](super::take::Take) to keep a place for it.
+    pub fn heard(&mut self, now: Duration) {
+        self.quiet_since = now;
+    }
+
     fn call_id(&mut self) -> CallId {
         self.started = true;
         let id = CallId(self.next_call);
@@ -1944,6 +1958,15 @@ impl Operation {
 
     /// The next call to make, if any is due at `now`.
     pub fn poll(&mut self, now: Duration) -> Option<Call> {
+        let none_out = self.quiet_since().is_none();
+        let call = self.next_due(now)?;
+        if none_out {
+            self.quiet_since = now;
+        }
+        Some(call)
+    }
+
+    fn next_due(&mut self, now: Duration) -> Option<Call> {
         if matches!(self.when, When::At { due, .. } if now >= due) {
             // Its time has come. What is not out is not sent: a device
             // would refuse it, or switch at once and alone.
@@ -2158,7 +2181,10 @@ impl Operation {
     /// Ends an item that is not to be sent: at once, or, while a read
     /// of its own is under way, when that read is in.
     fn stop(slot: &mut Slot, outcome: Outcome) {
-        if slot.reading() {
+        if slot.changed == Some(Outcome::TooLate) && matches!(outcome, Outcome::NoAnswer { .. }) {
+            // It was late because nobody answered: that is the reason.
+            slot.changed = Some(outcome);
+        } else if slot.reading() {
             slot.changed.get_or_insert(outcome);
         } else {
             Self::finish(slot, outcome);
@@ -2257,6 +2283,7 @@ impl Operation {
     /// Takes what came of a call. An answer to a call this operation did
     /// not make, or made and has had answered, is ignored.
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
+        self.heard(now);
         let limit = self.config.resource_bytes;
         // A read before.
         if let Some(i) = self

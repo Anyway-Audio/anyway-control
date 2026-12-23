@@ -1955,74 +1955,237 @@ fn a_scheduled_change_is_not_sent_once_its_time_has_passed() {
     assert!(o.undo().is_empty());
 }
 
-#[test]
-fn sixteen_devices_at_a_time_and_a_dead_one_gives_its_place_back() {
-    let nodes: Vec<Node> = (0..40u8)
-        .map(|n| node_at(&format!("192.0.2.{}:80", n + 100), n))
-        .collect();
-    let now = secs(10);
-    let of = |when| {
-        let mut n = 0;
-        let entries = nodes
-            .iter()
-            .map(|node| {
-                n += 1;
-                let mut e = entries(node, &[0]).remove(0);
-                // (Two of the salts give the same IDs.)
-                e.item = connect(Uuid::new_v4([n; 16]));
-                e
+/// `count` devices of one Receiver each, played by numbers: a call to
+/// one takes `takes(n)` (`None`: it says nothing, and the call times
+/// out after its 5 s).
+struct Hall {
+    count: usize,
+    /// When each took its request, and when it plays it.
+    on: BTreeMap<usize, Duration>,
+    /// The most devices that had a call out at one time.
+    most: usize,
+    /// When each was first called.
+    first: BTreeMap<usize, Duration>,
+}
+
+impl Hall {
+    fn addr(n: usize) -> SocketAddr {
+        format!("10.0.{}.{}:80", n / 250, n % 250 + 1)
+            .parse()
+            .unwrap()
+    }
+
+    fn entries(count: usize) -> Vec<Entry> {
+        (0..count)
+            .map(|n| {
+                let mut id = [1; 16];
+                id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+                let device = json!({"controls": [{
+                    "type": "urn:x-nmos:control:sr-ctrl/v1.1",
+                    "href": format!("http://{}/x-nmos/connection/v1.1/", Hall::addr(n)),
+                }]});
+                Entry {
+                    control: control_of(&device.to_string(), Hall::addr(n).ip(), &all).unwrap(),
+                    side: Side::Receiver,
+                    item: connect(Uuid::new_v4(id)),
+                }
             })
-            .collect();
-        Take::new(entries, when, None, &Config::default(), &still).unwrap()
-    };
-    // None answers: 16 are asked, the next 16 when those have failed.
-    let asked = |take: &mut Take, at| {
-        let mut devices = BTreeSet::new();
-        let mut calls = Vec::new();
-        while let Some(call) = take.poll(at) {
-            assert_eq!(call.method, "GET");
-            if call.addr != host_addr() {
-                devices.insert(call.addr);
+            .collect()
+    }
+
+    fn shows(on: bool) -> Vec<u8> {
+        json!({
+            "sender_id": on.then(|| sender().to_string()), "master_enable": on,
+            "transport_file": {"data": on.then_some(SDP), "type": on.then_some("application/sdp")},
+            "transport_params": [{"multicast_ip": on.then_some("239.69.1.2"),
+                "source_ip": on.then_some("192.0.2.99"), "interface_ip": "192.0.2.10",
+                "destination_port": 5004, "rtp_enabled": true}],
+            "activation": {"mode": null, "requested_time": null, "activation_time": null},
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    /// Runs a Take from `now` until it is over; gives when it was.
+    fn run(
+        &mut self,
+        take: &mut Take,
+        mut now: Duration,
+        due: Option<Duration>,
+        takes: &dyn Fn(usize) -> Option<Duration>,
+    ) -> Duration {
+        let numbers: BTreeMap<SocketAddr, usize> =
+            (0..self.count).map(|n| (Hall::addr(n), n)).collect();
+        let mut out: Vec<(Duration, Call, bool)> = Vec::new();
+        for _ in 0..100_000 {
+            while let Some(call) = take.poll(now) {
+                let after = match numbers.get(&call.addr) {
+                    None => Some(Duration::from_millis(5)),
+                    Some(n) => {
+                        self.first.entry(*n).or_insert(now);
+                        if call.method == "PATCH" && takes(*n).is_some() {
+                            assert!(due.is_none_or(|due| now < due), "sent late");
+                            self.on.insert(*n, due.unwrap_or(now));
+                        }
+                        takes(*n)
+                    }
+                };
+                let ends = now + after.unwrap_or(call.timeout);
+                out.push((ends, call, after.is_some()));
             }
-            calls.push(call.id);
+            let devices: BTreeSet<_> = out.iter().map(|(_, c, _)| c.addr).collect();
+            self.most = self.most.max(devices.len());
+            if take.is_done() {
+                return now;
+            }
+            let next = out
+                .iter()
+                .map(|(at, ..)| *at)
+                .chain(take.wake_at(now))
+                .min();
+            let next = next.expect("not over, and nothing is awaited");
+            let ended = out.iter().position(|(at, ..)| *at <= next);
+            assert!(next > now || ended.is_some(), "it would spin");
+            now = next;
+            let Some(at) = ended else { continue };
+            let (_, call, answered) = out.remove(at);
+            let reply = if !answered {
+                Reply::Failed(Failure::Timeout)
+            } else if call.addr == host_addr() {
+                host_answer(&call)
+            } else {
+                let on = self
+                    .on
+                    .get(&numbers[&call.addr])
+                    .is_some_and(|at| *at <= now);
+                Reply::Answer {
+                    status: 200,
+                    body: Hall::shows(on),
+                }
+            };
+            take.answer(now, call.id, reply);
         }
-        (devices, calls)
+        panic!("the Take never ended");
+    }
+
+    fn new(count: usize) -> Hall {
+        Hall {
+            count,
+            on: BTreeMap::new(),
+            most: 0,
+            first: BTreeMap::new(),
+        }
+    }
+}
+
+#[test]
+fn forty_dead_devices_at_the_front_hold_up_nobody() {
+    let start = secs(10);
+    let due = start + secs(2);
+    let when = When::At { tai: tai(due), due };
+    let dead = |n: usize| (n >= 40).then_some(Duration::from_millis(20));
+    let mut hall = Hall::new(300);
+    let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
+    let mut take = make();
+    hall.run(&mut take, start, Some(due), &dead);
+    let report = take.report();
+    assert_eq!((report.done.len(), report.not_done.len()), (260, 40));
+    // And of the dead it says that they did not answer, not that they
+    // were late.
+    for line in &report.not_done {
+        assert_eq!(
+            line.outcome,
+            Outcome::NoAnswer {
+                stage: Stage::Before,
+                failure: Failure::Timeout
+            }
+        );
+    }
+
+    // Known not to answer: they go last, and cost the others nothing.
+    let mut hall = Hall::new(300);
+    let gone: BTreeSet<IpAddr> = (0..40).map(|n| Hall::addr(n).ip()).collect();
+    let mut take = make().silent_last(&|ip| gone.contains(&ip));
+    hall.run(&mut take, start, Some(due), &dead);
+    assert_eq!(take.report().done.len(), 260);
+    let healthy = (40..300).map(|n| hall.first[&n]).max().unwrap();
+    let silent = (0..40).map(|n| hall.first[&n]).min().unwrap();
+    assert!(healthy <= silent, "{healthy:?} {silent:?}");
+    // The report is in the order given all the same.
+    assert_eq!(take.report().not_done[0].addr, Hall::addr(0));
+}
+
+#[test]
+fn sixteen_devices_have_a_place_and_sixty_four_may_wait_beside() {
+    // Every one of 200 answers: never more than 16 at a time (and the
+    // Sender's).
+    let quick = |_: usize| Some(Duration::from_millis(20));
+    let mut hall = Hall::new(200);
+    let make = |count| {
+        Take::new(
+            Hall::entries(count),
+            When::Now,
+            None,
+            &Config::default(),
+            &still,
+        )
+        .unwrap()
     };
-    let mut take = of(When::Now);
-    let mut met = BTreeSet::new();
-    for (round, count) in [(0, 16), (1, 16), (2, 8)] {
-        let at = now + secs(5 * round);
-        let (devices, calls) = asked(&mut take, at);
-        assert_eq!(devices.len(), count);
-        assert_eq!(take.wake_at(at), None, "only answers are awaited");
-        met.extend(devices);
-        for id in calls {
-            take.answer(at + secs(5), id, Reply::Failed(Failure::Timeout));
-        }
-    }
-    assert_eq!(met.len(), 40);
-    assert!(take.is_done());
-    assert_eq!(take.report().not_done.len(), 40);
-    // At a time that comes while the first 16 still say nothing: the
-    // others are never asked, and nothing goes out late.
-    let mut take = of(When::At {
-        tai: tai(now + secs(2)),
-        due: now + secs(2),
+    let mut take = make(200);
+    hall.run(&mut take, secs(1), None, &quick);
+    assert!(take.report().all_done());
+    assert!(hall.most <= 17, "{}", hall.most);
+
+    // None answers: 16 at once, 16 more each half second, and when 64
+    // wait beside, no more until some have ended.
+    let mut hall = Hall::new(200);
+    let mut take = make(200);
+    hall.run(&mut take, secs(1), None, &|_| None);
+    assert_eq!(take.report().not_done.len(), 200);
+    assert!((80..=81).contains(&hall.most), "{}", hall.most);
+    let at = |ms: u64| {
+        let by = secs(1) + Duration::from_millis(ms);
+        hall.first.values().filter(|t| **t <= by).count()
+    };
+    // (The Senders' files come after 5 ms: the last that was heard.)
+    assert_eq!([at(0), at(499), at(510), at(1_015)], [16, 16, 32, 48]);
+    assert_eq!([at(2_100), at(4_900)], [80, 80]);
+
+    // A slow one, three quarters of a second for each answer, gives its
+    // place up, takes one again, and is done.
+    let mut hall = Hall::new(100);
+    let mut take = make(100);
+    hall.run(&mut take, secs(1), None, &|n| {
+        Some(Duration::from_millis(if n < 30 { 750 } else { 20 }))
     });
-    let (devices, calls) = asked(&mut take, now);
-    assert_eq!(devices.len(), 16);
-    for id in calls {
-        take.answer(now + secs(5), id, Reply::Failed(Failure::Timeout));
+    assert!(take.report().all_done(), "{}", take.report());
+}
+
+#[test]
+fn a_device_whose_answer_has_begun_keeps_its_place() {
+    let mut take = Take::new(
+        Hall::entries(17),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    )
+    .unwrap();
+    let mut calls = Vec::new();
+    while let Some(call) = take.poll(secs(1)) {
+        calls.push(call);
     }
-    let (devices, _) = asked(&mut take, now + secs(5));
-    assert!(devices.is_empty() && take.is_done());
-    let late = take
-        .report()
-        .not_done
-        .iter()
-        .filter(|l| l.outcome == Outcome::TooLate)
-        .count();
-    assert_eq!(late, 24);
+    let last = |calls: &[Call]| calls.iter().any(|c| c.addr == Hall::addr(16));
+    assert!(!last(&calls));
+    // Its first byte came after 400 ms: a quarter of a second later it
+    // still has its place, and so have all the others that began.
+    let at = |ms| secs(1) + Duration::from_millis(ms);
+    for call in &calls {
+        take.heard(at(400), call.id);
+    }
+    assert!(take.poll(at(650)).is_none());
+    assert_eq!(take.wake_at(at(650)), Some(at(900)));
+    assert_eq!(take.poll(at(900)).unwrap().addr, Hall::addr(16));
 }
 
 #[test]

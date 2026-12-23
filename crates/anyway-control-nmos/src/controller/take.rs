@@ -22,7 +22,11 @@
 //!
 //! At most [`DEVICES_AT_ONCE`] devices are being read or sent to at a
 //! time, however many there are; one whose request is answered and that
-//! waits for the Take's time gives its place to the next. What is kept
+//! waits for the Take's time gives its place to the next. So does one of
+//! which nothing is heard for [`SILENT_AFTER`]: it goes on waiting
+//! beside, with at most [`BESIDE`] others, and has a place again when
+//! its answer comes. Devices known not to answer may go last
+//! ([`Take::silent_last`]). What is kept
 //! of a change that is over is its outcome and what an undo needs, and
 //! what may be kept of each is less in a large Take ([`KEPT_BYTES`]).
 //!
@@ -31,7 +35,7 @@
 
 use core::fmt;
 use core::time::Duration;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use super::connect::{
     Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Shown, Side,
@@ -57,6 +61,12 @@ pub const MAX_DEVICES: usize = 1_024;
 /// The most devices (and sides) that are being read or sent to at a
 /// time.
 pub const DEVICES_AT_ONCE: usize = 16;
+
+/// How long a device may say nothing before it gives up its place.
+pub const SILENT_AFTER: Duration = Duration::from_millis(500);
+
+/// The most silent devices that wait beside those that have a place.
+pub const BESIDE: usize = 64;
 
 /// What the changes of a Take share of texts from devices: each may keep
 /// its part of this of its `/active`, and carry as large a transport
@@ -166,6 +176,8 @@ pub struct Take {
     /// For each entry, in the order given: its operation and its ID.
     order: Vec<(usize, Uuid)>,
     list_age: Option<Duration>,
+    /// The operations in the order they are begun, and whose turn it is.
+    turns: Vec<usize>,
     next: usize,
 }
 
@@ -225,6 +237,7 @@ impl Take {
         }
         let list_age = operations.first().and_then(Operation::list_age_to_show);
         Ok(Take {
+            turns: (0..operations.len()).collect(),
             operations,
             order,
             list_age,
@@ -241,24 +254,57 @@ impl Take {
         }
     }
 
+    /// Puts the devices last that are known not to answer (a mirror of
+    /// their own Node API that is not live, or an earlier Take): said by
+    /// their address, before the first [`poll`](Self::poll).
+    pub fn silent_last(mut self, silent: &dyn Fn(IpAddr) -> bool) -> Take {
+        let ops = &self.operations;
+        self.turns
+            .sort_by_key(|n| silent(ops[*n].control().addr.ip()));
+        self
+    }
+
     /// The next call to make, if any is due at `now`. Call it until it
     /// gives `None`.
     pub fn poll(&mut self, now: Duration) -> Option<Call> {
         let n = self.operations.len();
-        let full = self.is_full();
+        let full = self.places(now) >= DEVICES_AT_ONCE;
         for step in 0..n {
-            let at = (self.next + step) % n;
-            if full && !self.operations[at].is_busy() {
+            let turn = (self.next + step) % n;
+            let op = &mut self.operations[self.turns[turn]];
+            if full && !op.is_busy() {
                 continue;
             }
-            if let Some(call) = self.operations[at].poll(now) {
+            if let Some(call) = op.poll(now) {
                 // The next poll begins at the device after: no device
                 // waits for another's calls.
-                self.next = (at + 1) % n;
+                self.next = (turn + 1) % n;
                 return Some(call);
             }
         }
         None
+    }
+
+    /// How many devices have a place at `now`: those being read or sent
+    /// to, but for the silent ones that wait beside.
+    fn places(&self, now: Duration) -> usize {
+        let busy = self.operations.iter().filter(|o| o.is_busy());
+        let (mut all, mut silent) = (0, 0);
+        for op in busy {
+            all += 1;
+            silent += usize::from(op.quiet_since().is_some_and(|at| now >= at + SILENT_AFTER));
+        }
+        all - silent.min(BESIDE)
+    }
+
+    /// An answer to this call has begun (its first byte came, or the
+    /// connection stands): its device keeps its place, or has one again.
+    /// Optional: without it an answer counts when it is whole.
+    pub fn heard(&mut self, now: Duration, id: CallId) {
+        let at = usize::try_from(id.0 / CALLS_EACH).unwrap_or(usize::MAX);
+        if let Some(op) = self.operations.get_mut(at) {
+            op.heard(now);
+        }
     }
 
     /// Takes what came of a call.
@@ -271,17 +317,26 @@ impl Take {
 
     /// When to poll next if nothing is answered first.
     pub fn wake_at(&self, now: Duration) -> Option<Duration> {
-        let full = self.is_full();
-        self.operations
+        let full = self.places(now) >= DEVICES_AT_ONCE;
+        let own = self
+            .operations
             .iter()
             .filter(|o| !full || o.is_busy())
             .filter_map(|o| o.wake_at(now))
-            .min()
-    }
-
-    /// Whether no other device may be called before an answer comes.
-    fn is_full(&self) -> bool {
-        self.operations.iter().filter(|o| o.is_busy()).count() >= DEVICES_AT_ONCE
+            .min();
+        // One that waits for a place gets it when another has said
+        // nothing for long enough.
+        let waits = |o: &Operation| !o.is_busy() && o.wake_at(now).is_some_and(|at| at <= now);
+        let place = (full && self.operations.iter().any(waits))
+            .then(|| {
+                self.operations
+                    .iter()
+                    .filter_map(|o| Some(o.quiet_since()? + SILENT_AFTER))
+                    .filter(|at| *at > now)
+                    .min()
+            })
+            .flatten();
+        own.into_iter().chain(place).min()
     }
 
     /// Whether every change has a final outcome.
