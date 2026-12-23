@@ -9,6 +9,9 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Security** (`anyway-control-nmos`, feature `registry`, on crates.io in `0.1.0-beta.8` and `0.1.0-beta.9`; the program `anyway-nmos-registry`): the registry counted a resource as its JSON text, but holds it as values, which can take a hundred times as much. A Node of 211 kB with an attribute of its own made of many small objects was accepted and took 20.4 MB, so the limit of 64 MiB for all resources stood for about 6 GB (calculated from that one). Any peer that may register could do it. What is held is now counted as well (`Registry::held_bytes`), with a limit for all resources (`Config::max_held_bytes`, 512 MiB, past it 503) and for one (`Config::max_resource_held_bytes`, 1 MiB, past it 413). The limits on the text stay as they were, and what they admit of ordinary resources, counted at 7.3 times their text, still fits. The changes waiting in a subscription are held as text, as they were counted, and a list or a first Grain no longer copies a whole kind as values.
+- **Security** (`anyway-control-nmos`): a request body is weighed before it is read, and one that would take more than 8 MiB of memory is answered 413: a registration, an IS-05 `PATCH` and a bulk request (`SenderPatch::from_json`, `ReceiverPatch::from_json`, `parse_bulk`). In earlier releases with IS-05 a body of 256 KiB could take about 25 MB (calculated) for as long as it was read; nothing of it stayed.
+
 ## 0.1.0-beta.9 (2026-12-22), level meters, BCP-004-01 Receiver constraint sets
 
 The nine crates on crates.io move to `0.1.0-beta.9` together, each requiring the others at exactly that version. Nothing breaks: code that builds with `0.1.0-beta.8` builds with this release unchanged (`scripts/semver-report.sh` finds no breaking change in any crate).

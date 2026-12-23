@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::NmosError;
 use crate::id::Uuid;
+use crate::json_memory::check_body;
 
 /// One element of a bulk request: a resource and its patch, the patch not
 /// yet read (each is read and checked on its own, and a bad one fails only
@@ -66,8 +67,10 @@ impl BulkResult {
 /// `params` is not looked at here, whatever it holds (an array, a
 /// string): the RAML validates the body "ignoring the content of the
 /// `params` field", which each element reads and fails on its own, so a
-/// bad `params` is that element's 400 in the 200 answer.
+/// bad `params` is that element's 400 in the 200 answer. A body that would
+/// take more than 8 MiB of memory once read is refused before it is (413).
 pub fn parse_bulk(body: &[u8]) -> Result<Vec<BulkItem>, NmosError> {
+    check_body(body)?;
     let items: Vec<BulkItem> = serde_json::from_slice(body).map_err(|e| {
         NmosError::bad_request("the bulk request is not an array of {id, params}")
             .with_debug(e.to_string())
