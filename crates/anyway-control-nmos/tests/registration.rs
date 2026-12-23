@@ -456,10 +456,11 @@ fn a_409_is_unregistered_where_it_is_held_then_registered_again() {
             Event::Registered("a".into())
         ]
     );
-    // The same on a heartbeat: all of it is registered again.
+    // The same on a later heartbeat: all of it is registered again.
+    drive_with(&mut r, secs(5), |c| registry.answer(c));
     registry.held = true;
     registry.calls.clear();
-    drive_with(&mut r, secs(5), |c| registry.answer(c));
+    drive_with(&mut r, secs(10), |c| registry.answer(c));
     assert!(registry.calls[0].contains("/health/nodes/"));
     assert!(registry.calls[1].starts_with("DELETE /x-nmos/registration/v1.2/"));
     assert_eq!(registry.calls.len(), 2 + all.len());
@@ -491,6 +492,51 @@ fn a_child_held_at_another_version_is_unregistered_there_and_registered_again() 
 }
 
 #[test]
+fn a_resource_changed_at_a_registry_that_restarted_empty_is_registered_again() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    // The registry starts again with nothing. A Sender changes before the
+    // next heartbeat: refused, as the registry has no parent for it.
+    let mut held: Vec<String> = Vec::new();
+    let mut registry = |c: &Call| {
+        if c.path.contains("/health/") {
+            let known = held.iter().any(|h| h == "node");
+            return Answer::Status(if known { 200 } else { 404 });
+        }
+        let kind = what(c).split(' ').nth(1).unwrap().to_string();
+        let parent = match kind.as_str() {
+            "node" => None,
+            "device" => Some("node"),
+            _ => Some("device"),
+        };
+        if parent.is_some_and(|p| !held.iter().any(|h| h == p)) {
+            return Answer::Status(400);
+        }
+        held.push(kind);
+        Answer::Status(201)
+    };
+    let sender = sorted(&all)[6].clone();
+    assert_eq!(sender.plural(), "senders");
+    r.set(sender.clone());
+    let calls = drive(&mut r, secs(1), &mut registry);
+    assert_eq!(calls, [format!("POST sender {}@a", sender.core().id)]);
+    // The heartbeat finds the Node gone: each resource, that one too.
+    let calls = drive(&mut r, secs(5), &mut registry);
+    let mut want = vec!["HB@a".to_string()];
+    want.extend(posts_in_order(&all, "a"));
+    assert_eq!(calls, want);
+    // One that is truly bad is refused once more, and then let be.
+    r.set(sender.clone());
+    let bad = |c: &Call| match what(c).starts_with("POST sender") {
+        true => Answer::Status(400),
+        false => ok(c),
+    };
+    assert_eq!(drive(&mut r, secs(6), bad).len(), 1);
+    assert_eq!(drive(&mut r, secs(10), bad), ["HB@a"]);
+}
+
+#[test]
 fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
     type Refuse = fn(&Call) -> (Answer, Option<String>);
     let place = |c: &Call| {
@@ -500,7 +546,7 @@ fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
         let gone = c.method == "DELETE";
         (Answer::Status(if gone { 204 } else { 409 }), Some(at))
     };
-    let refusals: [(&str, Refuse); 6] = [
+    let refusals: [(&str, Refuse); 7] = [
         ("409, with a place", place),
         ("409, without one", |_| (Answer::Status(409), None)),
         ("409, at our own version", |_| {
@@ -512,6 +558,14 @@ fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
             (Answer::Status(409), Some(at.into()))
         }),
         ("503", |_| (Answer::Status(503), None)),
+        // It takes everything, and then no heartbeat.
+        ("409 for each heartbeat", |c| {
+            let at = "/x-nmos/registration/v1.2/resource/nodes/x";
+            match what(c) == "HB" {
+                true => (Answer::Status(409), Some(at.into())),
+                false => (ok(c), None),
+            }
+        }),
         // The Node is taken each time, what comes after it never.
         ("503 for a Device", |c| match what(c).as_str() {
             w if w.starts_with("POST device") => (Answer::Status(503), None),
@@ -532,22 +586,25 @@ fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
             waits.push(next - now);
             now = next;
         }
-        assert!(early <= 16, "{name}: {early} calls in 11 s");
-        // Rounds of 1, 2, 4 ... 64 s, each by its jitter down to half.
-        assert!(
-            waits.len() <= 130,
-            "{name}: {} rounds in an hour",
-            waits.len()
-        );
-        assert!(calls <= 4 * waits.len(), "{name}: {calls}");
+        // Where it takes everything, that alone is ten calls.
+        let most = if name.contains("heartbeat") { 40 } else { 16 };
+        assert!(early <= most, "{name}: {early} calls in 11 s");
+        // Rounds of 1, 2, 4 ... 64 s, each by its jitter down to half; and
+        // where it registers, the 5 s to a heartbeat within each.
+        println!("{name}: {calls} calls, {} rounds in an hour", waits.len());
+        assert!(waits.len() <= 260, "{name}: {} rounds", waits.len());
+        assert!(calls <= 1_200, "{name}: {calls} calls in an hour");
         assert!(waits.iter().all(|w| *w <= BACKOFF_MAX), "{name}");
-        let last = waits[waits.len() - 2];
-        assert!(last >= BACKOFF_MAX / 2, "{name}: {last:?} at the end");
-        // Once it takes the Node, the next trouble starts from the shortest wait.
-        drive_with(&mut r, now, |c| (ok(c), None));
+        let last = waits.iter().rev().take(4).max().unwrap();
+        assert!(*last >= BACKOFF_MAX / 2, "{name}: {last:?} at the end");
+        // Once it has taken all and a heartbeat, the next trouble starts
+        // from the shortest wait.
+        for later in [0, 5] {
+            drive_with(&mut r, now + secs(later), |c| (ok(c), None));
+        }
         assert!(r.is_registered(), "{name}");
         r.take_events();
-        drive_with(&mut r, now + secs(5), |_| (Answer::Status(503), None));
+        drive_with(&mut r, now + secs(10), |_| (Answer::Status(503), None));
         let events = r.take_events();
         let first = events
             .iter()

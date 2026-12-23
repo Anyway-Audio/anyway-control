@@ -26,7 +26,7 @@
 //!   first call to it is a heartbeat, to learn whether the Node is still
 //!   held (a cluster). When every registry has failed, an exponential
 //!   backoff (1 s doubling to 64 s; IS-04 gives no numbers) until a
-//!   registry has taken everything. Each wait is
+//!   registry has taken everything (after a `409`, a heartbeat too). Each wait is
 //!   drawn between half and all of that, from a seed (the node ID's by
 //!   default, or [`Registrar::set_seed`]), so nodes that failed together
 //!   do not retry in step.
@@ -242,7 +242,7 @@ pub struct Registrar {
     /// The API version an old record of the Node is held at, if not ours.
     stale_version: Option<String>,
     /// What a `409` had deleted at another version since the last failure or
-    /// the last time all was registered: a second `409` is a failure.
+    /// the last heartbeat taken: a second `409` is a failure.
     cleared: BTreeSet<Uuid>,
     stopping: bool,
     stopped: bool,
@@ -553,7 +553,10 @@ impl Registrar {
             // The first call to a registry after another failed: 200 says
             // it still holds the Node and its resources.
             (Op::Heartbeat, 200) if self.link == Link::New => self.up(now, name, false),
-            (Op::Heartbeat, 200) => self.next_heartbeat = Some(now + self.interval),
+            (Op::Heartbeat, 200) => {
+                self.next_heartbeat = Some(now + self.interval);
+                self.cleared.clear();
+            }
             (Op::Heartbeat, 404) => {
                 if self.link == Link::Up {
                     self.interval = self.interval.min(DEFAULT_HEARTBEAT);
@@ -600,10 +603,11 @@ impl Registrar {
         }
         // Everything is registered: the next trouble starts from the first
         // wait. Not before, or a registry that takes the Node and never what
-        // follows it would be asked again and again after the shortest one.
-        if self.link == Link::Up && self.queue.is_empty() {
+        // follows it would be asked again and again after the shortest one;
+        // and after a `409` not before a heartbeat is taken too, for one that
+        // takes everything and answers `409` to each heartbeat.
+        if self.link == Link::Up && self.queue.is_empty() && self.cleared.is_empty() {
             self.backoff = BACKOFF_FIRST;
-            self.cleared.clear();
         }
     }
 
@@ -707,6 +711,9 @@ impl Registrar {
         self.held_before = false;
         self.stale_deleted = false;
         self.registered.clear();
+        // Refused, perhaps, since what it belongs to was gone: all of it is
+        // sent again (IS-04 "Node Encounters HTTP 404 On Heartbeat").
+        self.rejected.clear();
         self.next_heartbeat = None;
         self.queue
             .retain(|op| !matches!(op, Op::Post(_) | Op::Delete(..) | Op::Clear(..)));
