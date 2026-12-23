@@ -628,6 +628,53 @@ fn what_is_changed_or_removed_while_its_parent_is_refused_is_sent_as_it_is_then(
 }
 
 #[test]
+fn a_call_out_when_its_registry_goes_is_made_again_at_the_next() {
+    // Whichever call is out, and whether or not the next still holds the Node.
+    for nth in 1..=10 {
+        for knows in [true, false] {
+            let (mut r, all) = registrar();
+            r.set_registries(vec![reg("a", 10)]);
+            let mut at_b: Vec<String> = Vec::new();
+            let mut taken: Vec<String> = Vec::new();
+            for n in 1..=nth {
+                let c = r.poll(secs(0)).unwrap();
+                if n == nth {
+                    r.set_registries(vec![reg("b", 10)]);
+                } else {
+                    taken.push(what(&c));
+                }
+                r.answer(secs(0), ok(&c));
+            }
+            for t in 1..20 {
+                let calls = drive(&mut r, secs(t), |c| match what(c).as_str() {
+                    // A cluster holds what the first one took.
+                    "HB" if !knows && !at_b.iter().any(|x| x.starts_with("POST node")) => {
+                        Answer::Status(404)
+                    }
+                    w => {
+                        at_b.push(w.to_string());
+                        ok(c)
+                    }
+                });
+                assert!(calls.len() <= 12, "{calls:?}");
+            }
+            if knows {
+                at_b.extend(taken);
+            }
+            for x in &all {
+                let posts = at_b.iter().filter(|p| p.contains(&x.core().id.to_string()));
+                assert_eq!(
+                    posts.count(),
+                    1,
+                    "call {nth}, knows {knows}: {}",
+                    type_of(x)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
     type Refuse = fn(&Call) -> (Answer, Option<String>);
     let place = |c: &Call| {

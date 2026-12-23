@@ -542,9 +542,14 @@ impl Registrar {
             return;
         };
         let Some(name) = self.current.map(|i| self.registries[i].name.clone()) else {
-            // The registry went away meanwhile: redo the call elsewhere.
-            if matches!(op, Op::Delete(..)) || (matches!(op, Op::Post(_)) && self.link == Link::Up)
-            {
+            // The registry went away meanwhile: redo the call elsewhere. (The
+            // Node itself is asked for there first, by a heartbeat or a post.)
+            let again = match &op {
+                Op::Delete(..) => true,
+                Op::Post(id) => *id != self.node_id && self.resources.contains_key(id),
+                _ => false,
+            };
+            if again && !self.queue.contains(&op) {
                 self.queue.push_front(op);
             }
             return;
