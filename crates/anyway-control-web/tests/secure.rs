@@ -232,6 +232,25 @@ async fn a_page_asks_once() {
     assert!(back.step().await.is_err());
 }
 
+/// The person says yes after the connection ended: the key is kept, the
+/// connection stays closed.
+#[tokio::test]
+async fn a_late_yes_opens_nothing() {
+    let rig = serve(device_key(), Vec::new()).await;
+    let phone = key();
+    let mut page = Page::open(&rig, &phone, None).await;
+    page.settle().await.unwrap();
+    let shown = page.ask(0).await;
+    rig.security.approve(&digits(&shown), Role::Admin).unwrap();
+    page.decision(10).await.unwrap().unwrap();
+    page.link.close();
+    let known = page.link.confirm().unwrap();
+    assert_eq!(page.link.standing(), Standing::Closed);
+    assert_eq!(page.link.send(b"x"), Err(LinkError::NotOpen));
+    let mut back = Page::open(&rig, &phone, Some(known)).await;
+    assert_eq!(back.settle().await, Ok(Standing::Known));
+}
+
 /// A device that proves another key: nothing of the page's goes to it, and
 /// nothing of its comes to the page.
 #[tokio::test]

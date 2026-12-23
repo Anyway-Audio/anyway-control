@@ -467,6 +467,7 @@ impl Link {
                 return Err(LinkError::NotOpen);
             }
             let state = self.tls.process_new_packets().map_err(bad)?;
+            let ended = state.peer_has_closed();
             let mut part = vec![0; state.plaintext_bytes_to_read()];
             let read = self.tls.reader().read_exact(&mut part);
             read.map_err(|_| LinkError::NotSecure)?;
@@ -478,6 +479,10 @@ impl Link {
                 // Nothing of a device that is not the one is the page's.
                 Standing::Changed => return Err(LinkError::KeyChanged),
                 _ => out.extend_from_slice(&part),
+            }
+            if ended {
+                self.standing = Standing::Closed;
+                break;
             }
         }
         Ok(out)
@@ -520,42 +525,48 @@ impl Link {
             return Ok(());
         }
         self.answer.push(part);
-        let changed = |link: &mut Link| {
-            link.standing = Standing::Changed;
-            link.moved = false;
-            Err(LinkError::KeyChanged)
-        };
-        let Ok(pdu) = self.answer.next_pdu() else {
-            return changed(self);
-        };
-        let Some(pdu) = pdu else {
-            // Not all of it yet.
-            return Ok(());
-        };
-        let chain = decode_pdu(&pdu).ok().and_then(|d| match d.pdu {
-            Pdu::Responses(all) => {
-                let ours = all.iter().find(|r| r.handle == HANDLE && r.status == 0)?;
-                let chain = <(Vec<u8>,)>::decode_params(ours.param_count, ours.params);
-                chain.ok().map(|c| c.0)
+        loop {
+            match self.answer.next_pdu() {
+                Ok(Some(pdu)) if self.standing == Standing::Known => out.extend(pdu),
+                Ok(Some(pdu)) => match self.follows(&pdu) {
+                    Some(true) => self.standing = Standing::Known,
+                    Some(false) => break,
+                    None => {}
+                },
+                // A part after the answer: nobody asked for it.
+                Ok(None) if self.standing == Standing::Known && self.answer.buffered() > 0 => {
+                    return Err(LinkError::NotSecure);
+                }
+                Ok(None) => return Ok(()),
+                Err(_) => break,
             }
-            _ => None,
-        });
-        let (Some(chain), Some(known), Some(found)) = (chain, self.known, self.device()) else {
-            return changed(self);
+        }
+        self.standing = Standing::Changed;
+        Err(LinkError::KeyChanged)
+    }
+
+    /// Whether the device's answer says that the known key became the one it
+    /// proved; none for a sign of life, which is no answer.
+    fn follows(&self, pdu: &[u8]) -> Option<bool> {
+        let answered = match decode_pdu(pdu).map(|d| d.pdu) {
+            Ok(Pdu::KeepAlive(_)) => return None,
+            Ok(Pdu::Responses(all)) => all,
+            _ => return Some(false),
+        };
+        let chain = answered
+            .iter()
+            .find(|r| r.handle == HANDLE && r.status == 0)
+            .and_then(|r| <(Vec<u8>,)>::decode_params(r.param_count, r.params).ok());
+        let (Some((chain,)), Some(known), Some(found)) = (chain, self.known, self.device()) else {
+            return Some(false);
         };
         // Each change signed by both its keys, and one after the other: from
         // the known key on, up to the one this session proved.
-        let followed = Rotation::decode_chain(&chain).is_ok_and(|chain| {
+        let chain = Rotation::decode_chain(&chain);
+        Some(chain.is_ok_and(|chain| {
             chain.iter().any(|c| c.old() == known)
                 && chain.last().is_some_and(|c| c.new_key() == found)
-        });
-        if !followed {
-            return changed(self);
-        }
-        self.standing = Standing::Known;
-        let rest = self.answer.next_pdu();
-        out.extend(rest.ok().flatten().unwrap_or_default());
-        Ok(())
+        }))
     }
 
     /// Sends OCP.1 to the device: only to one that is known, or a stranger
@@ -644,7 +655,11 @@ impl Link {
             return Err(LinkError::Order);
         };
         let (key, _, _) = pairing.confirm();
-        (self.known, self.standing) = (Some(key), Standing::Known);
+        self.known = Some(key);
+        // A connection that ended meanwhile stays ended; the key counts.
+        if self.standing == Standing::Stranger {
+            self.standing = Standing::Known;
+        }
         Ok(key)
     }
 
@@ -666,5 +681,235 @@ impl std::io::Write for Room {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyway_control_client::ocp1::{KeepAlive, Response};
+    use anyway_trust::DeviceKey;
+    use rustls::{ServerConfig, ServerConnection};
+
+    /// A device in memory that answers what the test says.
+    fn device(key: &[u8], alpn: &[&[u8]]) -> ServerConnection {
+        let own = PrivatePkcs8KeyDer::from(key.to_vec()).into();
+        let mut config = ServerConfig::builder_with_details(provider(), Arc::new(NoClock))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate(key).unwrap().0.into()], own)
+            .unwrap();
+        config.alpn_protocols = alpn.iter().map(|a| a.to_vec()).collect();
+        ServerConnection::new(Arc::new(config)).unwrap()
+    }
+
+    /// Carries bytes both ways until neither has any: what came for the page,
+    /// and what came for the device.
+    fn carry(link: &mut Link, dev: &mut ServerConnection) -> (Result<Vec<u8>, LinkError>, Vec<u8>) {
+        let (mut page, mut asked) = (Vec::new(), Vec::new());
+        loop {
+            let mut moved = false;
+            while let Some(m) = link.message() {
+                moved = true;
+                let mut m = &m[..];
+                while !m.is_empty() {
+                    dev.read_tls(&mut m).unwrap();
+                    let n = dev.process_new_packets().unwrap().plaintext_bytes_to_read();
+                    let at = asked.len();
+                    asked.resize(at + n, 0);
+                    dev.reader().read_exact(&mut asked[at..]).unwrap();
+                }
+            }
+            while dev.wants_write() {
+                moved = true;
+                let mut out = Vec::new();
+                dev.write_tls(&mut out).unwrap();
+                match link.receive(&out) {
+                    Ok(got) => page.extend(got),
+                    Err(e) => return (Err(e), asked),
+                }
+            }
+            if !moved {
+                return (Ok(page), asked);
+            }
+        }
+    }
+
+    fn answer(handle: u32, status: u8, chain: &[Rotation]) -> Vec<u8> {
+        let chain: Vec<u8> = chain.iter().flat_map(Rotation::encode).collect();
+        let (mut buf, mut out) = (Vec::new(), Vec::new());
+        let ok = anyway_control_client::model::OcaStatus::OK;
+        let mut r = Response::with_params(handle, ok, &(chain,), &mut buf).unwrap();
+        r.status = status;
+        encode_pdu(&Pdu::Responses(vec![r]), &mut out).unwrap();
+        out
+    }
+
+    fn alive() -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_pdu(&Pdu::KeepAlive(KeepAlive::Seconds(1)), &mut out).unwrap();
+        out
+    }
+
+    fn keys<const N: usize>() -> [DeviceKey; N] {
+        std::array::from_fn(|_| DeviceKey::from_pkcs8_der(&new_key().unwrap()).unwrap())
+    }
+
+    /// A page that knows `known` meets `now`, which answers in `parts`.
+    fn meet(
+        known: &DeviceKey,
+        now: &DeviceKey,
+        parts: &[&[u8]],
+    ) -> (Link, Result<Vec<u8>, LinkError>) {
+        let mut dev = device(&now.to_pkcs8_der(), &[ALPN]);
+        let own = new_key().unwrap();
+        let mut link = Link::new(&own, Some(known.fingerprint())).unwrap();
+        let (got, asked) = carry(&mut link, &mut dev);
+        assert_eq!(got, Ok(Vec::new()));
+        // All that a device not yet known hears: the one question.
+        let Pdu::Commands { messages, .. } = decode_pdu(&asked).unwrap().pdu else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            (messages[0].target, messages[0].method),
+            (SECURITY_ONO, GET_KEY_CHANGES)
+        );
+        assert_eq!(link.standing(), Standing::Opening);
+        assert_eq!(link.moved_to(), None);
+        assert_eq!(link.send(b"x"), Err(LinkError::NotOpen));
+        let mut all = Vec::new();
+        for part in parts {
+            dev.writer().write_all(part).unwrap();
+            match carry(&mut link, &mut dev).0 {
+                Ok(got) => all.extend(got),
+                Err(e) => return (link, Err(e)),
+            }
+        }
+        (link, Ok(all))
+    }
+
+    #[test]
+    fn a_key_change_is_followed_however_it_comes() {
+        let [old, mid, new] = keys();
+        let chain = [Rotation::sign(&old, &mid), Rotation::sign(&mid, &new)];
+        let bytes = [alive(), answer(HANDLE, 0, &chain)].concat();
+        let single: Vec<&[u8]> = bytes.chunks(1).collect();
+        for known in [&old, &mid] {
+            let (link, got) = meet(known, &new, &single);
+            assert_eq!(got, Ok(Vec::new()));
+            assert_eq!(link.standing(), Standing::Known);
+            assert_eq!(link.moved_to(), Some(new.fingerprint()));
+        }
+        // What comes right behind the answer is the page's.
+        let behind = [bytes.clone(), alive(), alive()].concat();
+        let (link, got) = meet(&old, &new, &[&behind]);
+        assert_eq!(got, Ok([alive(), alive()].concat()));
+        assert_eq!(link.standing(), Standing::Known);
+        // Half of something behind it: nothing is lost in silence.
+        let half = [bytes, alive()[..5].to_vec()].concat();
+        let (mut link, got) = meet(&old, &new, &[&half]);
+        assert_eq!(got, Err(LinkError::NotSecure));
+        assert_eq!(link.standing(), Standing::Closed);
+        assert_eq!(link.moved_to(), None);
+        assert_eq!(link.send(b"x"), Err(LinkError::NotOpen));
+    }
+
+    #[test]
+    fn a_false_answer_is_a_changed_key() {
+        let [old, new, other, last] = keys();
+        let good = Rotation::sign(&old, &new);
+        let mut bad = answer(HANDLE, 0, std::slice::from_ref(&good));
+        let end = bad.len() - 1;
+        bad[end] ^= 1;
+        let mut long = answer(HANDLE, 0, &[]);
+        long[3..7].copy_from_slice(&(MAX_ANSWER_BYTES as u32 * 2).to_be_bytes());
+        let mut question = Vec::new();
+        let back = Command {
+            handle: HANDLE,
+            target: 1,
+            method: GET_KEY_CHANGES,
+            param_count: 0,
+            params: &[],
+        };
+        let back = Pdu::Commands {
+            response_required: true,
+            messages: vec![back],
+        };
+        encode_pdu(&back, &mut question).unwrap();
+        for (what, answer) in [
+            ("no changes", answer(HANDLE, 0, &[])),
+            ("refused", answer(HANDLE, 3, std::slice::from_ref(&good))),
+            (
+                "another's answer",
+                answer(HANDLE + 1, 0, std::slice::from_ref(&good)),
+            ),
+            (
+                "not from the known key",
+                answer(HANDLE, 0, &[Rotation::sign(&other, &new)]),
+            ),
+            (
+                "not to this key",
+                answer(HANDLE, 0, &[Rotation::sign(&old, &other)]),
+            ),
+            (
+                "on past this key",
+                answer(HANDLE, 0, &[good.clone(), Rotation::sign(&new, &last)]),
+            ),
+            (
+                "a gap",
+                answer(
+                    HANDLE,
+                    0,
+                    &[Rotation::sign(&old, &other), Rotation::sign(&last, &new)],
+                ),
+            ),
+            ("a wrong signature", bad),
+            ("too long", long),
+            ("a question back", question),
+            ("no OCP.1", b"HTTP/1.1 200 OK\r\n\r\n".to_vec()),
+        ] {
+            let (mut link, got) = meet(&old, &new, &[&answer]);
+            assert_eq!(got, Err(LinkError::KeyChanged), "{what}");
+            assert_eq!(link.standing(), Standing::Changed, "{what}");
+            assert_eq!(link.moved_to(), None, "{what}");
+            assert_eq!(link.send(b"x"), Err(LinkError::KeyChanged), "{what}");
+            link.close();
+            assert!(link.send(b"x").is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn another_protocol_is_not_secure() {
+        for alpn in [&[][..], &[&b"h2"[..]]] {
+            let mut dev = device(&new_key().unwrap(), alpn);
+            let mut link = Link::new(&new_key().unwrap(), None).unwrap();
+            let hello = link.message().unwrap();
+            dev.read_tls(&mut &hello[..]).unwrap();
+            // It refuses, or goes on without the name: neither will do.
+            let _ = dev.process_new_packets();
+            let mut out = Vec::new();
+            while dev.wants_write() {
+                dev.write_tls(&mut out).unwrap();
+            }
+            assert_eq!(link.receive(&out), Err(LinkError::NotSecure));
+            assert_eq!(link.standing(), Standing::Closed);
+        }
+    }
+
+    /// The device's goodbye closes the link, after what came before it.
+    #[test]
+    fn a_goodbye_closes_it() {
+        let [now] = keys();
+        let mut dev = device(&now.to_pkcs8_der(), &[ALPN]);
+        let mut link = Link::new(&new_key().unwrap(), None).unwrap();
+        carry(&mut link, &mut dev).0.unwrap();
+        assert_eq!(link.standing(), Standing::Stranger);
+        dev.writer().write_all(b"last").unwrap();
+        dev.send_close_notify();
+        assert_eq!(carry(&mut link, &mut dev).0, Ok(b"last".to_vec()));
+        assert_eq!(link.standing(), Standing::Closed);
+        assert_eq!(link.send(b"x"), Err(LinkError::NotOpen));
     }
 }

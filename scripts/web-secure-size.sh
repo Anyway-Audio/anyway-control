@@ -9,8 +9,9 @@
 #
 #   scripts/web-secure-size.sh [--target nodejs|web]   (default: web)
 #
-# Fails (exit 1) when the module after wasm-bindgen is more than 200,000 bytes
-# gzipped: the owner's limit for this file (2026-12-22).
+# Fails (exit 1) when the module after wasm-bindgen and the JavaScript that
+# loads it are together more than 200,000 bytes gzipped: the owner's limit
+# (2026-12-22).
 #
 # Needs what scripts/web-size.sh needs, and for ring's C a clang that has the
 # target wasm32 ($CC_wasm32_unknown_unknown, else clang) and llvm-ar
@@ -50,9 +51,11 @@ if command -v wasm-opt >/dev/null 2>&1; then
     rm -f "$opt"
 fi
 budget=200000
-gzipped="$(gz "$bg")"
+js="$(gz "$WEB_PKG/anyway_control_page_secure.js")"
+printf '%-28s %10d %10d\n' "its JavaScript" "$(size "$WEB_PKG/anyway_control_page_secure.js")" "$js"
+gzipped=$(($(gz "$bg") + js))
 if [ "$gzipped" -gt "$budget" ]; then
-    echo "FAIL: the module is $gzipped bytes gzipped, over its limit of $budget" >&2
+    echo "FAIL: they are $gzipped bytes gzipped, over the limit of $budget" >&2
     exit 1
 fi
 echo "within the limit: $gzipped of $budget bytes gzipped"
