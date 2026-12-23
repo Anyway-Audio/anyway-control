@@ -26,7 +26,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 # The local subnets of the peer filter. MIT OR BSD-3-Clause.
 if-addrs = "=0.16.0"
 # DNS-SD advertisement (feature announce): AGPL-3.0-or-later.
-anyway-dns = { version = "0.1.0-beta.11", features = ["std"], optional = true }
+anyway-dns = { version = "0.1.0-beta.13", features = ["std"], optional = true }
 # The HTTP client under bounds (feature client): AGPL-3.0-or-later.
 anyway-http = { version = "0.1.0-beta.12", features = ["client"], optional = true }
 
@@ -52,7 +52,7 @@ browse = ["controller", "dep:anyway-dns"]
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 serde_json = "1.0.157"
 # Drivers on loopback alone, for tests/browse_loopback.rs.
-anyway-dns = { version = "0.1.0-beta.11", features = ["std", "test-hooks"] }
+anyway-dns = { version = "0.1.0-beta.13", features = ["std", "test-hooks"] }
 
 [[test]]
 name = "registry_loopback"
