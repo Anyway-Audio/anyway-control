@@ -197,7 +197,14 @@ On Linux, with devices played by a program and not by hardware (2026-12-23):
 
 ## Not tested
 
-Real devices of any maker: it was tried with our own engines and with made-up
-devices. Try it on yours before a show. A real site's network. macOS and Windows (they
-build). The controller suites of the AMWA NMOS Testing Tool. The registry and
-the node of Sony's nmos-cpp. How long before its time a take must be sent.
+- Real devices of any maker: it was tried with our own engines and with made-up
+  devices. Try it on yours before a show.
+- A real site's network.
+- macOS and Windows beyond one computer. On a Mac the program's own tests pass
+  (2026-12-23: made-up devices on loopback, a take, an undo, Ctrl-C once and
+  twice, a closed terminal). On Windows Ctrl-C during a take, and an undo in a
+  new run, were tried by hand in the same way. Finding registries by multicast
+  was tried on neither.
+- The controller suites of the AMWA NMOS Testing Tool.
+- The registry and the node of Sony's nmos-cpp.
+- How long before its time a take must be sent.
