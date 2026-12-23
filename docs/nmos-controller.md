@@ -107,13 +107,13 @@ there and who says so.
 
 **In another network.** What was found in the studio is not called in the
 hotel, where its address is somebody else's. It stays in the list, with when
-it was last confirmed, as "found in another network", until the server there
-names it too, you are back, or you say `use ADDR:PORT` for that one. "The
-same network" is: this computer has the same addresses and the same DNS
-servers. A connection that is there goes on when a VPN comes; it ends with
-the address it was made from. This is so for registries from a DNS server; one
-that announced itself by multicast is kept for two minutes after it last
-answered, wherever this computer is.
+it was last confirmed, as "found in another network", until it is found there
+too, you are back, or you say `use ADDR:PORT` for that one. So it is
+for each that was found, through a DNS server or by multicast. "The same
+network" is: this computer has the same addresses with the same prefixes and
+the same DNS servers; a renewed lease changes nothing. A connection that is
+there goes on when a VPN comes; it ends with the address it was made from.
+**A registry that you named is contacted in every network.**
 
 A registry that is found takes over from devices that answer only after it
 has been live for 10 s without a break. What was there and is not in it stays

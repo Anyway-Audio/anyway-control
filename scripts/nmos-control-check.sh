@@ -270,6 +270,54 @@ tail -n 8 "$work/7" >"$work/7b"
 has "$work/7b" 'read, live (found by DNS server 192.0.2.10)' "back in the studio it is read again"
 umount /etc/resolv.conf
 
+# 8. The same with a registry that announces itself: found by multicast on the
+# studio's own switch; in the hotel a stranger has its address.
+printf '' >"$work/empty"
+mount --bind "$work/empty" /etc/resolv.conf
+on 5 "$bin/anyway-nmos-registry" --listen 192.0.2.5:8010 --announce --priority 10 >"$work/registry8" 2>&1 &
+computer 31 hotel 192.0.2.5/24
+on 31 python3 -I - >"$work/stranger8" <<'P' &
+import socket
+s = socket.create_server(("192.0.2.5", 8010))
+while True:
+    c, peer = s.accept()
+    print("CALLED by", peer[0], flush=True)
+    c.close()
+P
+sleep 2
+rm -f "$work/back"
+{
+    echo list
+    sleep 8
+    echo list
+    sleep 4
+    cp "$work/stranger8" "$work/stranger8b"
+    echo "use 192.0.2.5:8010"
+    sleep 5
+    touch "$work/back"
+    sleep 12
+    echo list
+} | control --wait 4 >"$work/8" 2>&1 &
+laptop=$!
+sleep 7
+ip link set port1 master hotel
+on 1 ip addr flush dev eth0
+on 1 ip addr add 192.0.2.99/24 dev eth0
+while ! [ -e "$work/back" ]; do sleep 0.2; done
+ip link set port1 master switch
+on 1 ip addr flush dev eth0
+on 1 ip addr add 192.0.2.1/24 dev eth0
+wait "$laptop"
+cat "$work/8"
+head -n 1 "$work/8" >"$work/8a"
+has "$work/8a" 'at 192.0.2.5:8010: read, live' "a registry that announces itself is read in the studio"
+has "$work/8" "at 192.0.2.5:8010: found in another network, not called here; if it is this one: use 192.0.2.5:8010 (last confirmed" "in the hotel it is shown as found elsewhere, in the same words"
+lacks "$work/stranger8b" CALLED "and the stranger at its address is not called"
+has "$work/stranger8" CALLED "until a person says that it is this one"
+tail -n 3 "$work/8" >"$work/8c"
+has "$work/8c" 'at 192.0.2.5:8010: read, live' "back in the studio it is read again"
+umount /etc/resolv.conf
+
 if [ "$fail" = 1 ]; then tail -n 5 "$work"/node* "$work/registry"; fi
 rm -rf "$work"
 [ "$fail" = 0 ] && echo "nmos-control-check: OK"

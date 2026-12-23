@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! Registries that DNS servers name: where they may be, and a laptop that
-//! goes from one network to another.
+//! Registries that are found: where they may be, and a laptop that goes from
+//! one network to another.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use anyway_control_nmos::controller::announced::{Announcement, Offer, KEPT_FOR};
-use anyway_control_nmos::controller::by_dns::{is_private, ByDns, MAX_REMEMBERED};
+use anyway_control_nmos::controller::registries::{
+    is_private, Host, Registries, Way, MAX_REMEMBERED,
+};
 use anyway_control_nmos::controller::sources::NotUsed;
 
 const fn s(n: u64) -> Duration {
@@ -31,34 +33,42 @@ fn said(label: &str, addresses: &[SocketAddr]) -> Announcement {
     }
 }
 
-fn listed(b: &ByDns) -> Vec<(SocketAddr, Option<NotUsed>)> {
-    let all = b.registries().into_iter();
+fn listed(b: &Registries) -> Vec<(SocketAddr, Option<NotUsed>)> {
+    // (Long after anything answered.)
+    listed_at(b, s(1_000_000))
+}
+
+fn listed_at(b: &Registries, now: Duration) -> Vec<(SocketAddr, Option<NotUsed>)> {
+    let all = b.list(now).into_iter();
     all.map(|f| {
-        assert!(f.by_dns && !f.named);
+        assert!(!f.named);
         (f.addr, f.not_used)
     })
     .collect()
 }
 
-const SERVER: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 53);
+const SERVER: Way = Way::DnsServer(SocketAddr::new(
+    IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    53,
+));
 const NOBODY: fn(SocketAddr) -> bool = |_| false;
 const ELSEWHERE: Option<NotUsed> = Some(NotUsed::AnotherNetwork);
 
 #[test]
 fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
-    let mut b = ByDns::default();
+    let mut b = Registries::default();
     b.is_in(s(0), "studio", true);
     b.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
     b.review(s(2), &|a| a == at(1));
     assert_eq!(listed(&b), [(at(1), None)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(true));
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
     assert_eq!(b.unconfirmed_since(at(1)), None);
     // The studio's DNS server is out: nothing changes, but that it is not
     // confirmed. New connections may be made, for hours.
     b.in_doubt(s(100), "hall");
     b.review(s(90_000), &NOBODY);
     assert_eq!(listed(&b), [(at(1), None)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(true));
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
     assert_eq!(b.unconfirmed_since(at(1)), Some(s(100)));
     b.found(s(90_001), "hall", SERVER, said("Hall", &[at(1)]));
 
@@ -67,13 +77,13 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     b.review(s(90_002), &|a| a == at(1));
     b.is_in(s(90_003), "hotel", true);
     assert_eq!(listed(&b), [(at(1), None)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(false));
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     assert_eq!(b.unconfirmed_since(at(1)), Some(s(90_003)));
     b.review(s(90_040), &NOBODY);
     assert_eq!(listed(&b), [(at(1), ELSEWHERE)]);
     // Where this computer has lost its address, it does not go on: not even
     // for the seconds in which it still seems to answer.
-    let mut c = ByDns::default();
+    let mut c = Registries::default();
     c.is_in(s(0), "studio", true);
     c.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
     c.review(s(2), &|a| a == at(1));
@@ -86,9 +96,9 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     c.review(s(5), &|a| a == at(1));
     c.is_in(s(6), "train", true);
     assert_eq!(listed(&c), [(at(1), None)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(false));
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     assert_eq!(b.label(at(1)), Some("Hall"));
-    assert_eq!((b.server(at(1)), b.network()), (Some(SERVER), "hotel"));
+    assert_eq!((b.way(at(1)), b.network()), (Some(SERVER), "hotel"));
     // The hotel's server knows nothing of it, or says so: that is no word
     // on the studio's.
     b.in_doubt(s(90_050), "hall");
@@ -101,32 +111,32 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     b.found(s(200_001), "other", SERVER, said("Other", &[at(2)]));
     assert!(b.let_in(at(1)) && !b.let_in(at(7)));
     assert_eq!(listed(&b), [(at(1), None), (at(2), None)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(true));
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
     b.is_in(s(200_010), "train", true);
     assert_eq!(listed(&b), [(at(1), ELSEWHERE), (at(2), ELSEWHERE)]);
     // Back: as it was, before the server has said a word.
     b.is_in(s(200_020), "studio", true);
     assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(true));
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
     // The studio's own server says that it is gone.
     b.lost(s(200_030), "hall");
     b.review(s(200_031), &NOBODY);
     assert_eq!(listed(&b), [(at(2), ELSEWHERE)]);
-    assert_eq!(b.may_call(at(1).ip()), None);
+    assert_eq!(b.host(at(1).ip()), Host::Unknown);
 }
 
 #[test]
 fn the_new_networks_own_word_counts() {
     // The same address there is another registry's; and the very same one is
     // reached through a VPN.
-    let mut b = ByDns::default();
+    let mut b = Registries::default();
     b.is_in(s(0), "studio", true);
     b.found(s(1), "hall.studio", SERVER, said("Hall", &[at(1), at(2)]));
     b.is_in(s(2), "van", true);
     b.found(s(3), "desk.van", SERVER, said("Desk", &[at(1)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
-    assert_eq!(b.may_call(at(1).ip()), Some(true));
-    assert_eq!(b.may_call(at(2).ip()), Some(false));
+    assert_eq!(b.host(at(1).ip()), Host::ByDns);
+    assert_eq!(b.host(at(2).ip()), Host::Elsewhere);
     b.found(s(4), "hall.studio", SERVER, said("Hall", &[at(1), at(2)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), None)]);
     assert_eq!(b.not_the_same(at(1), &[at(2), at(3)]), [at(3)]);
@@ -134,7 +144,7 @@ fn the_new_networks_own_word_counts() {
 
 #[test]
 fn what_answers_is_not_taken_away_and_what_is_kept_is_bounded() {
-    let mut b = ByDns::default();
+    let mut b = Registries::default();
     b.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
     b.review(s(10), &|a| a == at(1));
     // Gone by the server's word, and it answers all the same; nor does a
@@ -145,7 +155,7 @@ fn what_answers_is_not_taken_away_and_what_is_kept_is_bounded() {
     let mut closed = said("Hall", &[at(1)]);
     closed.offer.not_used = Some(NotUsed::SignIn);
     b.found(s(5_001), "hall", SERVER, closed);
-    assert_eq!(listed(&b), [(at(1), None)]);
+    assert_eq!(listed_at(&b, s(5_002)), [(at(1), None)]);
     b.review(s(5_002), &NOBODY);
     assert_eq!(listed(&b), [(at(1), Some(NotUsed::SignIn))]);
     b.lost(s(5_003), "hall");
@@ -166,11 +176,11 @@ fn what_answers_is_not_taken_away_and_what_is_kept_is_bounded() {
 #[test]
 fn a_public_address_is_a_persons_to_name() {
     let public: SocketAddr = "192.0.2.7:8010".parse().unwrap();
-    let mut b = ByDns::default();
+    let mut b = Registries::default();
     b.found(s(1), "hall", SERVER, said("Hall", &[public, at(1)]));
     let not = Some(NotUsed::NotPrivate);
     assert_eq!(listed(&b), [(at(1), None), (public, not)]);
-    assert_eq!(b.may_call(public.ip()), None, "no more than any other");
+    assert_eq!(b.host(public.ip()), Host::Here, "no more than any other");
     for (ip, is) in [
         ("10.0.0.1", true),
         ("172.16.0.1", true),
@@ -188,4 +198,89 @@ fn a_public_address_is_a_persons_to_name() {
     ] {
         assert_eq!(is_private(ip.parse::<IpAddr>().unwrap()), is, "{ip}");
     }
+}
+
+#[test]
+fn one_that_announces_itself_is_held_to_the_same() {
+    // The same laptop, and a registry on the studio's own switch.
+    let mut b = Registries::default();
+    b.is_in(s(0), "studio", true);
+    b.found(s(1), "hall", Way::Multicast, said("Hall", &[at(1)]));
+    assert_eq!(
+        (b.host(at(1).ip()), b.way(at(1))),
+        (Host::Here, Some(Way::Multicast))
+    );
+    b.review(s(2), &|a| a == at(1));
+    // A lease that is renewed: gone for a moment, and the same again.
+    b.is_in(s(3), "", false);
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
+    b.is_in(s(4), "studio", false);
+    b.review(s(5), &|a| a == at(1));
+    assert_eq!(
+        (listed(&b), b.host(at(1).ip())),
+        (vec![(at(1), None)], Host::Here)
+    );
+    b.found(s(6), "hall", Way::Multicast, said("Hall", &[at(1)]));
+    assert_eq!(b.unconfirmed_since(at(1)), None);
+
+    // The hotel: its goodbye, or an interface that went, is no word on it.
+    b.is_in(s(10), "hotel", false);
+    b.lost(s(10), "hall");
+    b.lost_all(s(11), |way| way == Way::Multicast);
+    b.review(s(12), &|a| a == at(1));
+    b.review(s(9_000), &NOBODY);
+    assert_eq!(listed(&b), [(at(1), ELSEWHERE)]);
+    assert_eq!(b.unconfirmed_since(at(1)), Some(s(10)));
+    // The same address is found there, by another name: that is enough, and
+    // nobody is asked.
+    b.found(s(9_001), "other", Way::Multicast, said("Other", &[at(1)]));
+    assert_eq!(
+        (listed(&b), b.host(at(1).ip())),
+        (vec![(at(1), None)], Host::Here)
+    );
+    b.lost(s(9_002), "other");
+    b.review(s(9_003), &NOBODY);
+    assert_eq!(listed(&b), [(at(1), ELSEWHERE)]);
+
+    // Back in the studio, where it says goodbye: gone, but for the two
+    // minutes that one that is started again has.
+    b.is_in(s(9_010), "studio", false);
+    b.found(s(9_011), "hall", Way::Multicast, said("Hall", &[at(1)]));
+    b.review(s(9_012), &|a| a == at(1));
+    b.lost_all(s(9_013), |way| way == Way::Multicast);
+    b.review(s(9_100), &NOBODY);
+    assert_eq!(listed(&b), [(at(1), None)]);
+    b.review(s(9_012) + KEPT_FOR, &NOBODY);
+    assert_eq!(listed(&b), []);
+}
+
+#[test]
+fn of_two_at_one_address_the_better_word_counts() {
+    let public: SocketAddr = "192.0.2.7:8010".parse().unwrap();
+    let with = |priority, not_used| {
+        let mut a = said("", &[public]);
+        a.offer = Offer { priority, not_used };
+        a
+    };
+    let one = |b: &Registries| {
+        let all = b.list(s(9_000));
+        assert_eq!(all.len(), 1);
+        (all[0].by_dns, all[0].priority, all[0].not_used)
+    };
+    let mut b = Registries::default();
+    // On a site whose own subnet is of public addresses it announces
+    // itself, and is used.
+    b.found(s(1), "a", Way::Multicast, with(20, None));
+    assert_eq!(one(&b), (false, 20, None));
+    b.found(
+        s(1),
+        "forged",
+        Way::Multicast,
+        with(0, Some(NotUsed::SignIn)),
+    );
+    b.found(s(1), "b", Way::Multicast, with(10, None));
+    assert_eq!(one(&b), (false, 10, None));
+    // That a DNS server names it, too, takes nothing away.
+    b.found(s(2), "c", SERVER, with(0, None));
+    assert_eq!(one(&b), (false, 10, None));
 }

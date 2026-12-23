@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use anyway_control_nmos::controller::by_dns::is_private;
 use anyway_control_nmos::controller::connect::{
     self, manifest_call, transport_fit, AsHeld, Call, CallId, Control, Difference, Item, Now,
     Outcome, Reply, Saved, SavedNow, Shown, Side, Stage, Target, TransportFit, View, When,
 };
 use anyway_control_nmos::controller::link::PeerFilter as Admits;
 use anyway_control_nmos::controller::mirror::{Change, Config, Failure, Freshness};
+use anyway_control_nmos::controller::registries::{is_private, Way};
 use anyway_control_nmos::controller::sources::{Found, Limits, NotUsed, Sources, Standing};
 use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
 use anyway_control_nmos::controller::Kind;
@@ -216,14 +216,13 @@ impl Session {
             let allowed = Arc::clone(&allowed);
             let admits: browse::Admits = Arc::new(move |to: SocketAddr| allowed.admits(to.ip()));
             let reader = reader.clone();
-            let started = if args.no_dns {
-                Look::start(&mdns, reader, admits)
-            } else {
+            let dns = (!args.no_dns).then(|| {
                 let mut dns = DnsBrowseConfig::default();
                 dns.servers = (!args.dns_server.is_empty()).then(|| args.dns_server.clone());
                 dns.domains = (!args.dns_domain.is_empty()).then(|| args.dns_domain.clone());
-                Look::start_with_dns(&mdns, dns, door, reader, admits)
-            };
+                dns
+            });
+            let started = Look::start(&mdns, dns, &door, reader, admits);
             look = Some(started.map_err(|e| e.to_string())?);
         } else {
             let named = args.registry.iter().zip(0..);
@@ -400,7 +399,7 @@ impl Session {
                     .map_err(|_| "use which registry? ADDRESS:PORT, as the list has it")?;
                 if !self.look.as_ref().is_some_and(|l| l.let_in(addr)) {
                     return Err(format!(
-                        "no registry at {addr} was found by a DNS server; name it with --registry"
+                        "no registry at {addr} was found; name it with --registry"
                     ));
                 }
                 println!("{addr} is used here too, until this computer is in another network");
@@ -507,19 +506,18 @@ impl Session {
                 ),
                 Standing::NotUsed(why) => format!("not used ({why:?})"),
             };
-            let by_dns = self.look.as_ref().and_then(|l| l.by_dns(found.addr));
-            let by_dns = by_dns.map(|(server, ago)| match ago {
-                None => format!(" (found by DNS server {})", server.ip()),
-                Some(ago) => format!(
-                    " (found by DNS server {}, last confirmed {} ago)",
-                    server.ip(),
-                    time(ago.as_secs())
-                ),
-            });
+            let way = self.look.as_ref().and_then(|l| l.found(found.addr));
+            let way = way
+                .map(|(way, ago)| found_words(way, ago))
+                .unwrap_or_default();
             println!(
                 "registry {}: {standing}{}",
                 self.registry_words(found.addr),
-                by_dns.unwrap_or_default()
+                if way.is_empty() {
+                    way
+                } else {
+                    format!(" ({way})")
+                }
             );
         }
         if let Some(look) = &self.look {
@@ -615,8 +613,11 @@ impl Session {
             s.registries().filter_map(read).collect()
         });
         let of = |f: &Found| {
-            let by = self.look.as_ref().and_then(|l| l.by_dns(f.addr));
-            let by = by.map(|(server, _)| format!(", found by DNS server {}", server.ip()));
+            let by = self.look.as_ref().and_then(|l| l.found(f.addr));
+            let by = by
+                .map(|(way, _)| found_words(way, None))
+                .filter(|w| !w.is_empty());
+            let by = by.map(|words| format!(", {words}"));
             format!(
                 "registry {}{}",
                 self.registry_words(f.addr),
@@ -1418,6 +1419,18 @@ fn say(report: &Report, names: &HashMap<Uuid, Words>) {
     for line in whole.lines().filter(|l| l.starts_with("note: ")) {
         println!("{line}");
     }
+}
+
+/// "found by DNS server 192.0.2.10, last confirmed 5 min ago". Of one that
+/// announces itself and is there, nothing: that is the usual case.
+fn found_words(way: Way, ago: Option<Duration>) -> String {
+    let way = match way {
+        Way::DnsServer(server) => Some(format!("found by DNS server {}", server.ip())),
+        Way::Multicast => None,
+    };
+    let ago = ago.map(|ago| format!("last confirmed {} ago", time(ago.as_secs())));
+    let words: Vec<String> = way.into_iter().chain(ago).collect();
+    words.join(", ")
 }
 
 fn label(text: &str) -> String {

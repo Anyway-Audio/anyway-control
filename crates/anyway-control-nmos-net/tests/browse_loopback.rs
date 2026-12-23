@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyway_control_nmos::controller::mirror::{Config, Failure};
 use anyway_control_nmos::controller::sources::{Limits, Standing};
 use anyway_control_nmos_net::controller::browse::{
-    config, Admits, Look, ToRegister, NODES_AFTER, NODE_TYPE, QUERY_TYPE, REGISTER_TYPE,
+    config, Admits, Door, Look, ToRegister, NODES_AFTER, NODE_TYPE, QUERY_TYPE, REGISTER_TYPE,
 };
 use anyway_control_nmos_net::controller::reader::Reader;
 use anyway_control_nmos_net::controller::transport::{
@@ -123,7 +123,7 @@ async fn registries_and_nodes_are_found_and_looking_announces_nothing() {
     let _own = announce(&theirs, NODE_TYPE, "Ourselves", 49103, &GOOD[..3]);
     let admits: Admits = Arc::new(|a| a.port() != 49103);
     let from = Instant::now();
-    let look = Look::start(&ours, r.clone(), admits).unwrap();
+    let look = Look::start(&ours, None, &Door::default(), r.clone(), admits).unwrap();
 
     // No registry: the Nodes themselves, and not at once.
     wait("the Node is read", || read(&r) == [at(49101)]);
@@ -223,7 +223,7 @@ async fn a_registry_that_answers_outlives_its_announcement() {
     // The Reader's own registry that never answered goes at once; what
     // stands is told by the list.
     let r = reader();
-    let look = Look::start(&ours, r.clone(), all()).unwrap();
+    let look = Look::start(&ours, None, &Door::default(), r.clone(), all()).unwrap();
     let q = announce(&theirs, QUERY_TYPE, "Hall A", 49150, &GOOD);
     wait("read", || read(&r) == [at(49150)]);
     assert!(r.with(|s| matches!(s.registries().next(), Some((_, Standing::Read(_))))));
@@ -252,7 +252,7 @@ async fn dead_registries_there_first_do_not_keep_the_right_one_out() {
     // up.
     limits.try_for = Duration::from_secs(6);
     let r = Reader::start(Arc::new(Nobody), Config::default(), limits, 1);
-    let look = Look::start(&ours, r.clone(), all()).unwrap();
+    let look = Look::start(&ours, None, &Door::default(), r.clone(), all()).unwrap();
     let dead: Vec<Registration> = (0..16)
         .map(|n| {
             let name = format!("Dead {n}");

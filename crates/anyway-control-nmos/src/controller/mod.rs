@@ -23,10 +23,10 @@
 //!   not.
 
 pub mod announced;
-pub mod by_dns;
 pub mod connect;
 pub mod link;
 pub mod mirror;
+pub mod registries;
 pub mod sources;
 pub mod switches;
 pub mod take;

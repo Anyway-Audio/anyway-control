@@ -17,7 +17,8 @@
 //!   shows its own Node.
 //!
 //! What an announcement counts for, and how long something stays listed
-//! whose announcement ended, is [`Announced`]'s.
+//! whose announcement ended, is [`Registries`]' and, for Nodes,
+//! [`Announced`]'s.
 //!
 //! # What a stranger can still do
 //!
@@ -34,7 +35,7 @@
 //! # The DNS server first
 //!
 //! IS-04 v1.3 ("Discovery") has unicast DNS-SD first, and multicast only
-//! when that gives nothing. So [`Look::start_with_dns`] asks the DNS servers
+//! when that gives nothing. So [`Look::start`] asks the DNS servers
 //! this computer is set up with, and browses by multicast from when they
 //! have said that there is none, or after [`MULTICAST_AFTER`]. While a
 //! registry that they name answers, no other is browsed for.
@@ -44,9 +45,16 @@
 //! same. A record that somebody forgot would otherwise leave a site without
 //! its registry.
 //!
-//! What was found in another network is not called here
-//! ([`by_dns`](anyway_control_nmos::controller::by_dns)): a program's client
-//! asks a [`Door`] before each new connection.
+//! # In another network
+//!
+//! A registry that was found in one network, in whatever way, is not called
+//! in another
+//! ([`registries`](anyway_control_nmos::controller::registries)): a program's
+//! client asks a [`Door`] before each new connection. The same network is:
+//! this computer has the same addresses with the same prefixes, and the same
+//! DNS servers. One that a person named is called in every network. Nodes
+//! that announced themselves are forgotten when this computer has lost an
+//! address it had, and looked for anew.
 //!
 //! # Not done
 //!
@@ -55,12 +63,12 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyway_control_nmos::controller::announced::{Announced, Announcement, Key, Offer};
-use anyway_control_nmos::controller::by_dns::ByDns;
+use anyway_control_nmos::controller::registries::{Host, Registries, Way};
 use anyway_control_nmos::controller::sources::{Found, DEVELOPMENT_PRIORITY, MAX_NODES};
 use anyway_control_nmos::registration::Registry;
 use anyway_dns::browser::{BrowseEvent, ServiceInfo};
@@ -73,6 +81,7 @@ use anyway_dns::Txt;
 use tokio::sync::watch;
 
 use super::reader::Reader;
+use crate::peer::canonical;
 
 /// The Query API's service type.
 pub const QUERY_TYPE: &str = "_nmos-query._tcp";
@@ -157,15 +166,19 @@ fn connections_last(before: &str, now: &str) -> bool {
 }
 
 /// What a program's client asks before each new connection, beside its own
-/// rules: whether a host is a registry that a DNS server names, and whether
-/// that was here. Every clone is the same one.
+/// rules: what is known of a host. Every clone is the same one. A program
+/// has one, for [`Look`] and for its own Node.
 #[derive(Clone, Default)]
-pub struct Door(Arc<Mutex<Doorway>>);
+pub struct Door(Arc<Mutex<Vec<Weak<Mutex<Doorway>>>>>);
 
+/// What one search knows.
 #[derive(Default)]
 struct Doorway {
-    known: ByDns,
+    known: Registries,
     config: DnsBrowseConfig,
+    /// Those that a person named: in whatever network, that person's word
+    /// counts, and nothing that was found.
+    named: Vec<SocketAddr>,
 }
 
 impl Door {
@@ -175,40 +188,142 @@ impl Door {
     /// found in another network: it may not, though the address is in a
     /// subnet of this computer. `None`: the program's own rules decide.
     pub fn may_call(&self, ip: std::net::IpAddr) -> Option<bool> {
-        let door = lock(&self.0);
-        let may = door.known.may_call(ip)?;
-        // (Asked now, and not only every second: the first connection in the
-        // hotel is one too many.)
-        Some(may && network(&door.config) == door.known.network())
+        let mut best = Host::Unknown;
+        let mut all = lock(&self.0);
+        // (A search that has ended knows nothing any more.)
+        all.retain(|way| way.strong_count() > 0);
+        for way in all.iter().filter_map(Weak::upgrade) {
+            let way = lock(&way);
+            if way.named.iter().any(|a| canonical(a.ip()) == canonical(ip)) {
+                return None;
+            }
+            let mut host = way.known.host(ip);
+            // (Asked now, and not only every second: the first connection in
+            // the hotel is one too many.)
+            if host != Host::Unknown && network(&way.config) != way.known.network() {
+                host = Host::Elsewhere;
+            }
+            best = best.max(host);
+        }
+        match best {
+            Host::Unknown | Host::Here => None,
+            Host::Elsewhere => Some(false),
+            Host::ByDns => Some(true),
+        }
     }
 }
 
-/// The browse through DNS servers.
-struct ByServer {
-    door: Door,
-    config: DnsBrowseConfig,
-    browse: Option<DnsBrowse>,
-    /// In which network it was begun, and when.
+/// The search for registries of one kind: through the DNS servers, and by
+/// multicast.
+struct Search {
+    kind: &'static str,
+    mdns: Mdns,
+    admits: Admits,
+    with_dns: bool,
+    door: Arc<Mutex<Doorway>>,
+    by_dns: Option<DnsBrowse>,
+    by_multicast: Option<BrowseHandle>,
+    /// In which network the browses were begun, and when.
     begun: Option<(String, Duration)>,
     look: Every,
 }
 
-impl ByServer {
-    fn take_in(&mut self, now: Duration) {
-        if self.look.is_due(now) {
-            let network = network(&self.config);
-            if self.begun.as_ref().is_none_or(|(n, _)| *n != network) || self.browse.is_none() {
-                // Begun anew: what it says is this network's word.
-                let mut door = lock(&self.door.0);
-                let last = connections_last(door.known.network(), &network);
-                door.known.is_in(now, &network, last);
-                drop(door);
-                self.browse = DnsBrowse::start(QUERY_TYPE, self.config.clone()).ok();
-                self.begun = Some((network, now));
+impl Search {
+    fn new(
+        kind: &'static str,
+        mdns: &Mdns,
+        dns: Option<DnsBrowseConfig>,
+        door: &Door,
+        admits: Admits,
+    ) -> Search {
+        let with_dns = dns.is_some();
+        let way = Arc::new(Mutex::new(Doorway {
+            known: Registries::default(),
+            config: dns.unwrap_or_default(),
+            named: Vec::new(),
+        }));
+        lock(&door.0).push(Arc::downgrade(&way));
+        Search {
+            kind,
+            mdns: mdns.clone(),
+            admits,
+            with_dns,
+            door: way,
+            by_dns: None,
+            by_multicast: None,
+            begun: None,
+            look: Every(REVIEW, None),
+        }
+    }
+
+    /// Looks where this computer is. In another network than before the
+    /// browses begin anew: what they say is this network's word. `true`: and
+    /// it has lost an address that it had.
+    fn where_is_it(&mut self, now: Duration) -> bool {
+        let mut door = lock(&self.door);
+        let network = network(&door.config);
+        if self.begun.as_ref().is_some_and(|(n, _)| *n == network) {
+            return false;
+        }
+        let last = connections_last(door.known.network(), &network);
+        door.known.is_in(now, &network, last);
+        let config = door.config.clone();
+        drop(door);
+        self.by_dns = None;
+        if self.with_dns {
+            self.by_dns = DnsBrowse::start(self.kind, config).ok();
+        }
+        self.by_multicast = None;
+        self.begun = Some((network, now));
+        !last
+    }
+
+    /// Takes in what came. `true`: as [`where_is_it`](Self::where_is_it).
+    fn pass(&mut self, now: Duration) -> bool {
+        let mut moved = self.look.is_due(now) && self.where_is_it(now);
+        if self.with_dns && self.by_dns.is_none() {
+            // (With no thread for it now, it is tried again.)
+            self.begun = None;
+        }
+        self.take_dns(now);
+        for _ in 0..EVENTS {
+            let event = self
+                .by_multicast
+                .as_ref()
+                .and_then(BrowseHandle::next_event);
+            match event {
+                Some(BrowseEvent::Found(info) | BrowseEvent::Updated(info)) => {
+                    let all = info.addresses.iter();
+                    let all = all.map(|ip| SocketAddr::new(*ip, info.port));
+                    let said = Announcement {
+                        label: info.instance.clone(),
+                        addresses: all.filter(|a| (self.admits)(*a)).collect(),
+                        offer: Offer::of_registry(|k| txt(&info, k)),
+                    };
+                    let name = on(&info.name, info.interface.0);
+                    lock(&self.door)
+                        .known
+                        .found(now, &name, Way::Multicast, said);
+                }
+                Some(BrowseEvent::Lost {
+                    name, interface, ..
+                }) => {
+                    // (An interface that went takes all with it that was
+                    // found there, and this computer is somewhere else.)
+                    moved |= self.where_is_it(now);
+                    let name = on(&name, interface.0);
+                    lock(&self.door).known.lost(now, &name);
+                }
+                Some(_) => {}
+                None => break,
             }
         }
-        let Some(browse) = &self.browse else { return };
-        let mut door = lock(&self.door.0);
+        moved
+    }
+
+    fn take_dns(&mut self, now: Duration) {
+        let Some(browse) = &self.by_dns else { return };
+        let mut door = lock(&self.door);
         for _ in 0..EVENTS {
             match browse.next_event() {
                 Some(UnicastEvent::Found(s) | UnicastEvent::Updated(s)) => {
@@ -226,7 +341,7 @@ impl ByServer {
         }
     }
 
-    fn found(known: &mut ByDns, now: Duration, s: &DomainService) {
+    fn found(known: &mut Registries, now: Duration, s: &DomainService) {
         let name = lower(&s.name);
         if s.unconfirmed_since.is_some() {
             known.in_doubt(now, &name);
@@ -238,18 +353,37 @@ impl ByServer {
             addresses: all.map(|ip| SocketAddr::new(*ip, s.port)).collect(),
             offer: Offer::of_registry(|k| value(&s.txt, k)),
         };
-        known.found(now, &name, s.server, said);
+        known.found(now, &name, Way::DnsServer(s.server), said);
     }
 
-    /// Whether multicast is to be asked too: one that is named does not
-    /// answer, and the servers have said what they have to say.
+    /// To be called every second or so: which answer, and whether multicast
+    /// is to be asked.
+    fn review(&mut self, now: Duration, live: &dyn Fn(SocketAddr) -> bool) {
+        lock(&self.door).known.review(now, live);
+        if self.wants_multicast(now, live) {
+            if self.by_multicast.is_none() {
+                // (With no room for it now, it is tried again.)
+                self.by_multicast = browse(&self.mdns, self.kind).ok();
+            }
+        } else if self.by_multicast.take().is_some() {
+            let multicast = |way| way == Way::Multicast;
+            lock(&self.door).known.lost_all(now, multicast);
+        }
+    }
+
+    /// Whether multicast is to be asked: no registry that a DNS server names
+    /// answers, and the servers have said what they have to say.
     fn wants_multicast(&self, now: Duration, live: &dyn Fn(SocketAddr) -> bool) -> bool {
-        let named = lock(&self.door.0).known.registries();
-        if named.iter().any(|f| f.not_used.is_none() && live(f.addr)) {
+        if !self.with_dns {
+            return true;
+        }
+        let all = lock(&self.door).known.list(now);
+        let named = all.iter().filter(|f| f.by_dns && f.not_used.is_none());
+        if named.map(|f| f.addr).any(live) {
             return false;
         }
         let since = self.begun.as_ref().map_or(now, |(_, at)| *at);
-        let nothing = self.browse.as_ref().is_none_or(|b| {
+        let nothing = self.by_dns.as_ref().is_none_or(|b| {
             let domains = b.state().domains;
             domains.iter().all(|(_, s)| {
                 matches!(
@@ -259,6 +393,11 @@ impl ByServer {
             }) && (!domains.is_empty() || now >= since + PASS * 2)
         });
         nothing || now >= since + MULTICAST_AFTER
+    }
+
+    /// Why the DNS servers cannot all be asked.
+    fn trouble(&self) -> Option<String> {
+        self.by_dns.as_ref()?.state().trouble
     }
 }
 
@@ -279,14 +418,9 @@ fn value<'a>(txt: &'a Txt, key: &str) -> Option<&'a str> {
 
 impl One {
     fn registries(mdns: &Mdns, kind: &str) -> Result<One, MdnsError> {
-        One::registries_again(mdns, kind, Announced::registries())
-    }
-
-    /// With what is known from a browse before.
-    fn registries_again(mdns: &Mdns, kind: &str, known: Announced) -> Result<One, MdnsError> {
         Ok(One {
             handle: browse(mdns, kind)?,
-            announced: known,
+            announced: Announced::registries(),
             offer: |info| Offer::of_registry(|k| txt(info, k)),
         })
     }
@@ -330,6 +464,11 @@ fn lower(name: &anyway_dns::Name) -> String {
 
 fn key(name: &anyway_dns::Name, interface: u32) -> Key {
     (lower(name), interface)
+}
+
+/// An announcement on one interface.
+fn on(name: &anyway_dns::Name, interface: u32) -> String {
+    format!("{} on {interface}", lower(name))
 }
 
 fn browse(mdns: &Mdns, kind: &str) -> Result<BrowseHandle, MdnsError> {
@@ -407,16 +546,16 @@ impl Every {
 /// driver waits longer (`anyway_dns::driver`), so it is better dropped off
 /// an async runtime.
 pub struct Look {
-    door: Door,
-    named: Arc<Mutex<Vec<SocketAddr>>>,
+    /// What the search knows.
+    door: Arc<Mutex<Doorway>>,
     seen: Arc<Mutex<Seen>>,
     reader: Reader,
     worker: Worker,
 }
 
 /// What a screen shows beside the Reader's list.
+#[derive(Default)]
 struct Seen {
-    registries: Announced,
     nodes_not_usable: usize,
     /// When the last pass was.
     at: Duration,
@@ -424,103 +563,59 @@ struct Seen {
 }
 
 impl Look {
-    /// Starts browsing with `mdns`, which may do other things too. No DNS
-    /// server is asked: see [`start_with_dns`](Self::start_with_dns).
+    /// Starts browsing with `mdns`, which may do other things too. With `dns`
+    /// the DNS servers are asked first: its default is the system's own
+    /// servers, about its own search domains. `door`: the one that the
+    /// program's client asks before each connection.
     ///
     /// # Errors
     ///
-    /// The driver has stopped, or has no room for another browse.
-    pub fn start(mdns: &Mdns, reader: Reader, admits: Admits) -> Result<Look, MdnsError> {
-        let query = One::registries(mdns, QUERY_TYPE)?;
-        Ok(Look::with(mdns, reader, admits, Some(query), None))
-    }
-
-    /// As [`start`](Self::start), and the DNS servers are asked first (by
-    /// default the system's own, about its own search domains). `door`: the
-    /// one that the program's client asks before each connection.
-    ///
-    /// # Errors
-    ///
-    /// The driver has stopped, or has no room for another browse.
-    pub fn start_with_dns(
+    /// The driver has stopped.
+    pub fn start(
         mdns: &Mdns,
-        config: DnsBrowseConfig,
-        door: Door,
+        dns: Option<DnsBrowseConfig>,
+        door: &Door,
         reader: Reader,
         admits: Admits,
     ) -> Result<Look, MdnsError> {
         mdns.stats()?;
-        lock(&door.0).config = config.clone();
-        let by_server = ByServer {
-            door,
-            config,
-            browse: None,
-            begun: None,
-            look: Every(REVIEW, None),
-        };
-        Ok(Look::with(mdns, reader, admits, None, Some(by_server)))
-    }
-
-    fn with(
-        mdns: &Mdns,
-        reader: Reader,
-        admits: Admits,
-        query: Option<One>,
-        by_server: Option<ByServer>,
-    ) -> Look {
-        let named: Arc<Mutex<Vec<SocketAddr>>> = Arc::default();
-        let seen = Arc::new(Mutex::new(Seen {
-            registries: Announced::registries(),
-            nodes_not_usable: 0,
-            at: Duration::ZERO,
-            trouble: None,
-        }));
-        let door = by_server
-            .as_ref()
-            .map(|b| b.door.clone())
-            .unwrap_or_default();
+        let search = Search::new(QUERY_TYPE, mdns, dns, door, Arc::clone(&admits));
+        let door = Arc::clone(&search.door);
+        let seen: Arc<Mutex<Seen>> = Arc::default();
         let mut looking = Looking {
-            mdns: mdns.clone(),
-            by_server,
-            announced: Announced::registries(),
-            query,
+            search,
             nodes: None,
             none_since: Some(Duration::ZERO),
             reader: reader.clone(),
             admits,
-            named: Arc::clone(&named),
             seen: Arc::clone(&seen),
             told: (Vec::new(), Vec::new()),
             review: Every(REVIEW, None),
             check: Every(CHECK, None),
         };
-        Look {
+        Ok(Look {
             door,
-            named,
             seen,
             reader,
             worker: Worker::start("nmos-look", move |now| looking.pass(now)),
-        }
+        })
     }
 
-    /// The DNS server that named the registry at this address, and how long
-    /// ago one last confirmed it (`None`: it is confirmed). For a screen:
-    /// "found by DNS server X", "not confirmed for 5 min".
-    pub fn by_dns(&self, addr: SocketAddr) -> Option<(SocketAddr, Option<Duration>)> {
+    /// How the registry at this address was found, and how long ago it was
+    /// last confirmed (`None`: it is confirmed). For a screen: "found by DNS
+    /// server X, last confirmed 5 min ago".
+    pub fn found(&self, addr: SocketAddr) -> Option<(Way, Option<Duration>)> {
         let at = lock(&self.seen).at;
-        let door = lock(&self.door.0);
+        let door = lock(&self.door);
         let since = door.known.unconfirmed_since(addr);
-        Some((
-            door.known.server(addr)?,
-            since.map(|s| at.saturating_sub(s)),
-        ))
+        Some((door.known.way(addr)?, since.map(|s| at.saturating_sub(s))))
     }
 
     /// A person says that the registry at this address, which was found in
     /// another network, is the one here too. For as long as this computer
     /// is in this network. `false`: none such is listed.
     pub fn let_in(&self, addr: SocketAddr) -> bool {
-        let any = lock(&self.door.0).known.let_in(addr);
+        let any = lock(&self.door).known.let_in(addr);
         self.worker.wake();
         any
     }
@@ -531,9 +626,9 @@ impl Look {
     }
 
     /// The registries that a person named, in the person's order: they are
-    /// read, and none that is found is.
+    /// read, in whatever network, and none that is found is.
     pub fn set_named(&self, named: &[SocketAddr]) {
-        *lock(&self.named) = named.to_vec();
+        lock(&self.door).named = named.to_vec();
         self.worker.wake();
     }
 
@@ -541,8 +636,7 @@ impl Look {
     /// Somebody else's text, with nothing hidden in it.
     pub fn label(&self, addr: SocketAddr) -> Option<String> {
         let clean = |label: &str| anyway_dns::text::shown(label).to_string();
-        let by_dns = lock(&self.door.0).known.label(addr).map(clean);
-        by_dns.or_else(|| lock(&self.seen).registries.label(addr).map(clean))
+        lock(&self.door).known.label(addr).map(clean)
     }
 
     /// Other registries of the same priority as the one that is read, for
@@ -552,12 +646,8 @@ impl Look {
         let Some(reading) = reading else {
             return Vec::new();
         };
-        if reading.by_dns {
-            let door = lock(&self.door.0);
-            return door.known.not_the_same(reading.addr, &others);
-        }
-        let seen = lock(&self.seen);
-        seen.registries.not_the_same(reading.addr, &others)
+        let door = lock(&self.door);
+        door.known.not_the_same(reading.addr, &others)
     }
 
     /// How many Nodes announce themselves that cannot be read (HTTPS only,
@@ -574,17 +664,12 @@ impl Look {
 }
 
 struct Looking {
-    mdns: Mdns,
-    by_server: Option<ByServer>,
-    /// What announced itself, while no browse for it runs.
-    announced: Announced,
-    query: Option<One>,
+    search: Search,
     nodes: Option<One>,
     /// Since when no registry has answered.
     none_since: Option<Duration>,
     reader: Reader,
     admits: Admits,
-    named: Arc<Mutex<Vec<SocketAddr>>>,
     seen: Arc<Mutex<Seen>>,
     told: (Vec<Found>, Vec<SocketAddr>),
     review: Every,
@@ -593,33 +678,24 @@ struct Looking {
 
 impl Looking {
     fn pass(&mut self, now: Duration) -> bool {
-        if self.check.is_due(now) && self.mdns.stats().is_err() {
+        if self.check.is_due(now) && self.search.mdns.stats().is_err() {
             return false;
         }
-        if let Some(by_server) = &mut self.by_server {
-            by_server.take_in(now);
-        }
-        if let Some(query) = &mut self.query {
-            query.take_in(now, &self.admits);
+        if self.search.pass(now) {
+            // The Nodes that were found are in the network it was in.
+            (self.nodes, self.none_since) = (None, None);
         }
         if let Some(nodes) = &mut self.nodes {
             nodes.take_in(now, &self.admits);
         }
         if self.review.is_due(now) {
             let live = |addr| self.reader.with(|s| s.is_live(addr));
-            match &mut self.query {
-                Some(query) => query.announced.review(now, &live),
-                None => self.announced.review(now, &live),
-            }
-            if let Some(by_server) = &self.by_server {
-                lock(&by_server.door.0).known.review(now, &live);
-            }
+            self.search.review(now, &live);
             if let Some(nodes) = &mut self.nodes {
                 nodes.announced.review(now, &live);
             }
-            self.multicast(now);
         }
-        let registries = self.registries();
+        let registries = registries(&lock(&self.search.door), now);
         // (By what answers, not by what is announced.)
         if !self.reader.wants_nodes() {
             self.none_since = None;
@@ -628,19 +704,16 @@ impl Looking {
             let since = *self.none_since.get_or_insert(now);
             if self.nodes.is_none() && now >= since + NODES_AFTER {
                 // (With no room for it now, it is tried again.)
-                self.nodes = One::nodes(&self.mdns).ok();
+                self.nodes = One::nodes(&self.search.mdns).ok();
             }
         }
         let nodes = self.nodes.as_ref().map(|n| &n.announced);
         let found = nodes.map(Announced::found_nodes).unwrap_or_default();
-        {
-            let mut seen = lock(&self.seen);
-            seen.registries.clone_from(self.known());
-            seen.at = now;
-            let by_server = self.by_server.as_ref().and_then(|b| b.browse.as_ref());
-            seen.trouble = by_server.and_then(|b| b.state().trouble);
-            seen.nodes_not_usable = nodes.map_or(0, Announced::not_usable);
-        }
+        *lock(&self.seen) = Seen {
+            nodes_not_usable: nodes.map_or(0, Announced::not_usable),
+            at: now,
+            trouble: self.search.trouble(),
+        };
         // (The Nodes first when a registry goes, and last when one comes:
         // the Reader reads them only where there is none.)
         if self.told.1 != found {
@@ -653,55 +726,20 @@ impl Looking {
         }
         true
     }
+}
 
-    /// What announced itself by multicast.
-    fn known(&self) -> &Announced {
-        self.query
-            .as_ref()
-            .map_or(&self.announced, |q| &q.announced)
-    }
-
-    /// Begins to browse for registries by multicast, or ends it.
-    fn multicast(&mut self, now: Duration) {
-        let Some(by_server) = &self.by_server else {
-            return;
-        };
-        let live = |addr| self.reader.with(|s| s.is_live(addr));
-        let wants = by_server.wants_multicast(now, &live);
-        if wants && self.query.is_none() {
-            // (With no room for it now, it is tried again.)
-            let known = self.announced.clone();
-            self.query = One::registries_again(&self.mdns, QUERY_TYPE, known).ok();
-        } else if !wants {
-            if let Some(query) = self.query.take() {
-                self.announced = query.announced;
-                self.announced.lost_all(now);
-            }
-        }
-    }
-
-    /// Those a person named, and those found.
-    fn registries(&self) -> Vec<Found> {
-        let mut found = self.known().found_registries();
-        if let Some(by_server) = &self.by_server {
-            found.extend(lock(&by_server.door.0).known.registries());
-        }
-        let mut all: Vec<Found> = lock(&self.named)
-            .iter()
-            .enumerate()
-            .map(|(place, addr)| Found {
-                addr: *addr,
-                // In the person's order. What it announces does not count:
-                // somebody else may have announced it.
-                priority: u32::try_from(place).unwrap_or(u32::MAX),
-                not_used: None,
-                named: true,
-                by_dns: false,
-            })
-            .collect();
-        all.extend(found);
-        all
-    }
+/// Those a person named, and those found.
+fn registries(door: &Doorway, now: Duration) -> Vec<Found> {
+    let named = door.named.iter().enumerate().map(|(place, addr)| Found {
+        addr: *addr,
+        // In the person's order. What it announces does not count: somebody
+        // else may have announced it.
+        priority: u32::try_from(place).unwrap_or(u32::MAX),
+        not_used: None,
+        named: true,
+        by_dns: false,
+    });
+    named.chain(door.known.list(now)).collect()
 }
 
 /// Finds the registries to register one's own Node with, for a
@@ -824,25 +862,45 @@ mod tests {
         let at = SocketAddr::from(([100, 64, 0, 7], 80));
         let door = Door::default();
         assert_eq!(door.may_call(at.ip()), None);
-        let said = Announcement {
-            label: String::new(),
-            addresses: vec![at],
-            offer: Offer {
+        let ways: Vec<Arc<Mutex<Doorway>>> = (0..2).map(|_| Arc::default()).collect();
+        lock(&door.0).extend(ways.iter().map(Arc::downgrade));
+        let find = |n: usize, way| {
+            let mut inner = lock(&ways[n]);
+            inner.config = config.clone();
+            let network = network(&config);
+            inner.known.is_in(Duration::ZERO, &network, true);
+            let offer = Offer {
                 priority: 1,
                 not_used: None,
-            },
+            };
+            let said = Announcement {
+                label: String::new(),
+                addresses: vec![at],
+                offer,
+            };
+            inner.known.found(Duration::ZERO, "hall", way, said);
         };
-        {
-            let mut inner = lock(&door.0);
-            inner.config = config.clone();
-            inner.known.is_in(Duration::ZERO, &network(&config), true);
-            inner.known.found(Duration::ZERO, "hall", at, said);
-        }
+        find(0, Way::Multicast);
+        assert_eq!(door.may_call(at.ip()), None);
+        find(1, Way::DnsServer(at));
         assert_eq!(door.may_call(at.ip()), Some(true));
         // It has moved, and nobody has looked yet.
-        config.servers = Some(Vec::new());
-        lock(&door.0).config = config;
+        let moved = |n: usize| lock(&ways[n]).config.servers = Some(Vec::new());
+        moved(0);
+        assert_eq!(
+            door.may_call(at.ip()),
+            Some(true),
+            "the other one knows it here"
+        );
+        moved(1);
         assert_eq!(door.may_call(at.ip()), Some(false));
+        // A person's word counts everywhere.
+        lock(&ways[0]).named = vec![at];
+        assert_eq!(door.may_call(at.ip()), None);
+        lock(&ways[0]).named.clear();
+        assert_eq!(door.may_call(at.ip()), Some(false));
+        drop(ways);
+        assert_eq!(door.may_call(at.ip()), None, "nobody looks any more");
     }
 
     #[test]

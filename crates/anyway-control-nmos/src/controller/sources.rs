@@ -161,9 +161,9 @@ pub enum NotUsed {
     /// The network's DNS server names it, at an address that is not one of
     /// a private network: a person has to name it.
     NotPrivate,
-    /// The DNS server of another network named it, where this computer was
-    /// before: its address may be somebody else's here
-    /// ([`by_dns`](super::by_dns)).
+    /// It was found in another network, where this computer was before: its
+    /// address may be somebody else's here
+    /// ([`registries`](super::registries)).
     AnotherNetwork,
 }
 

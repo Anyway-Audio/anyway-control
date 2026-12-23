@@ -1,29 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! The registries that a network's DNS server names (DNS-SD over unicast
-//! DNS, which IS-04 v1.3 prefers: "Discovery"). No I/O and no clock: a
-//! browse tells what the server says.
+//! The registries that are found, in whatever way: a network's DNS server
+//! names them (DNS-SD over unicast DNS, which IS-04 v1.3 prefers:
+//! "Discovery"), or they announce themselves by multicast DNS. No I/O and no
+//! clock: a browse tells what it found and lost.
 //!
-//! As with what announces itself ([`announced`](super::announced)), a name
-//! is a candidate and proves nothing, and one that is gone takes nothing
-//! away that answers. Two things are different:
+//! As with everything that is found ([`announced`](super::announced)), it is
+//! a candidate and proves nothing, and one that is gone takes nothing away
+//! that answers.
 //!
-//! - **Where it may be.** Mostly in another subnet: that is what it is for.
-//!   One at an address of a private network is read. One at a public
-//!   address is listed, and a person has to name it
-//!   ([`NotUsed::NotPrivate`]), or whoever answers DNS would decide where
-//!   on the internet this program connects.
-//! - **In which network it was found.** `10.1.2.3` is the registry in the
-//!   studio, and somebody else's machine in the hotel. So what was found
-//!   stays in the list with the time it was last confirmed, and **a new
-//!   connection is made to it only in the network it was found in**
-//!   ([`ByDns::may_call`]). After a change it is
-//!   [`NotUsed::AnotherNetwork`] until the server of the new network names
-//!   it too, this computer is back, or a person says so for that one
-//!   ([`ByDns::let_in`]). A connection that is there goes on, unless this
-//!   computer has lost an address it had: then it cannot, and what it still
-//!   seems to say for some seconds is not believed.
+//! **In which network it was found counts.** `10.1.2.3` is the registry in
+//! the studio, and somebody else's machine in the hotel. So what was found
+//! stays in the list with the time it was last confirmed, and **a new
+//! connection is made to it only in the network it was found in**
+//! ([`Registries::host`]). After a change it is
+//! [`NotUsed::AnotherNetwork`] until it is found there too (the same address
+//! is enough), this computer is back, or a person says so for that one
+//! ([`Registries::let_in`]). A connection that is there goes on, unless this
+//! computer has lost an address it had: then it cannot, and what it still
+//! seems to say for some seconds is not believed. One that a person
+//! *named* is not in here: it is that person's word, in every network.
+//!
+//! **Where it may be.** One that announces itself is where the caller lets
+//! it be: on the local subnets. One that a DNS server names is mostly in
+//! another subnet, for that is what it is for: at an address of a private
+//! network it is read. One at a public address is listed, and a person has
+//! to name it ([`NotUsed::NotPrivate`]), or whoever answers DNS would decide
+//! where on the internet this program connects.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
@@ -33,7 +37,8 @@ use super::announced::{Announcement, KEPT_FOR};
 use super::link::same_host;
 use super::sources::{Found, NotUsed};
 
-/// The most that are remembered; those confirmed longest ago go first.
+/// The most that are remembered and not confirmed; those confirmed longest
+/// ago go first. (How many are confirmed is bounded by whoever browses.)
 pub const MAX_REMEMBERED: usize = 64;
 
 /// Whether an address is one of a private network (RFC 1918, RFC 6598's
@@ -53,18 +58,44 @@ pub fn is_private(ip: IpAddr) -> bool {
 /// in another (its own addresses with their prefixes, its DNS servers).
 pub type NetworkId = String;
 
+/// How a registry was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// This DNS server names it.
+    DnsServer(SocketAddr),
+    /// It announces itself by multicast DNS.
+    Multicast,
+}
+
+/// What is known of a host, before a new connection is made to it. In the
+/// order in which one counts more than another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Host {
+    /// Nothing: the program's own rules decide.
+    Unknown,
+    /// A registry that was found in another network: it is not called,
+    /// though it may be in a subnet of this computer.
+    Elsewhere,
+    /// A registry that announces itself here: the program's own rules
+    /// decide.
+    Here,
+    /// A registry at an address of a private network that this network's
+    /// DNS server names: it is called though it is in no subnet of this
+    /// computer; it, and no other device there.
+    ByDns,
+}
+
 #[derive(Clone, Debug)]
 struct Known {
     said: Announcement,
-    /// The server that names it.
-    server: SocketAddr,
+    way: Way,
     /// Where it was found.
     network: NetworkId,
-    /// The server names it now, in the network this computer is in.
+    /// It is found now, in the network this computer is in.
     confirmed: bool,
     /// When it last did.
     at: Duration,
-    /// The server has said since that it is not there.
+    /// It was said since that it is not there.
     gone: bool,
     last_live: Option<Duration>,
     /// It answers now: the connection may go on.
@@ -75,14 +106,19 @@ struct Known {
     let_in: Option<NetworkId>,
 }
 
-/// The registries that DNS servers name.
+/// Whether it answered within [`KEPT_FOR`].
+fn kept(k: &Known, now: Duration) -> bool {
+    k.last_live.is_some_and(|at| now < at + KEPT_FOR)
+}
+
+/// The registries that are found.
 #[derive(Clone, Debug, Default)]
-pub struct ByDns {
+pub struct Registries {
     network: NetworkId,
     known: BTreeMap<String, Known>,
 }
 
-impl ByDns {
+impl Registries {
     /// This computer is in this network now. Nothing that was found is
     /// confirmed until the browse, begun anew, tells of it
     /// ([`found`](Self::found)). `connections_last`: this computer still has
@@ -102,10 +138,12 @@ impl ByDns {
                 (k.confirmed, k.at) = (false, now);
             }
         }
+        self.bound();
     }
 
-    /// `server` names it (by its full name), or something else of it now.
-    pub fn found(&mut self, now: Duration, name: &str, server: SocketAddr, said: Announcement) {
+    /// It is there, or something of it is another now. `name`: its full name,
+    /// and by which browse it was found, if several may find that name.
+    pub fn found(&mut self, now: Duration, name: &str, way: Way, said: Announcement) {
         let before = self.known.remove(name);
         let same = before
             .as_ref()
@@ -118,7 +156,7 @@ impl ByDns {
             name.to_owned(),
             Known {
                 said,
-                server,
+                way,
                 network: self.network.clone(),
                 confirmed: true,
                 at: now,
@@ -129,27 +167,32 @@ impl ByDns {
                 let_in: None,
             },
         );
-        while self.known.len() > MAX_REMEMBERED {
-            let oldest = self
-                .known
-                .iter()
-                .min_by_key(|(_, k)| (k.confirmed, k.live, k.at));
-            let Some(name) = oldest.map(|(name, _)| name.clone()) else {
-                return;
-            };
-            self.known.remove(&name);
+        self.bound();
+    }
+
+    fn bound(&mut self) {
+        let mut old: Vec<(bool, Duration, String)> = (self.known.iter())
+            .filter(|(_, k)| !k.confirmed)
+            .map(|(name, k)| (k.live, k.at, name.clone()))
+            .collect();
+        if old.len() > MAX_REMEMBERED {
+            old.sort_unstable();
+            for (_, _, name) in &old[..old.len() - MAX_REMEMBERED] {
+                self.known.remove(name);
+            }
         }
     }
 
-    /// No server confirms it any more: none answers, or there is none.
+    /// Nobody confirms it any more: no DNS server answers, or there is none.
     pub fn in_doubt(&mut self, now: Duration, name: &str) {
         if let Some(k) = self.known.get_mut(name).filter(|k| k.confirmed) {
             (k.confirmed, k.at) = (false, now);
         }
+        self.bound();
     }
 
-    /// The server says that it is not there. The word of one network's
-    /// server counts for what was found in that network.
+    /// It is said that it is not there: by the server, by its goodbye. What
+    /// is said in one network counts for what was found in that network.
     pub fn lost(&mut self, now: Duration, name: &str) {
         let network = &self.network;
         if let Some(k) = self.known.get_mut(name).filter(|k| k.network == *network) {
@@ -157,6 +200,18 @@ impl ByDns {
                 (k.confirmed, k.at) = (false, now);
             }
             k.gone = true;
+        }
+    }
+
+    /// The browse of one way ended: as far as is known none is found so any
+    /// more ([`lost`](Self::lost)). `is`: whether a way is that one.
+    pub fn lost_all(&mut self, now: Duration, is: impl Fn(Way) -> bool) {
+        let names: Vec<String> = (self.known.iter())
+            .filter(|(_, k)| is(k.way))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in names {
+            self.lost(now, &name);
         }
     }
 
@@ -172,8 +227,7 @@ impl ByDns {
                 k.last_live = Some(now);
             }
         }
-        let kept = |k: &Known| k.last_live.is_some_and(|at| now < at + KEPT_FOR);
-        self.known.retain(|_, k| !k.gone || kept(k));
+        self.known.retain(|_, k| !k.gone || kept(k, now));
     }
 
     /// A person says that the one at this address is the one that was found
@@ -195,41 +249,46 @@ impl ByDns {
         k.network == self.network || k.let_in.as_ref() == Some(&self.network)
     }
 
-    /// Whether a new connection may be made to this host, by what is known
-    /// of it here: `Some(true)`, though it is in no subnet of this computer;
-    /// `Some(false)`, though it is in one; `None`: nothing is known of it.
-    pub fn may_call(&self, ip: IpAddr) -> Option<bool> {
+    /// What is known of the host at an address.
+    pub fn host(&self, ip: IpAddr) -> Host {
         let of = |k: &&Known| k.said.addresses.iter().any(|a| same_host(a.ip(), ip));
-        let known: Vec<&Known> = self.known.values().filter(of).collect();
-        if known.is_empty() {
-            return None;
-        }
-        // (One that is here counts more than one from elsewhere.)
-        match known.iter().any(|k| self.is_here(k)) {
-            true => is_private(ip).then_some(true),
-            false => Some(false),
-        }
+        let known = self.known.values().filter(of);
+        let host = |k: &Known| match k.way {
+            _ if !self.is_here(k) => Host::Elsewhere,
+            Way::DnsServer(_) if is_private(ip) => Host::ByDns,
+            _ => Host::Here,
+        };
+        known.map(host).max().unwrap_or(Host::Unknown)
     }
 
     /// The registries, for the list.
-    pub fn registries(&self) -> Vec<Found> {
+    /// `now` as in [`review`](Self::review).
+    pub fn list(&self, now: Duration) -> Vec<Found> {
+        // Of what answers, or did a moment ago, nobody says that it cannot be
+        // used: if that is so, it stops answering.
+        let answers = |k: &Known| kept(k, now);
         let mut best: BTreeMap<SocketAddr, (bool, Found)> = BTreeMap::new();
         for k in self.known.values() {
             let here = self.is_here(k);
             for addr in &k.said.addresses {
                 let elsewhere = (!here && !k.live).then_some(NotUsed::AnotherNetwork);
-                let public = (!is_private(addr.ip())).then_some(NotUsed::NotPrivate);
+                let by_dns = matches!(k.way, Way::DnsServer(_));
+                let public = by_dns && !is_private(addr.ip());
+                let public = public.then_some(NotUsed::NotPrivate);
                 let found = Found {
                     addr: *addr,
                     priority: k.said.offer.priority,
-                    // (Of what answers nobody says that it cannot be used.)
-                    not_used: elsewhere
-                        .or(public)
-                        .or(k.said.offer.not_used.filter(|_| !k.live)),
+                    not_used: elsewhere.or(public).or(k
+                        .said
+                        .offer
+                        .not_used
+                        .filter(|_| !answers(k))),
                     named: false,
-                    by_dns: true,
+                    by_dns,
                 };
-                let rank = |here: bool, f: &Found| (!here, f.not_used.is_some(), f.priority);
+                // (The server's word before a stranger's.)
+                let rank =
+                    |here: bool, f: &Found| (!here, f.not_used.is_some(), !f.by_dns, f.priority);
                 let old = best.get(addr).map(|(here, f)| rank(*here, f));
                 if old.is_none_or(|old| rank(here, &found) < old) {
                     best.insert(*addr, (here, found));
@@ -249,13 +308,14 @@ impl ByDns {
         at.next().map(|k| k.said.label.as_str())
     }
 
-    /// The DNS server that named the registry at an address.
-    pub fn server(&self, addr: SocketAddr) -> Option<SocketAddr> {
-        let mut at = self
+    /// How the registry at an address was found: by the DNS server, if by
+    /// that too.
+    pub fn way(&self, addr: SocketAddr) -> Option<Way> {
+        let at = self
             .known
             .values()
             .filter(|k| k.said.addresses.contains(&addr));
-        at.next().map(|k| k.server)
+        at.map(|k| k.way).min_by_key(|way| *way == Way::Multicast)
     }
 
     /// The network this computer is in, as [`is_in`](Self::is_in) was told.
