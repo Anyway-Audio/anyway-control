@@ -531,6 +531,36 @@ fn a_registry_that_never_answers_takes_no_node_away() {
 }
 
 #[test]
+fn a_registry_is_shown_when_all_of_it_was_read_and_not_before() {
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.put(reg(50), 5, Some(1));
+    n.s.set_nodes(n.now, &[reg(50)]);
+    n.pass(2);
+    for k in 60..90 {
+        n.put(reg(1), k, Some(1));
+    }
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    // One call after another: half of it is read, and none of that is in
+    // the list, nor told.
+    let mut half_read = false;
+    while let Some(call) = n.s.poll(n.now) {
+        n.act(call);
+        let held = n.s.mirrors().map(Mirror::len).sum::<usize>();
+        if n.s.trying().is_some() {
+            half_read |= held > 1;
+            assert_eq!(n.labels(), ["node 5 at 1"]);
+            assert!(n.s.get(Kind::Node, id(60)).is_none());
+            assert!(n.s.take_events().changes.is_empty());
+        }
+    }
+    assert!(half_read, "it was never seen half read");
+    n.told = [(Kind::Node, id(5))].into();
+    n.settle();
+    assert_eq!(n.labels().len(), 30);
+}
+
+#[test]
 fn dead_registries_do_not_keep_the_right_one_out() {
     // The review of db52fc4: sixteen of a better or the same priority, there
     // first. And more than are listed.
@@ -551,7 +581,8 @@ fn dead_registries_do_not_keep_the_right_one_out() {
         {
             n.s.set_registries(n.now, &all);
             n.pass(1);
-            assert!(n.now < from + secs(900), "{dead}: never");
+            // (Each is tried for ten seconds, or a little less.)
+            assert!(n.now < from + secs(u64::from(dead) * 10), "{dead}: never");
         }
         println!("{dead} dead ones: read after {:?}", n.now - from);
         for _ in 0..100 {
