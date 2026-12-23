@@ -14,7 +14,12 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.unwrap().path();
         if p.is_dir() {
             sources(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
+        } else if p
+            .file_name()
+            .and_then(|n| n.to_str())
+            // A file of unit tests may open what it likes.
+            .is_some_and(|n| n.ends_with(".rs") && !n.ends_with("tests.rs"))
+        {
             out.push(p);
         }
     }
@@ -48,8 +53,8 @@ fn every_websocket_has_a_bound_on_what_waits_to_be_written() {
         let code = code(&fs::read_to_string(&f).unwrap());
         // The ways tungstenite makes a WebSocket.
         let makes = [
-            "from_raw_socket(",
-            "from_partially_read(",
+            "WebSocketStream::from_raw_socket(",
+            "WebSocketStream::from_partially_read(",
             "accept_async",
             "accept_hdr_async",
             "client_async",
@@ -61,16 +66,18 @@ fn every_websocket_has_a_bound_on_what_waits_to_be_written() {
         }
         makers += 1;
         assert!(
-            code.contains("max_write_buffer_size(") || code.contains("Some(client_config())"),
+            code.contains("max_write_buffer_size(")
+                || code.contains("Some(client_config())")
+                || code.contains("Some(server_config())"),
             "{} makes a WebSocket and sets no max_write_buffer_size",
             f.display()
         );
-        // (`ws::client_config` is the AES70 socket's bounds, and is looked
-        // at in its own file.) None passed over with no configuration at all.
+        // (`ws::client_config` and `server_config` are the AES70 sockets'
+        // bounds, looked at in their own file.) None passed over with no configuration at all.
         let calls = code.replace(char::is_whitespace, "");
         for bare in ["Role::Server,None", "Role::Client,None", "accept_async("] {
             assert!(!calls.contains(bare), "{}: {bare}", f.display());
         }
     }
-    assert!(makers >= 2, "{makers}: the search finds the known ones");
+    assert!(makers >= 4, "{makers}: the search finds the known ones");
 }
