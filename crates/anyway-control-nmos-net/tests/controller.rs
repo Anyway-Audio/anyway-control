@@ -331,6 +331,7 @@ fn found() -> Found {
         priority: 10,
         not_used: None,
         named: false,
+        by_dns: false,
     }
 }
 

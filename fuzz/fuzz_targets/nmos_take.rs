@@ -440,9 +440,11 @@ fn fits(call: &Call, on: u8) -> Vec<u8> {
             .collect();
         json!(each).to_string().into_bytes()
     } else {
-        // It plays it, or not; or nearly: another sender, group, port or
-        // source, all else right.
-        texts[[0, 1, 3, 4, 5, 18, 19, 20][usize::from(on & 7)]]
+        // It plays it, or not; or nearly, all else right: another sender or
+        // group; another port (the one device) or source (the other); a leg
+        // that is off, no file, a further leg with another stream.
+        let near = [5, 7][device % 2];
+        texts[[0, 1, 3, 4, near, 18, 19, 20][usize::from(on & 7)]]
             .clone()
             .into_bytes()
     }

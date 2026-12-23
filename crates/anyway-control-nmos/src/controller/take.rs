@@ -36,8 +36,9 @@
 //! Before the first change to a device it asks who answers at its address,
 //! and nothing is sent when that is not the Node the registry names. And a
 //! change says which Receiver or Sender the person saw ([`Item::on`],
-//! [`connect::Target`](super::connect::Target)) and is not sent when that is another by now: what is held
-//! now is asked again while changes are still to go out ([`Now`]).
+//! [`connect::Target`](super::connect::Target)) and is not sent when that is
+//! another by now: what is held now is asked again while changes are still to
+//! go out ([`Now`]).
 //!
 //! **What it was tried with:** this repository's own Nodes, Anyway Route's
 //! engine and devices played by a program, honest and hostile ones. Not yet

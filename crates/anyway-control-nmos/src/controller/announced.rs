@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! What announces itself by DNS-SD: the registries for
-//! [`Sources::set_registries`](super::sources::Sources::set_registries)
-//! or the Nodes for
+//! What announces itself by DNS-SD: what a TXT record says ([`Offer`]), and
+//! the Nodes for
 //! [`Sources::set_nodes`](super::sources::Sources::set_nodes). No I/O and
-//! no clock: a browse tells what it found and lost.
+//! no clock: a browse tells what it found and lost. The registries are in
+//! [`registries`](super::registries), by the same rules.
 //!
 //! An announcement is anybody's word and proves nothing, neither that
 //! something is there nor that it is gone. **What a device answers on its
@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use super::sources::{Found, NotUsed, DEVELOPMENT_PRIORITY};
+use super::sources::{NotUsed, DEVELOPMENT_PRIORITY};
 use crate::is04::API_VERSION;
 
 /// How long something stays listed after its announcement ended and it
@@ -53,7 +53,7 @@ pub struct Offer {
 
 impl Offer {
     /// Whether it is used without a person's word.
-    fn is_usable(&self) -> bool {
+    pub(super) fn is_usable(&self) -> bool {
         self.not_used.is_none() && self.priority < DEVELOPMENT_PRIORITY
     }
 
@@ -110,7 +110,7 @@ pub type Key = (String, u32);
 #[derive(Clone, Debug)]
 struct Seen {
     said: Announcement,
-    /// Of a Node: which of its addresses is read, and since when that one
+    /// Which of its addresses is read, and since when that one
     /// has not answered.
     at: usize,
     since: Duration,
@@ -119,37 +119,21 @@ struct Seen {
 #[derive(Clone, Debug)]
 struct Known {
     offer: Offer,
-    label: String,
     announced: bool,
     last_live: Option<Duration>,
 }
 
-/// The registries, or the Nodes, that announce themselves.
-#[derive(Clone, Debug)]
+/// The Nodes that announce themselves. Each is read at one of its addresses.
+#[derive(Clone, Debug, Default)]
 pub struct Announced {
-    /// A Node is read at one of its addresses; a registry is listed with
-    /// all.
-    one_address: bool,
     seen: BTreeMap<Key, Seen>,
     known: BTreeMap<SocketAddr, Known>,
 }
 
 impl Announced {
-    /// For `_nmos-query._tcp` or `_nmos-register._tcp`.
-    pub fn registries() -> Announced {
-        Announced {
-            one_address: false,
-            seen: BTreeMap::new(),
-            known: BTreeMap::new(),
-        }
-    }
-
     /// For `_nmos-node._tcp`.
     pub fn nodes() -> Announced {
-        Announced {
-            one_address: true,
-            ..Announced::registries()
-        }
+        Announced::default()
     }
 
     /// An announcement is there, or says something else than before.
@@ -187,15 +171,13 @@ impl Announced {
                 k.last_live = Some(now);
             }
         }
-        if self.one_address {
-            for s in self.seen.values_mut() {
-                let addresses = &s.said.addresses;
-                if addresses.get(s.at).is_none_or(|a| live(*a)) {
-                    s.since = now;
-                } else if addresses.len() > 1 && now.saturating_sub(s.since) >= TRIED_FOR {
-                    s.at = (s.at + 1) % addresses.len();
-                    s.since = now;
-                }
+        for s in self.seen.values_mut() {
+            let addresses = &s.said.addresses;
+            if addresses.get(s.at).is_none_or(|a| live(*a)) {
+                s.since = now;
+            } else if addresses.len() > 1 && now.saturating_sub(s.since) >= TRIED_FOR {
+                s.at = (s.at + 1) % addresses.len();
+                s.since = now;
             }
         }
         self.list(now);
@@ -212,23 +194,20 @@ impl Announced {
                 said_before.insert(*addr, k.offer);
             }
         }
-        let one = self.one_address;
         for s in self.seen.values() {
-            let all = s.said.addresses.iter().enumerate();
-            for (_, addr) in all.filter(|(n, _)| !one || *n == s.at) {
-                let known = self.known.entry(*addr).or_insert_with(|| Known {
-                    offer: s.said.offer,
-                    label: String::new(),
-                    announced: false,
-                    last_live: None,
-                });
-                let rank = |o: &Offer| (o.not_used.is_some(), o.priority);
-                if !known.announced || rank(&s.said.offer) < rank(&known.offer) {
-                    known.offer = s.said.offer;
-                    known.label.clone_from(&s.said.label);
-                }
-                known.announced = true;
+            let Some(addr) = s.said.addresses.get(s.at) else {
+                continue;
+            };
+            let known = self.known.entry(*addr).or_insert_with(|| Known {
+                offer: s.said.offer,
+                announced: false,
+                last_live: None,
+            });
+            let rank = |o: &Offer| (o.not_used.is_some(), o.priority);
+            if !known.announced || rank(&s.said.offer) < rank(&known.offer) {
+                known.offer = s.said.offer;
             }
+            known.announced = true;
         }
         for (addr, offer) in said_before {
             if let Some(k) = self.known.get_mut(&addr).filter(|k| !k.offer.is_usable()) {
@@ -250,19 +229,6 @@ impl Announced {
         }
     }
 
-    /// The registries, for a list that a person's named ones join.
-    pub fn found_registries(&self) -> Vec<Found> {
-        let known = self.known.iter();
-        known
-            .map(|(addr, k)| Found {
-                addr: *addr,
-                priority: k.offer.priority,
-                not_used: k.offer.not_used,
-                named: false,
-            })
-            .collect()
-    }
-
     /// The Nodes that can be read, those first that answered last.
     pub fn found_nodes(&self) -> Vec<SocketAddr> {
         let usable = self
@@ -278,25 +244,5 @@ impl Announced {
     pub fn not_usable(&self) -> usize {
         let known = self.known.values();
         known.filter(|k| k.offer.not_used.is_some()).count()
-    }
-
-    /// The name that what is at an address announces, to show.
-    pub fn label(&self, addr: SocketAddr) -> Option<&str> {
-        self.known.get(&addr).map(|k| k.label.as_str())
-    }
-
-    /// Of `others`, those that are not the registry at `reading` at
-    /// another of its addresses: for the warning of
-    /// [`Sources::others_like_it`](super::sources::Sources::others_like_it).
-    pub fn not_the_same(&self, reading: SocketAddr, others: &[SocketAddr]) -> Vec<SocketAddr> {
-        let of = |addr: SocketAddr| {
-            let seen = self.seen.iter();
-            seen.filter(move |(_, s)| s.said.addresses.contains(&addr))
-                .map(|((name, _), _)| name)
-        };
-        let others = others.iter().copied();
-        others
-            .filter(|o| !of(*o).any(|name| of(reading).any(|r| r == name)))
-            .collect()
     }
 }

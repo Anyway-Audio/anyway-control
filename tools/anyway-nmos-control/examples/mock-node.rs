@@ -15,11 +15,12 @@
 mod mock;
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use anyway_control_nmos_net::controller::browse::NODE_TYPE;
+use anyway_control_nmos_net::controller::browse::{self, Door, ToRegister, NODE_TYPE};
 use anyway_control_nmos_net::controller::client::Network;
-use anyway_dns::driver::{InterfaceChoice, Mdns, MdnsConfig};
+use anyway_control_nmos_net::peer::{PeerFilter, Prefix};
+use anyway_dns::driver::{DnsBrowseConfig, InterfaceChoice, Mdns, MdnsConfig};
 use anyway_dns::responder::ServiceSpec;
 use anyway_dns::sd::ServiceType;
 use anyway_dns::Txt;
@@ -44,9 +45,16 @@ struct Args {
     /// Taken off, it goes on showing the file and the group it had.
     #[arg(long)]
     sticky: bool,
+    /// Answer callers in this prefix too, beyond the local subnets.
+    #[arg(long, value_name = "PREFIX")]
+    allow: Vec<Prefix>,
     /// Register with the Registration API there.
     #[arg(long, value_name = "ADDRESS:PORT")]
     register: Option<SocketAddr>,
+    /// Register with a registry that is found, through this computer's DNS
+    /// servers and by multicast DNS.
+    #[arg(long, conflicts_with = "register")]
+    find_registry: bool,
     /// Announce it by multicast DNS.
     #[arg(long)]
     announce: bool,
@@ -64,6 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sender: args.sender,
             refuses: args.refuses,
             sticky: args.sticky,
+            allow: args.allow.clone(),
         },
     );
     if let Some(registry) = args.register {
@@ -71,6 +80,52 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_loopback()
             .with_own_addresses();
         node.register(registry, Arc::new(Network::new(client)));
+    }
+    let mut _found = None;
+    if args.find_registry {
+        // As a program does it that shows its own Node: the client asks the
+        // door before each connection.
+        let door = Door::default();
+        let filter = PeerFilter::default();
+        let may = {
+            let door = door.clone();
+            move |to: SocketAddr| {
+                let by_filter = || !to.ip().is_loopback() && filter.admits(to.ip());
+                door.may_call(to.ip()).unwrap_or_else(by_filter)
+            }
+        };
+        let live: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
+        let mdns = Mdns::start(browse::config())?;
+        let to = ToRegister::start(
+            &mdns,
+            Some(DnsBrowseConfig::default()),
+            &door,
+            Arc::new(|_| true),
+            {
+                let live = Arc::clone(&live);
+                move |addr| *live.lock().unwrap() == Some(addr)
+            },
+            u64::from(std::process::id()),
+        )?;
+        let net = Arc::new(Network::new(Client::new(may)));
+        node.register_with(to.list(), net, live);
+        let to = Arc::new(to);
+        let shown = Arc::clone(&to);
+        std::thread::spawn(move || {
+            // What a screen would show, when it changes.
+            let mut before = Vec::new();
+            loop {
+                let now: Vec<_> = (shown.listed().into_iter())
+                    .map(|l| (l.registry.addr, l.registry.not_used, l.way))
+                    .collect();
+                if now != before {
+                    println!("registries: {now:?}");
+                    before = now;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        });
+        _found = Some((to, mdns));
     }
     let mut _announced = None;
     if args.announce {

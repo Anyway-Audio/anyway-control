@@ -115,6 +115,10 @@ name = "sources"
 required-features = ["controller"]
 
 [[test]]
+name = "registries"
+required-features = ["controller"]
+
+[[test]]
 name = "connect_memory"
 required-features = ["controller"]
 

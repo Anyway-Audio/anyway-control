@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Chase Fiore
 
 #![doc = include_str!("../README.md")]
-#![forbid(unsafe_code)]
+// (But for the clocks of `sleep`.)
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 #[cfg(feature = "announce")]
@@ -15,6 +16,8 @@ pub mod node;
 pub mod peer;
 #[cfg(feature = "registry")]
 pub mod registry;
+#[cfg(feature = "browse")]
+mod sleep;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
