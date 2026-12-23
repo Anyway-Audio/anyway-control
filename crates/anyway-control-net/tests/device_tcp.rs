@@ -627,3 +627,47 @@ async fn a_long_turn_does_not_close_the_controller_it_has_just_read() {
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     beat.join().unwrap();
 }
+
+/// The other half: a session that is really silent is still closed after a
+/// long turn, one turn later at most. Its keep-alive was the last it sent,
+/// the same 3.5 s turn goes by, and the device closes it on the turn that
+/// follows (the one that reads first, then judges), not never.
+#[tokio::test]
+async fn a_really_silent_controller_is_closed_one_turn_after_a_long_one() {
+    let (server, _handle) = {
+        let mut d = device(Limits::default());
+        d.wrap_authorizer(|inner| {
+            Box::new(Slow {
+                inner,
+                method: m(3, 4),
+                took: Duration::from_millis(3500),
+            })
+        });
+        Server::open_to_everyone(d)
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap()
+    };
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+
+    let mut silent = Client::connect(addr).await;
+    silent.send(&keep_alive(KeepAlive::Seconds(1))).await;
+    let mut slow = Client::connect(addr).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let command = command_pdu(1..2, 1, m(3, 4), &());
+    slow.send(&command).await;
+
+    // The slow command is answered after its 3.5 s turn.
+    let pdu = slow.next_pdu().await.expect("the slow command is answered");
+    assert!(matches!(decode_pdu(&pdu).unwrap().pdu, Pdu::Responses(_)));
+
+    // Silent for over three intervals by then: closed within the next turns
+    // (its time is up at 3 s; a turn or two later at most, well inside 3 s).
+    let started = Instant::now();
+    timeout(Duration::from_secs(3), silent.closed())
+        .await
+        .expect("the silent controller was not closed one turn after the long one");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
