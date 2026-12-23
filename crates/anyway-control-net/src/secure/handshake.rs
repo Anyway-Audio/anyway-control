@@ -388,7 +388,8 @@ where
         addr: here,
         private: true,
     };
-    let ws = crate::ws::WsStream::from_raw(stream);
+    let mut ws = crate::ws::WsStream::from_raw(stream);
+    ws.waits();
     let close = ws.bad_data();
     let mut all = Handshakes::default();
     all.offer_ws(Box::new(ws), close, here, bound, None, security);
