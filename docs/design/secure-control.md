@@ -211,6 +211,28 @@ peer filter) come first, as for a plain page.
   turned strict is closed too; a session that is open and approved goes on.
 - With no session free it is closed with 1013, after the handshake.
 
+**The page's end** is `anyway-control-web`'s module `secure` (`SecureLink` in
+JavaScript): bytes in and out, for the page's own WebSocket. The page fetches
+it as a file of its own, only when somebody asks to control or it holds a key;
+`scripts/web-secure-size.sh` holds that file to 200,000 bytes gzipped.
+
+- **Who the device is, is settled there and not in the page's script.** Until
+  it is, nothing can be sent. A device that proves another key than the one
+  the page holds is asked one thing, the changes of its key
+  (`GetKeyChanges`). When the known key signed for the new one, the page goes
+  on and keeps the new one; else the link is closed to the page for good.
+- **The parts:** TLS is rustls on ring, as at the device. The page's secret key
+  is made and used by ring alone. `p256` reads public keys and checks the
+  signatures of key changes. The certificate that shows the key is the one
+  thing written here. **No outside body has audited how these parts are put
+  together**, and `p256` has had no independent audit.
+- **What it cannot do:** a page that came over plain HTTP can have been changed
+  on its way, and then does what the changer likes. The page's key lies in the
+  browser's storage of the device's address, where any page from that address
+  can read it.
+- The page ends a link that is `Opening` for longer than 5 s: the module has
+  no clock.
+
 Such a session is `Via::WebSocketTls` in the device's history, whatever the
 host's access policy calls it, and is never told anything over UDP, as one of
 the secure port is not.
