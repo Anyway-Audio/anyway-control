@@ -148,12 +148,12 @@ impl Socket for Wire {
                 Wire::Opened { stream, rest } => {
                     // The first message has the largest limit; a smaller
                     // one is held by `Metered`.
-                    let mut config = WebSocketConfig::default();
-                    config.max_message_size = Some(limit);
-                    config.max_frame_size = Some(limit);
-                    config.read_buffer_size = CHUNK;
-                    config.write_buffer_size = 0;
-                    config.max_write_buffer_size = CHUNK;
+                    let config = WebSocketConfig::default()
+                        .max_message_size(Some(limit))
+                        .max_frame_size(Some(limit))
+                        .read_buffer_size(CHUNK)
+                        .write_buffer_size(0)
+                        .max_write_buffer_size(CHUNK);
                     let role = Role::Client;
                     Box::new(
                         WebSocketStream::from_partially_read(stream, rest, role, Some(config))
