@@ -243,7 +243,10 @@ impl Session {
 
     /// Ends when Ctrl-C is pressed.
     pub async fn interrupted(&self) {
-        self.pressed_times(*self.pressed.borrow() + 1).await;
+        // (Read in a statement of its own: held while this waits, it would
+        // keep whoever counts the presses from counting this one.)
+        let before = *self.pressed.borrow();
+        self.pressed_times(before + 1).await;
     }
 
     /// Whether it was pressed during the last command.
