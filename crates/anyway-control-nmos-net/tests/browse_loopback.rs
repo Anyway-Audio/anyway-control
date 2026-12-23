@@ -7,6 +7,7 @@
 //! or 5353, with a multicast time to live of 0. Ignored, as
 //! anyway-control-discovery's: run with `AES70_MDNS_TESTS=1` and
 //! `-- --ignored`.
+//! Those with a DNS server need a default route, over which nothing is sent.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};

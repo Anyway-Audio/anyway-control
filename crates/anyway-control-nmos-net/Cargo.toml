@@ -35,7 +35,7 @@ anyway-http = { version = "0.1.0-beta.12", features = ["client"], optional = tru
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.101.0", features = ["Win32_System_WindowsProgramming"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_System_WindowsProgramming"], optional = true }
 
 [features]
 default = []
