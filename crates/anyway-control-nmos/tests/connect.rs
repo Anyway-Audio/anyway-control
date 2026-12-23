@@ -17,9 +17,9 @@ use anyway_control_nmos::api::{
 };
 use anyway_control_nmos::controller::connect::{
     self, connect_patch, control_of, disconnect_patch, manifest_call, manifest_link, read, read_as,
-    sdp_legs, Call, CallId, Config, Control, ControlFault, Failure, Item, Leg, ManifestFault,
-    Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply, Shown, Side, Stage, View,
-    When,
+    sdp_legs, Call, CallId, Config, Control, ControlFault, Failure, IdentifiedBy, Item, Leg,
+    ManifestFault, Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply, Shown,
+    Side, Stage, View, When,
 };
 use anyway_control_nmos::controller::link::{self, LinkFault, Scheme};
 use anyway_control_nmos::controller::take::{Entry, Silent, Take, TakeFault};
@@ -185,6 +185,10 @@ struct Node {
     stale: Option<(TaiTime, BTreeMap<String, Vec<u8>>)>,
     /// How far its clock is behind.
     behind: Duration,
+    /// What it was asked to know who it is, and what it says to that in
+    /// place of its own: by `v1.3` (its Node API) and `receivers`.
+    asked_who: Vec<String>,
+    who: BTreeMap<&'static str, Reply>,
 }
 
 /// The Sender's device: it serves the transport file, and nothing else.
@@ -286,7 +290,14 @@ fn node_at(addr: &str, salt: u8) -> Node {
         slow: None,
         stale: None,
         behind: Duration::ZERO,
+        asked_who: Vec::new(),
+        who: BTreeMap::new(),
     }
+}
+
+/// The ID of the Node that every `Node` here is.
+fn node_id() -> Uuid {
+    engine().node.core.id
 }
 
 fn node() -> Node {
@@ -299,7 +310,19 @@ impl Node {
             "type": "urn:x-nmos:control:sr-ctrl/v1.1",
             "href": format!("http://{}/x-nmos/connection/v1.1/", self.addr),
         }]});
-        control_of(&device.to_string(), self.addr.ip(), &all).unwrap()
+        control_of(&device.to_string(), self.addr.ip(), &all)
+            .unwrap()
+            .of_node(node_id(), Some(&self.resource()), self.addr.ip(), &all)
+    }
+
+    /// Its Node as a registry gives it.
+    fn resource(&self) -> String {
+        json!({"id": node_id(), "href": "http://192.0.2.200/",
+        "api": {"versions": ["v1.2", "v1.3"], "endpoints": [
+            {"host": "192.0.2.200", "port": 80, "protocol": "http"},
+            {"host": self.addr.ip().to_string(), "port": self.addr.port(), "protocol": "http"},
+        ]}})
+        .to_string()
     }
 
     /// The device's own time at `now`.
@@ -339,8 +362,16 @@ impl Node {
         }
         assert_eq!(call.addr, self.addr, "a call to another address");
         let now = self.clock(now);
-        self.log
-            .push((call.method.to_string(), call.target.clone()));
+        // (Who it is: asked once, beside the rest, and noted apart.)
+        if call.target.ends_with("/self") || call.target.ends_with("/single/receivers/") {
+            self.asked_who.push(call.target.clone());
+            if let Some(reply) = self.who.get(call.target.rsplit('/').nth(1).unwrap_or("")) {
+                return reply.clone();
+            }
+        } else {
+            self.log
+                .push((call.method.to_string(), call.target.clone()));
+        }
         if let Some(body) = &call.body {
             self.bodies.push((
                 call.target.clone(),
@@ -571,6 +602,202 @@ fn a_click_is_a_patch_and_the_devices_own_active_read_after_it() {
     // What was there before is kept, for an undo.
     let before: Value = serde_json::from_str(o.before(id).unwrap()).unwrap();
     assert_eq!(before["sender_id"], Value::Null);
+}
+
+#[test]
+fn a_device_is_asked_who_it_is_before_anything_is_sent_to_it() {
+    let status = |status, body: Value| Reply::Answer {
+        status,
+        body: body.to_string().into_bytes(),
+    };
+    let other = Uuid::new_v4([0x55; 16]);
+    // The Node that the registry names answers: once, for all its
+    // Receivers, and at the address of its Connection API.
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert!(o.outcomes().all(|(_, o)| o.is_shown()));
+    assert_eq!(n.asked_who, ["/x-nmos/node/v1.3/self"]);
+    assert_eq!(o.identified_by(), Some(IdentifiedBy::Node));
+
+    // Another answers there, with the very same Receivers (a cloned
+    // device): nothing is sent.
+    let mut n = node();
+    n.who.insert("v1.3", status(200, json!({"id": other})));
+    let mut o = op(&n, vec![connect(ids[0]), connect(ids[1])], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    for id in &ids[..2] {
+        let out = o.outcome(*id).unwrap();
+        let is = Some(other);
+        let node = Some(node_id());
+        assert_eq!(*out, Outcome::AnotherDevice { node, is });
+        assert_eq!(
+            out.to_string(),
+            format!("another device answers at this address ({other}); nothing was sent")
+        );
+    }
+    assert_eq!((n.sent("PATCH"), n.sent("POST")), (0, 0));
+    assert!(o.undo().is_empty() && o.identified_by().is_none());
+
+    // No Node API there, in any way: the list says whether it has the
+    // Receiver, and the result says that it went by that alone.
+    for no in [
+        status(404, Value::Null),
+        status(200, json!([])),
+        status(200, json!({"id": 5})),
+        Reply::Failed(Failure::Timeout),
+        Reply::Failed(Failure::TooLarge),
+    ] {
+        let mut n = node();
+        n.who.insert("v1.3", no.clone());
+        let entry = |item| Entry {
+            control: n.control(),
+            side: Side::Receiver,
+            item,
+        };
+        let entries = vec![entry(connect(ids[0])), entry(connect(other))];
+        let mut take = Take::new(entries, When::Now, None, &Config::default(), &still).unwrap();
+        run(&mut take, &mut [&mut n], secs(1));
+        let report = take.report();
+        assert_eq!((report.done.len(), report.not_done.len()), (1, 1), "{no:?}");
+        assert_eq!(report.by_list_alone, [n.addr]);
+        assert!(report.to_string().ends_with(
+            "\nnote: 192.0.2.10:3212 has no Node API to say who it is; it lists what was asked for"
+        ));
+        assert_eq!(
+            n.asked_who.last().unwrap(),
+            "/x-nmos/connection/v1.1/single/receivers/"
+        );
+    }
+
+    // Not in the list, or no list: nothing is sent, though the Receiver
+    // answers when it is asked for by name.
+    for (list, want) in [
+        (
+            status(200, json!([format!("{other}/")])),
+            Outcome::AnotherDevice {
+                node: Some(node_id()),
+                is: None,
+            },
+        ),
+        (status(404, Value::Null), Outcome::NotIdentified),
+        (status(200, json!({})), Outcome::NotIdentified),
+        (Reply::Failed(Failure::Timeout), Outcome::NotIdentified),
+    ] {
+        let mut n = node();
+        n.who.insert("v1.3", status(404, Value::Null));
+        n.who.insert("receivers", list);
+        let mut o = op(&n, vec![connect(ids[0])], When::Now);
+        run(&mut o, &mut [&mut n], secs(1));
+        assert_eq!(o.outcome(ids[0]), Some(&want));
+        assert!(want.is_final() && !want.is_shown());
+        assert_eq!(n.sent("PATCH"), 0);
+    }
+
+    // A cancel and an undo ask too: they are changes.
+    let mut n = node();
+    let mut o = op(&n, vec![connect(ids[0])], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    n.who.insert("v1.3", status(200, json!({"id": other})));
+    let mut back = op(&n, o.undo().items, When::Now);
+    run(&mut back, &mut [&mut n], secs(2));
+    assert!(matches!(
+        back.outcome(ids[0]),
+        Some(Outcome::AnotherDevice { .. })
+    ));
+}
+
+#[test]
+fn a_nodes_own_api_is_asked_only_at_the_address_of_its_control() {
+    // What is asked first of a Control with this Node resource.
+    let first = |resource: Option<Value>, peers: &dyn link::PeerFilter| {
+        let n = node();
+        let text = resource.map(|r| r.to_string());
+        let device = json!({"controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1",
+            "href": "http://192.0.2.10:3212/x-nmos/connection/v1.1/"}]});
+        let control = control_of(&device.to_string(), ip("192.0.2.5"), &all)
+            .unwrap()
+            .of_node(node_id(), text.as_deref(), ip("192.0.2.5"), peers);
+        let mut o = Operation::new(
+            control,
+            Side::Receiver,
+            vec![connect(n.receivers[0])],
+            When::Now,
+            CallId(0),
+            Config::default(),
+            &still,
+        )
+        .unwrap();
+        o.poll(secs(1)).unwrap();
+        let who = o.poll(secs(1)).unwrap();
+        (who.addr.to_string(), who.target)
+    };
+    let list = || {
+        (
+            "192.0.2.10:3212".to_string(),
+            "/x-nmos/connection/v1.1/single/receivers/".to_string(),
+        )
+    };
+    let at = |host: &str, port: u16, protocol: &str| json!({"host": host, "port": port, "protocol": protocol});
+    let with = |href: &str, versions: Value, endpoints: Value| {
+        Some(json!({"href": href, "api": {"versions": versions, "endpoints": endpoints}}))
+    };
+    let own = |port: u16, version: &str| {
+        (
+            format!("192.0.2.10:{port}"),
+            format!("/x-nmos/node/{version}/self"),
+        )
+    };
+    // By its endpoint, or its `href`, at the version it has.
+    let got = first(
+        with(
+            "http://192.0.2.99:80/",
+            json!(["v1.1", "v1.2"]),
+            json!([at("192.0.2.99", 80, "http"), at("192.0.2.10", 81, "http")]),
+        ),
+        &all,
+    );
+    assert_eq!(got, own(81, "v1.2"));
+    let got = first(with("http://192.0.2.10:82", json!([]), json!([])), &all);
+    assert_eq!(got, own(82, "v1.3"));
+    // At another address, by a name, over https only, not admitted, or not
+    // held: the list.
+    for (resource, admitted) in [
+        (
+            with(
+                "http://192.0.2.99/",
+                json!([]),
+                json!([at("192.0.2.98", 80, "http")]),
+            ),
+            true,
+        ),
+        (
+            with(
+                "http://box.example/",
+                json!([]),
+                json!([at("box.example", 80, "http")]),
+            ),
+            true,
+        ),
+        (
+            with(
+                "https://192.0.2.10/",
+                json!([]),
+                json!([at("192.0.2.10", 443, "https")]),
+            ),
+            true,
+        ),
+        (with("http://192.0.2.10/", json!([]), json!([])), false),
+        (Some(json!([])), true),
+        (None, true),
+    ] {
+        assert_eq!(
+            first(resource.clone(), &|_: IpAddr| admitted),
+            list(),
+            "{resource:?}"
+        );
+    }
 }
 
 #[test]
@@ -1171,7 +1398,7 @@ fn a_device_is_untrusted() {
     let out: Vec<Call> = std::iter::from_fn(|| o.poll(now)).collect();
     let own = out.iter().filter(|c| c.addr == n.addr).count();
     // (Of its four places one is the request's.)
-    assert_eq!((own, out.len()), (3, 4), "and one to the Sender's");
+    assert_eq!((own, out.len()), (4, 5), "and who it is, and the Sender's");
     assert_eq!(o.wake_at(now), None, "it waits for an answer");
     let reply = n.answer(&out[0], tai(now));
     o.answer(now, out[0].id, reply);
@@ -1985,11 +2212,15 @@ impl Hall {
             .unwrap()
     }
 
+    fn receiver(n: usize) -> Uuid {
+        let mut id = [1; 16];
+        id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        Uuid::new_v4(id)
+    }
+
     fn entries(count: usize) -> Vec<Entry> {
         (0..count)
             .map(|n| {
-                let mut id = [1; 16];
-                id[..8].copy_from_slice(&(n as u64).to_be_bytes());
                 let device = json!({"controls": [{
                     "type": "urn:x-nmos:control:sr-ctrl/v1.1",
                     "href": format!("http://{}/x-nmos/connection/v1.1/", Hall::addr(n)),
@@ -1997,7 +2228,7 @@ impl Hall {
                 Entry {
                     control: control_of(&device.to_string(), Hall::addr(n).ip(), &all).unwrap(),
                     side: Side::Receiver,
-                    item: connect(Uuid::new_v4(id)),
+                    item: connect(Hall::receiver(n)),
                 }
             })
             .collect()
@@ -2067,6 +2298,12 @@ impl Hall {
                 Reply::Failed(Failure::Timeout)
             } else if call.addr == host_addr() {
                 host_answer(&call)
+            } else if call.target.ends_with("/single/receivers/") {
+                let own = json!([format!("{}/", Hall::receiver(numbers[&call.addr]))]);
+                Reply::Answer {
+                    status: 200,
+                    body: own.to_string().into_bytes(),
+                }
             } else {
                 let on = self
                     .on
@@ -2266,6 +2503,10 @@ fn slow_device(
         let reply = match call.method {
             _ if call.addr != own => yes(SDP.as_bytes().to_vec()),
             _ if takes.is_none() => Reply::Failed(Failure::Timeout),
+            _ if call.target.ends_with("/single/receivers/") => {
+                let list: Vec<String> = ids.iter().map(|id| format!("{id}/")).collect();
+                yes(json!(list).to_string().into_bytes())
+            }
             "POST" if !bulk => Reply::Answer {
                 status: 404,
                 body: Vec::new(),

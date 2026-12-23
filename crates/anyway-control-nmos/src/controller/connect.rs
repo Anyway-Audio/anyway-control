@@ -50,6 +50,16 @@
 //! longer than [`Config::fresh_for`] ago when the change could go out is
 //! made again first.
 //!
+//! **Who answers there.** An address is not a device: a registry may be
+//! behind, an address is given to another when crews change over, and a
+//! name found by multicast DNS is anybody's word. So before the first
+//! change to a device its Node API is asked who it is (`/self`), and
+//! nothing is sent when that is another Node than the one the registry
+//! names ([`Outcome::AnotherDevice`]). Where no Node API answers at that
+//! address, a change goes out only if the Connection API lists the very
+//! Receiver or Sender it is for, and the result says that it went by that
+//! alone ([`Operation::identified_by`]).
+//!
 //! **The limit of this.** IS-05 has no request that says "only if it is
 //! still as I read it". Another controller's change that a device takes
 //! after our last read of `/active` and before our `PATCH` reaches it is
@@ -63,7 +73,7 @@
 
 use core::fmt;
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 
 use serde::de::DeserializeOwned;
@@ -191,6 +201,16 @@ pub struct Control {
     pub version: ApiVersion,
     /// The path of the API, with a `/` at its end.
     base: String,
+    /// Which Node a registry says is there.
+    who: Option<Who>,
+}
+
+/// The Node that should be at a [`Control`]'s address.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Who {
+    node: Uuid,
+    /// Its `/self`, at that same address.
+    api: Option<Admitted>,
 }
 
 impl Control {
@@ -209,7 +229,25 @@ impl Control {
             addr: link.addr(),
             version,
             base,
+            who: None,
         })
+    }
+
+    /// With the Node that a registry says this device is: its ID, and its
+    /// IS-04 resource (JSON text, from the source reached at `from`), if
+    /// that is held. [`control_for`] does this. Its Node API is asked at
+    /// this same address only: at another it would say nothing of who
+    /// answers here.
+    pub fn of_node(
+        mut self,
+        node: Uuid,
+        resource: Option<&str>,
+        from: impl Into<Reached>,
+        peers: &dyn PeerFilter,
+    ) -> Control {
+        let api = resource.and_then(|r| node_self(r, self.addr.ip(), from.into(), peers));
+        self.who = Some(Who { node, api });
+        self
     }
 
     /// The path of the API, with a `/` at its end.
@@ -262,6 +300,10 @@ pub fn control_for(
     struct Of {
         device_id: Uuid,
     }
+    #[derive(Deserialize)]
+    struct OfNode {
+        node_id: Uuid,
+    }
     let kind = match side {
         Side::Sender => Kind::Sender,
         Side::Receiver => Kind::Receiver,
@@ -274,7 +316,61 @@ pub fn control_for(
     let device = held
         .find_at(copy.from, Kind::Device, of.device_id)
         .ok_or(ControlFault::NotHeld)?;
-    control_of(&device.text, copy.from, peers)
+    let control = control_of(&device.text, copy.from, peers)?;
+    let of: OfNode = serde_json::from_str(&device.text).map_err(|_| ControlFault::Unreadable)?;
+    let node = held.find_at(copy.from, Kind::Node, of.node_id);
+    Ok(control.of_node(of.node_id, node.map(|n| &*n.text), copy.from, peers))
+}
+
+/// The link to a Node's own `/self` at the address `at`, from its IS-04
+/// resource: by `api.endpoints`, or by `href`.
+fn node_self(node: &str, at: IpAddr, from: Reached, peers: &dyn PeerFilter) -> Option<Admitted> {
+    #[derive(Deserialize)]
+    struct Node {
+        #[serde(default)]
+        href: Option<String>,
+        #[serde(default)]
+        api: Option<Api>,
+    }
+    #[derive(Deserialize)]
+    struct Api {
+        #[serde(default)]
+        versions: First<String, 8>,
+        #[serde(default)]
+        endpoints: First<Endpoint, 16>,
+    }
+    #[derive(Deserialize)]
+    struct Endpoint {
+        host: String,
+        port: u16,
+        protocol: String,
+    }
+    let node: Node = serde_json::from_str(node).ok()?;
+    let (versions, endpoints) = node
+        .api
+        .map_or_else(Default::default, |a| (a.versions.0, a.endpoints.0));
+    // The newest version of IS-04 this crate reads that it has.
+    let version = ["v1.3", "v1.2", "v1.1", "v1.0"]
+        .into_iter()
+        .find(|v| versions.iter().any(|w| w == v))
+        .unwrap_or("v1.3");
+    let of_endpoint = |e: &Endpoint| {
+        let host = match e.host.parse::<IpAddr>() {
+            Ok(IpAddr::V6(ip)) => format!("[{ip}]"),
+            _ => e.host.clone(),
+        };
+        (e.protocol == "http").then(|| format!("http://{host}:{}", e.port))
+    };
+    endpoints
+        .iter()
+        .filter_map(of_endpoint)
+        .chain(node.href)
+        .filter_map(|root| {
+            let href = format!("{}/x-nmos/node/{version}/self", root.trim_end_matches('/'));
+            link::check(&href, Scheme::Http, from).ok()
+        })
+        .filter(|link| link::same_host(link.addr.ip(), at))
+        .find_map(|link| link::admit(link, peers).ok())
 }
 
 /// The most `controls` of a Device that are looked at.
@@ -1247,6 +1343,18 @@ pub enum Outcome {
     /// The device's `/active` was not what the person was looking at
     /// when they decided ([`Item::held`]). Nothing was sent.
     ChangedMeanwhile,
+    /// The device that answers at this address is not the one the
+    /// registry names. Nothing was sent.
+    AnotherDevice {
+        /// The Node that should be there, if a registry said.
+        node: Option<Uuid>,
+        /// The Node that is; `None`: it has no Node API, and does not list
+        /// this Receiver or Sender.
+        is: Option<Uuid>,
+    },
+    /// Nobody at this address says who it is: neither a Node API nor the
+    /// list of the Connection API can be read. Nothing was sent.
+    NotIdentified,
     /// The Sender is no longer what the person saw when they decided
     /// ([`Item::shown`]): another label, another device, or gone.
     /// Nothing was sent.
@@ -1369,6 +1477,18 @@ impl fmt::Display for Outcome {
                 })
             }
             Outcome::ChangedMeanwhile => f.write_str("changed since it was held; left as it is"),
+            Outcome::AnotherDevice { is: Some(is), .. } => {
+                write!(
+                    f,
+                    "another device answers at this address ({is}); nothing was sent"
+                )
+            }
+            Outcome::AnotherDevice { is: None, .. } => {
+                f.write_str("the device at this address does not have it; nothing was sent")
+            }
+            Outcome::NotIdentified => {
+                f.write_str("the device at this address does not say who it is; nothing was sent")
+            }
             Outcome::SenderChanged { was, is } => {
                 write!(f, "Changed meanwhile: was {was}, is now ")?;
                 match is {
@@ -1552,6 +1672,37 @@ impl Check {
     }
 }
 
+/// By what a device was known to be the one the registry names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdentifiedBy {
+    /// Its own Node API: it is that Node.
+    Node,
+    /// It has no Node API at that address, or no registry says which Node
+    /// it should be: only its Connection API's list, which has the very
+    /// Receiver or Sender. Whoever shows the result says so.
+    ListAlone,
+}
+
+/// How far the question is who answers at the device's address: asked
+/// once for an operation, beside the first reads, and nothing is sent
+/// before the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Identity {
+    NotAsked,
+    /// `/self` of the Node API is being read.
+    Node(CallId),
+    /// It gave no answer: the Connection API's list is to be read.
+    List(Option<CallId>),
+    Known(IdentifiedBy),
+    /// It is not the one, or does not say.
+    Refused,
+}
+
+/// The most bytes read of the Connection API's list of its Receivers or
+/// Senders (some 1,600 of them), and how many are looked at.
+const LIST_BYTES: usize = 64 * 1024;
+const MAX_LISTED: usize = 2_048;
+
 /// The least time between two reads of one Sender's transport file,
 /// whatever asks for it.
 pub const FILE_EVERY: Duration = Duration::from_millis(500);
@@ -1732,6 +1883,8 @@ impl Undo {
 /// [`is_done`](Self::is_done), every item has a final [`Outcome`], and
 /// nothing more is ever asked for.
 ///
+/// Once, beside the first reads: the device is asked who it is.
+///
 /// For each item: the device's `/active` is read (and compared with
 /// what the person held); the Sender's transport file is read again and
 /// compared with the one in the patch; the request goes out, as soon as
@@ -1750,6 +1903,8 @@ pub struct Operation {
     in_flight: usize,
     /// Requests to change that are out.
     requests: usize,
+    /// The question who it is, while it is out.
+    identity_calls: usize,
     sender_calls: usize,
     no_bulk: bool,
     /// Whether it has asked for anything yet.
@@ -1757,6 +1912,8 @@ pub struct Operation {
     /// Whether the device itself answered: `None` until a call to it has
     /// ended, and `Some(true)` from its first answer on.
     device_answers: Option<bool>,
+    /// Who answers at the device's address.
+    identity: Identity,
     /// The Senders' files, one for each place there is one
     /// ([`Slot::file`]).
     files: Vec<FileRead>,
@@ -1796,7 +1953,7 @@ impl Operation {
         if items.len() > config.max_items {
             return Err(OperationFault::TooMany);
         }
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         let mut slots = Vec::with_capacity(items.len());
         let mut links: BTreeMap<Admitted, usize> = BTreeMap::new();
         for mut item in items {
@@ -1895,10 +2052,12 @@ impl Operation {
             next_call: first_call.0,
             in_flight: 0,
             requests: 0,
+            identity_calls: 0,
             sender_calls: 0,
             no_bulk: false,
             started: false,
             device_answers: None,
+            identity: Identity::NotAsked,
             files: vec![FileRead::default(); links.len()],
             device_took: Duration::ZERO,
             quiet_since: Duration::ZERO,
@@ -2010,8 +2169,117 @@ impl Operation {
     /// call to the answer of its request, and in every read after that,
     /// but not while it waits for its time.
     pub(super) fn is_busy(&self) -> bool {
-        self.in_flight + self.requests + self.sender_calls > 0
+        self.in_flight + self.requests + self.identity_calls + self.sender_calls > 0
             || (self.started && self.slots.iter().any(Slot::unsent))
+    }
+
+    /// By what the device was known to be the right one; `None` while that
+    /// is not known, and when it was not.
+    pub fn identified_by(&self) -> Option<IdentifiedBy> {
+        match self.identity {
+            Identity::Known(by) => Some(by),
+            _ => None,
+        }
+    }
+
+    /// Whether the question who answers there is to be asked now.
+    fn asks_who(&self) -> bool {
+        matches!(self.identity, Identity::NotAsked | Identity::List(None))
+            && self.slots.iter().any(|s| s.unsent() && s.changed.is_none())
+    }
+
+    fn ask_who(&mut self) -> Call {
+        let id = self.call_id();
+        let api = self.control.who.as_ref().and_then(|w| w.api.clone());
+        let (addr, target, limit) = match (self.identity, api) {
+            (Identity::NotAsked, Some(api)) => {
+                self.identity = Identity::Node(id);
+                (
+                    api.addr(),
+                    api.target().to_owned(),
+                    self.config.resource_bytes.max(16 * 1024),
+                )
+            }
+            _ => {
+                self.identity = Identity::List(Some(id));
+                let list = format!("{}single/{}/", self.control.base, self.side.plural());
+                (self.control.addr, list, LIST_BYTES)
+            }
+        };
+        self.identity_calls += 1;
+        Call {
+            id,
+            addr,
+            method: "GET",
+            target,
+            body: None,
+            limit,
+            timeout: self.config.call_timeout,
+        }
+    }
+
+    /// What the device says it is. `true` when this was that answer.
+    fn told_who(&mut self, id: CallId, reply: &Reply) -> bool {
+        #[derive(Deserialize)]
+        struct Own {
+            id: Uuid,
+        }
+        let node = self.control.who.as_ref().map(|w| w.node);
+        let body = match reply {
+            Reply::Answer { status: 200, body } => Some(body.as_slice()),
+            _ => None,
+        };
+        let refuse = |slot: &mut Slot, outcome: Outcome| {
+            if slot.unsent() {
+                Self::stop(slot, outcome);
+            }
+        };
+        if self.identity == Identity::Node(id) {
+            self.identity_calls -= 1;
+            let is = body
+                .and_then(|b| serde_json::from_slice::<Own>(b).ok())
+                .map(|o| o.id);
+            self.identity = match is {
+                Some(is) if Some(is) == node => Identity::Known(IdentifiedBy::Node),
+                Some(is) => {
+                    for slot in &mut self.slots {
+                        refuse(slot, Outcome::AnotherDevice { node, is: Some(is) });
+                    }
+                    Identity::Refused
+                }
+                None => Identity::List(None),
+            };
+            return true;
+        }
+        if self.identity != Identity::List(Some(id)) {
+            return false;
+        }
+        self.identity_calls -= 1;
+        let listed = body
+            .filter(|b| b.len() <= LIST_BYTES)
+            .and_then(|b| serde_json::from_slice::<First<String, MAX_LISTED>>(b).ok());
+        self.identity = Identity::Refused;
+        match listed {
+            Some(First(listed)) => {
+                let listed: BTreeSet<Uuid> = listed
+                    .iter()
+                    .filter_map(|l| l.trim_end_matches('/').parse().ok())
+                    .collect();
+                for slot in &mut self.slots {
+                    if listed.contains(&slot.item.id) {
+                        self.identity = Identity::Known(IdentifiedBy::ListAlone);
+                    } else {
+                        refuse(slot, Outcome::AnotherDevice { node, is: None });
+                    }
+                }
+            }
+            None => {
+                for slot in &mut self.slots {
+                    refuse(slot, Outcome::NotIdentified);
+                }
+            }
+        }
+        true
     }
 
     /// Whether the device answered any call to it; `None`: none has ended.
@@ -2021,7 +2289,8 @@ impl Operation {
 
     /// While calls are out: since when nothing has been heard of any.
     pub(super) fn quiet_since(&self) -> Option<Duration> {
-        (self.in_flight + self.requests + self.sender_calls > 0).then_some(self.quiet_since)
+        (self.in_flight + self.requests + self.identity_calls + self.sender_calls > 0)
+            .then_some(self.quiet_since)
     }
 
     /// An answer to one of its calls has begun: the caller may say so,
@@ -2069,6 +2338,8 @@ impl Operation {
     /// are ready go together: when no other read is awaited, or when one
     /// of them has waited for [`Config::gather`].
     fn sends_at(&self, now: Duration) -> Option<Duration> {
+        // Not before it is known who answers there.
+        self.identified_by()?;
         let since = self.slots.iter().filter_map(Slot::ready_since).min()?;
         if !self.slots.iter().any(Slot::is_reading) {
             return Some(now);
@@ -2292,6 +2563,10 @@ impl Operation {
             slot.active_read.ask(now);
             return Some(call);
         }
+        // Who is it that answers there? Beside the first reads.
+        if self.asks_who() {
+            return Some(self.ask_who());
+        }
         // 3. The Sender's transport file, once more: is it still the
         // stream the person decided on? One read for all that need it.
         if let Some((i, _)) = self.sender_read().filter(|(_, at)| *at <= now) {
@@ -2402,7 +2677,7 @@ impl Operation {
     /// `None` when only answers are awaited or it is done.
     pub fn wake_at(&self, now: Duration) -> Option<Duration> {
         let file = self.sender_read().map(|(_, at)| at.max(now));
-        if file == Some(now) {
+        if file == Some(now) || self.asks_who() {
             return Some(now);
         }
         // What is not out by its time is over then.
@@ -2597,6 +2872,9 @@ impl Operation {
                 Reply::Failed(Failure::NoConnection | Failure::Timeout)
             );
             self.device_answers = Some(answered || self.device_answers == Some(true));
+        }
+        if self.told_who(id, &reply) {
+            return;
         }
         let limit = self.config.resource_bytes;
         // A read before.

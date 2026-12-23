@@ -39,8 +39,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 
 use super::connect::{
-    Call, CallId, Config, Control, Item, Operation, OperationFault, Outcome, Reply, Shown, Side,
-    When, FILE_EVERY,
+    Call, CallId, Config, Control, IdentifiedBy, Item, Operation, OperationFault, Outcome, Reply,
+    Shown, Side, When, FILE_EVERY,
 };
 use crate::id::Uuid;
 
@@ -117,6 +117,10 @@ pub struct Report {
     /// [`SHOW_AGE_AFTER`](super::connect::SHOW_AGE_AFTER) or more
     /// (`Duration::MAX`: it was never read whole).
     pub list_age: Option<Duration>,
+    /// The devices that could not be asked who they are, and were taken
+    /// for the right ones because they list the very Receiver or Sender
+    /// ([`IdentifiedBy::ListAlone`]).
+    pub by_list_alone: Vec<SocketAddr>,
 }
 
 impl Report {
@@ -165,6 +169,12 @@ impl fmt::Display for Report {
                 };
                 write!(f, "\n{title}: {side} {} at {}: {}", l.id, l.addr, l.outcome)?;
             }
+        }
+        for addr in &self.by_list_alone {
+            write!(
+                f,
+                "\nnote: {addr} has no Node API to say who it is; it lists what was asked for"
+            )?;
         }
         Ok(())
     }
@@ -382,6 +392,12 @@ impl Take {
             waiting: Vec::new(),
             done: Vec::new(),
             list_age: self.list_age,
+            by_list_alone: self
+                .operations
+                .iter()
+                .filter(|op| op.identified_by() == Some(IdentifiedBy::ListAlone))
+                .map(|op| op.control().addr)
+                .collect(),
         };
         for (at, id) in &self.order {
             let op = &self.operations[*at];

@@ -41,7 +41,7 @@ fn filled(head: &str, item: &str, tail: &str, bytes: usize) -> String {
 }
 
 /// A click that takes one Receiver off, on a device that answers `body`
-/// to everything.
+/// to everything it is asked of that Receiver.
 fn click(control: &Control, id: Uuid, body: &str, config: &Config) -> Operation {
     let mut op = Operation::new(
         control.clone(),
@@ -56,10 +56,13 @@ fn click(control: &Control, id: Uuid, body: &str, config: &Config) -> Operation 
     let mut now = Duration::ZERO;
     while !op.is_done() {
         while let Some(call) = op.poll(now) {
-            let reply = Reply::Answer {
-                status: 200,
-                body: body.as_bytes().to_vec(),
+            // (It says that it has the Receiver: who it is comes first.)
+            let body = if call.target.ends_with("/single/receivers/") {
+                json!([format!("{id}/")]).to_string().into_bytes()
+            } else {
+                body.as_bytes().to_vec()
             };
+            let reply = Reply::Answer { status: 200, body };
             op.answer(now, call.id, reply);
         }
         now = op.wake_at(now).unwrap_or(now);
@@ -218,6 +221,15 @@ fn take_of(devices: usize, scheduled: bool, fill: bool) -> (usize, usize) {
                 sdp(name[1..].parse().unwrap())
             } else {
                 let n = device_of(&call);
+                if call.target.ends_with("/single/receivers/") {
+                    let own = json!([format!("{}/", receiver(n))]).to_string();
+                    let reply = Reply::Answer {
+                        status: 200,
+                        body: own.into_bytes(),
+                    };
+                    take.answer(now, call.id, reply);
+                    continue;
+                }
                 if call.method == "PATCH" {
                     on[n] = to;
                 }
@@ -335,7 +347,8 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
     }
 
     // Devices that say nothing: 16 with a place and 256 beside, each
-    // with a question to itself and one to its Sender's device.
+    // with two questions to itself (what it plays, and who it is) and one
+    // to its Sender's device.
     let before = NOW.load(Ordering::Relaxed);
     let mut take = silent_take(300);
     let made = NOW.load(Ordering::Relaxed) - before;
@@ -351,7 +364,7 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
     println!(
         "272 silent devices, {calls} calls out: {made} bytes before the first, {asked} with all"
     );
-    assert_eq!(calls, 2 * (16 + 256));
+    assert_eq!(calls, 3 * (16 + 256));
     // (A quarter of a kB each: the list by which the devices of a Take
     // share the reads of a Sender's file.)
     assert!(asked < made + (96 << 10), "{asked}");
