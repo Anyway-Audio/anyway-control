@@ -586,3 +586,87 @@ async fn a_client_that_pings_and_never_reads_is_closed() {
         started.elapsed()
     );
 }
+
+/// What was said last arrives, with the client's bytes unread or on their
+/// way: a connection closed with bytes unread is reset, and Windows then
+/// takes from the client what it had not read yet.
+/// Every place taken, then all let go while nobody new comes: the next one
+/// is answered, not refused for connections that are gone.
+#[tokio::test]
+async fn places_let_go_while_nobody_comes_are_free() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let config = Config::new(Uuid::new_v4([7; 16]));
+    let mut options = Options::default();
+    options.peers = PeerFilter::loopback();
+    options.max_connections = 2;
+    let (_handle, serving) = serve(listener, Registry::new(config).unwrap(), options);
+    tokio::spawn(serving);
+    let path = "/x-nmos/registration/";
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        let mut c = TcpStream::connect(at).await.unwrap();
+        assert_eq!(send(&mut c, at, "GET", path, "", "").await.0, 200);
+        open.push(c);
+    }
+    let mut third = TcpStream::connect(at).await.unwrap();
+    assert_eq!(answer(&mut third).await.0, 503, "both places are taken");
+    drop((open, third));
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let mut c = TcpStream::connect(at).await.unwrap();
+    assert_eq!(send(&mut c, at, "GET", path, "", "").await.0, 200);
+}
+
+#[tokio::test]
+async fn the_last_words_of_a_connection_arrive() {
+    use futures_util::SinkExt;
+    let at = start(Cors::default()).await;
+    let connect = || async { TcpStream::connect(at).await.unwrap() };
+    let ask =
+        json!({"max_update_rate_ms": 0, "persist": true, "resource_path": "/nodes", "params": {}});
+    let mut c = connect().await;
+    let sub = "/x-nmos/query/v1.3/subscriptions";
+    let (_, _, sub) = send(&mut c, at, "POST", sub, JSON, &ask.to_string()).await;
+    let href = sub["ws_href"].as_str().unwrap().to_string();
+    // The subscription is deleted while its client sends.
+    let (mut ws, _) = tokio_tungstenite::client_async(href.as_str(), connect().await)
+        .await
+        .unwrap();
+    next_grain(&mut ws).await;
+    let path = format!(
+        "/x-nmos/query/v1.3/subscriptions/{}",
+        sub["id"].as_str().unwrap()
+    );
+    assert_eq!(send(&mut c, at, "DELETE", &path, "", "").await.0, 204);
+    for _ in 0..10 {
+        let raw = ws.get_mut();
+        raw.write_all(&[0; 5000]).await.expect("no reset");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let last = ws.next().await;
+    assert!(matches!(last, Some(Ok(Message::Close(_)))), "{last:?}");
+    // A client's own close is answered (RFC 6455 section 5.5.1).
+    let ask =
+        json!({"max_update_rate_ms": 1, "persist": true, "resource_path": "/nodes", "params": {}});
+    let subs = "/x-nmos/query/v1.3/subscriptions";
+    let (_, _, sub) = send(&mut c, at, "POST", subs, JSON, &ask.to_string()).await;
+    let href = sub["ws_href"].as_str().unwrap().to_string();
+    let (mut ws, _) = tokio_tungstenite::client_async(href.as_str(), connect().await)
+        .await
+        .unwrap();
+    next_grain(&mut ws).await;
+    ws.send(Message::Close(None)).await.unwrap();
+    let last = ws.next().await;
+    assert!(matches!(last, Some(Ok(Message::Close(_)))), "{last:?}");
+    // A body that is too long is refused before it is read.
+    let mut c = connect().await;
+    let head = format!(
+        "POST /x-nmos/registration/v1.3/resource HTTP/1.1\r\nHost: {at}\r\n{JSON}Content-Length: 900000\r\n\r\n"
+    );
+    c.write_all(head.as_bytes()).await.unwrap();
+    for _ in 0..9 {
+        c.write_all(&[b' '; 100_000]).await.expect("no reset");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(answer(&mut c).await.0, 413);
+}

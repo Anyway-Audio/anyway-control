@@ -53,6 +53,7 @@ use crate::web::WebOptions;
 #[cfg(feature = "secure")]
 use anyway_control_device::Via;
 use anyway_control_device::{Access, Datagram, Device, Grant, SessionId};
+use anyway_http::goodbye::Goodbye;
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::io;
@@ -943,11 +944,17 @@ struct Closing {
     sent: usize,
     /// Whether `last` is written and flushed (true when it is empty).
     flushed: bool,
+    /// Whether the stream is shut down.
+    shut: bool,
+    /// Then its peer is waited for: a socket closed with bytes unread is
+    /// reset, and Windows takes what was said last from a peer that has not
+    /// read it.
+    goodbye: Goodbye,
 }
 
 impl Closing {
-    /// Writes the last bytes, then shuts the stream down; whether there is
-    /// more to do (`false`: drop the stream). A stream that fails is
+    /// Writes the last bytes, shuts the stream down, then waits for the peer
+    /// to close (1 s and 1 MiB at most); whether there is more to do (`false`: drop the stream). A stream that fails is
     /// dropped; one that is not ready is waited for until `until`.
     fn poll(&mut self, cx: &mut Context<'_>) -> bool {
         while !self.flushed {
@@ -967,7 +974,14 @@ impl Closing {
                 Poll::Pending => return true,
             }
         }
-        Pin::new(&mut self.stream).poll_shutdown(cx).is_pending()
+        if !self.shut {
+            match Pin::new(&mut self.stream).poll_shutdown(cx) {
+                Poll::Ready(Ok(())) => self.shut = true,
+                Poll::Ready(Err(_)) => return false,
+                Poll::Pending => return true,
+            }
+        }
+        self.goodbye.poll(&mut self.stream, cx).is_pending()
     }
 }
 
@@ -1006,6 +1020,8 @@ fn retire(closing: &mut ClosingList, stream: Box<dyn ByteStream>, last: Vec<u8>)
         flushed: last.is_empty(),
         last,
         sent: 0,
+        shut: false,
+        goodbye: Goodbye::default(),
     });
 }
 

@@ -166,6 +166,7 @@ dependencies = [
  "anyway-control-client",
  "anyway-control-device",
  "anyway-control-discovery",
+ "anyway-http",
  "anyway-trust",
  "futures-core",
  "futures-sink",

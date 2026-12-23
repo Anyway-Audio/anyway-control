@@ -327,12 +327,18 @@ async fn read_only_session_over_websocket() {
     .unwrap()
     .unwrap();
     let proxy: OcaGainProxy<WsClient> = client.object(gain.ono());
-    assert_eq!(
-        proxy.set_gain(-6.0).await,
-        Err(anyway_control_client::Error::Status(
-            OcaStatus::PermissionDenied
+    // Failed once on a very busy machine, and never since: so it says all.
+    let asked = std::time::Instant::now();
+    let got = proxy.set_gain(-6.0).await;
+    let took = asked.elapsed();
+    if got
+        != Err(anyway_control_client::Error::Status(
+            OcaStatus::PermissionDenied,
         ))
-    );
+    {
+        let closed = timeout(Duration::from_millis(100), client.closed()).await;
+        panic!("{got:?} after {took:?}; closed: {closed:?}");
+    }
     let (value, _, _) = proxy.get_gain().await.unwrap();
     assert_eq!(value, 0.0);
     client.close();

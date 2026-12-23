@@ -757,6 +757,11 @@ and images in files of its own: no inline script, no `<style>` element or
   256 streams at once) and drops the stream of every session the device
   closed, and ends the session of every stream that ends (a read of 0
   bytes) or fails.
+  After the shutdown it reads and drops what the peer still sends until
+  the peer closes, for at most 1 s and 1 MiB: a socket closed with bytes
+  unread is reset, and on Windows the peer then loses what was said last
+  (a WebSocket's close code, an Exception notification). The session's
+  place is free meanwhile.
 - A full session table: a newcomer is refused (its stream closed at once;
   a WebSocket after its 101, with close code 1013, try again later: the
   handshake is done before the device is asked for a seat) while every

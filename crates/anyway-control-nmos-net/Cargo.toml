@@ -27,8 +27,9 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 if-addrs = "=0.16.0"
 # DNS-SD advertisement (feature announce): AGPL-3.0-or-later.
 anyway-dns = { version = "0.1.0-beta.13", features = ["std"], optional = true }
-# The HTTP client under bounds (feature client): AGPL-3.0-or-later.
-anyway-http = { version = "0.1.0-beta.14", features = ["client"], optional = true }
+# The HTTP client under bounds (feature client), and the end of a connection
+# (feature registry): AGPL-3.0-or-later.
+anyway-http = { version = "0.1.0-beta.14", features = ["tokio"], optional = true }
 
 # The clocks that tell whether this computer slept (module sleep).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
@@ -42,7 +43,7 @@ default = []
 # Module registry: an IS-04 registry on a listener, with the WebSocket
 # connections of its subscriptions. Brings the AMWA schemas (and their
 # validator) in through anyway-control-nmos's feature of the same name.
-registry = ["anyway-control-nmos/registry", "dep:tokio-tungstenite", "dep:futures-util"]
+registry = ["anyway-control-nmos/registry", "dep:anyway-http", "dep:tokio-tungstenite", "dep:futures-util"]
 # Module announce: the registry's _nmos-register._tcp and _nmos-query._tcp
 # advertisements by multicast DNS.
 announce = ["registry", "dep:anyway-dns"]
@@ -50,10 +51,10 @@ announce = ["registry", "dep:anyway-dns"]
 # out a Take, over a transport given to them.
 controller = ["anyway-control-nmos/controller"]
 # Module controller::client: that transport over real sockets.
-client = ["controller", "dep:anyway-http", "dep:tokio-tungstenite", "dep:futures-util"]
+client = ["controller", "dep:anyway-http", "anyway-http/client", "dep:tokio-tungstenite", "dep:futures-util"]
 # Module controller::browse: finds registries and Nodes by multicast DNS
 # for the controller, and announces nothing.
-browse = ["controller", "dep:anyway-dns", "dep:anyway-http", "dep:libc", "dep:windows-sys"]
+browse = ["controller", "dep:anyway-dns", "dep:anyway-http", "anyway-http/client", "dep:libc", "dep:windows-sys"]
 
 [dev-dependencies]
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
