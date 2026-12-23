@@ -317,6 +317,8 @@ async fn an_asking_that_comes_to_nothing() {
     // What is no name, and what is no answer.
     assert!(page.link.ask("").is_err());
     page.link.ask("Kitchen phone").unwrap();
+    // A time that is none would leave the digits standing for ever.
+    assert_eq!(page.link.challenge(u64::MAX, b""), Err(LinkError::BadTime));
     assert!(page.link.challenge(0, b"nonsense").is_err());
 }
 

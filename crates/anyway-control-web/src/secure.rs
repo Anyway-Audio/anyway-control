@@ -36,7 +36,7 @@ use anyway_control_client::model::MethodId;
 use anyway_control_client::ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu};
 use anyway_trust::{
     rand_core, Challenge, Channel, Decision, Fingerprint, Pairing, PairingError, PublicKey,
-    Purpose, Requester, Rotation, ShownCode,
+    Purpose, Requester, Rotation, ShownCode, CODE_LIFE_MS,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_ASN1_SIGNING};
@@ -104,6 +104,8 @@ pub enum LinkError {
     KeyChanged,
     /// Not the step of the pairing that comes now.
     Order,
+    /// The time given is none: digits would never run out.
+    BadTime,
     /// The pairing ended.
     Pairing(PairingError),
 }
@@ -117,6 +119,7 @@ impl fmt::Display for LinkError {
             LinkError::NotOpen => "the secure connection is not open",
             LinkError::KeyChanged => "this device's key has changed",
             LinkError::Order => "not now",
+            LinkError::BadTime => "this is no time",
             LinkError::Pairing(e) => return e.fmt(f),
         })
     }
@@ -584,7 +587,10 @@ impl Link {
     /// Ends it: [`Link::message`] then gives the goodbye.
     pub fn close(&mut self) {
         self.tls.send_close_notify();
-        self.standing = Standing::Closed;
+        // A changed key stays what is said about it.
+        if self.standing != Standing::Changed {
+            self.standing = Standing::Closed;
+        }
     }
 
     // ---- Asking to be approved ----
@@ -605,6 +611,9 @@ impl Link {
     /// clock that does not go back): the bytes for `RevealPairing`. Show
     /// [`Link::digits`] once that is answered.
     pub fn challenge(&mut self, now: u64, answer: &[u8]) -> Result<Vec<u8>, LinkError> {
+        if now.checked_add(CODE_LIFE_MS).is_none() {
+            return Err(LinkError::BadTime);
+        }
         let Asking::Asked(requester) = std::mem::take(&mut self.asking) else {
             return Err(LinkError::Order);
         };
@@ -691,13 +700,48 @@ mod tests {
     use anyway_trust::DeviceKey;
     use rustls::{ServerConfig, ServerConnection};
 
-    /// A device in memory that answers what the test says.
+    #[derive(Debug)]
+    struct AnyClient;
+    impl rustls::server::danger::ClientCertVerifier for AnyClient {
+        fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+            &[]
+        }
+        fn verify_client_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: UnixTime,
+        ) -> Result<rustls::server::danger::ClientCertVerified, TlsError> {
+            Ok(rustls::server::danger::ClientCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, TlsError> {
+            Err(TlsError::General("no".into()))
+        }
+        fn verify_tls13_signature(
+            &self,
+            m: &[u8],
+            c: &CertificateDer<'_>,
+            d: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, TlsError> {
+            verify_tls13_signature(m, c, d, &P256)
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+        }
+    }
+    /// A device in memory that answers what the test says. It asks for the
+    /// page's key, as a real one does.
     fn device(key: &[u8], alpn: &[&[u8]]) -> ServerConnection {
         let own = PrivatePkcs8KeyDer::from(key.to_vec()).into();
         let mut config = ServerConfig::builder_with_details(provider(), Arc::new(NoClock))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
-            .with_no_client_auth()
+            .with_client_cert_verifier(Arc::new(AnyClient))
             .with_single_cert(vec![certificate(key).unwrap().0.into()], own)
             .unwrap();
         config.alpn_protocols = alpn.iter().map(|a| a.to_vec()).collect();
@@ -876,7 +920,7 @@ mod tests {
             assert_eq!(link.moved_to(), None, "{what}");
             assert_eq!(link.send(b"x"), Err(LinkError::KeyChanged), "{what}");
             link.close();
-            assert!(link.send(b"x").is_err(), "{what}");
+            assert_eq!(link.send(b"x"), Err(LinkError::KeyChanged), "{what}");
         }
     }
 
@@ -911,5 +955,133 @@ mod tests {
         assert_eq!(carry(&mut link, &mut dev).0, Ok(b"last".to_vec()));
         assert_eq!(link.standing(), Standing::Closed);
         assert_eq!(link.send(b"x"), Err(LinkError::NotOpen));
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn n(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    /// Damaged, cut, doubled and reordered bytes from the device's side: no
+    /// panic, nothing of the page's to a device not settled, never Known
+    /// without its key. `RUNS=60000` for more.
+    #[test]
+    fn damaged_bytes_never_make_it_known() {
+        let runs: u64 = std::env::var("RUNS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(300);
+        let [known, other, third] = keys();
+        let keyed = [known.to_pkcs8_der(), other.to_pkcs8_der()];
+        let own = new_key().unwrap();
+        let good = answer(HANDLE, 0, &[Rotation::sign(&known, &other)]);
+        let foreign = answer(HANDLE, 0, &[Rotation::sign(&third, &other)]);
+        let mut ends = std::collections::BTreeMap::new();
+        for seed in 1..=runs {
+            let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let right = r.n(2) == 0;
+            let moved = !right && r.n(2) == 0;
+            let mut dev = device(&keyed[usize::from(!right)], &[ALPN]);
+            let mut link = Link::new(&own, Some(known.fingerprint())).unwrap();
+            let mut heard = Vec::new();
+            let damage = r.n(3) > 0;
+            let mut answered = false;
+            'run: for _ in 0..12 {
+                while let Some(m) = link.message() {
+                    assert!(m.len() <= MAX_MESSAGE_BYTES);
+                    let mut m = &m[..];
+                    while !m.is_empty() {
+                        if dev.read_tls(&mut m).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let Ok(state) = dev.process_new_packets() else {
+                            break;
+                        };
+                        let (n, at) = (state.plaintext_bytes_to_read(), heard.len());
+                        heard.resize(at + n, 0);
+                        let _ = dev.reader().read_exact(&mut heard[at..]);
+                    }
+                }
+                if !dev.is_handshaking() && !answered && !right {
+                    answered = true;
+                    let _ = dev.writer().write_all(if moved { &good } else { &foreign });
+                }
+                let mut out = Vec::new();
+                while dev.wants_write() {
+                    if dev.write_tls(&mut out).is_err() {
+                        break;
+                    }
+                }
+                if damage && !out.is_empty() {
+                    for _ in 0..1 + r.n(3) {
+                        let at = r.n(out.len() as u64) as usize;
+                        match r.n(6) {
+                            0 | 1 => out[at] ^= 1 << r.n(8),
+                            2 => out.truncate(at),
+                            3 => {
+                                let tail = out[at..].to_vec();
+                                out.extend(tail);
+                            }
+                            4 => {
+                                let junk: Vec<u8> = (0..r.n(40)).map(|_| r.n(256) as u8).collect();
+                                out.splice(at..at, junk);
+                            }
+                            _ => {
+                                out.remove(at);
+                            }
+                        }
+                        if out.is_empty() {
+                            break;
+                        }
+                    }
+                }
+                let mut rest = &out[..];
+                while !rest.is_empty() {
+                    let n = 1 + r.n(rest.len() as u64) as usize;
+                    let got = link.receive(&rest[..n]);
+                    rest = &rest[n..];
+                    let ok = match link.standing() {
+                        Standing::Known => right || moved,
+                        Standing::Stranger => false,
+                        _ => true,
+                    };
+                    assert!(ok, "seed {seed}: {:?} with the wrong key", link.standing());
+                    let sent = link.send(b"THE PAGE'S OWN");
+                    assert_eq!(
+                        sent.is_ok(),
+                        link.standing() == Standing::Known,
+                        "seed {seed}"
+                    );
+                    if got.is_err() && r.n(2) == 0 {
+                        break 'run;
+                    }
+                }
+            }
+            if !right && !moved {
+                assert!(
+                    !heard.windows(14).any(|w| w == b"THE PAGE'S OWN"),
+                    "seed {seed}"
+                );
+            }
+            *ends
+                .entry(format!(
+                    "right key {right}, moved {moved}, damaged {damage}: {:?}",
+                    link.standing()
+                ))
+                .or_insert(0) += 1;
+        }
+        // Undamaged ones came through, so the runs say something.
+        for good in [
+            "right key true, moved false, damaged false: Known",
+            "right key false, moved true, damaged false: Known",
+            "right key false, moved false, damaged false: Changed",
+        ] {
+            assert!(ends.contains_key(good), "{good}: {ends:#?}");
+        }
     }
 }

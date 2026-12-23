@@ -14,7 +14,7 @@ fn js(e: LinkError) -> JsError {
 }
 
 /// A time of `performance.now()`; anything that is none is far in the
-/// future, where digits have run out.
+/// future, where digits have run out and none are begun.
 fn time(now: f64) -> u64 {
     match now >= 0.0 {
         true => now as u64,
@@ -29,14 +29,18 @@ pub struct SecureLink(Link);
 
 #[wasm_bindgen]
 impl SecureLink {
-    /// `known`: the device's key, when the page has one. A text that is no
-    /// key throws, and never makes a link without one.
+    /// To a device whose key the page has: `known`. What is no key, `null`
+    /// for one that storage did not hold too, throws, and never makes a link
+    /// to a stranger.
     #[wasm_bindgen(constructor)]
-    pub fn new(key: &[u8], known: Option<String>) -> Result<SecureLink, JsError> {
-        let known = known.map(|k| k.parse().map_err(|_| js(LinkError::BadKey)));
-        Link::new(key, known.transpose()?)
-            .map(SecureLink)
-            .map_err(js)
+    pub fn new(key: &[u8], known: &str) -> Result<SecureLink, JsError> {
+        let known = known.parse().map_err(|_| js(LinkError::BadKey))?;
+        Link::new(key, Some(known)).map(SecureLink).map_err(js)
+    }
+
+    /// To a device that the page never had a key for: to look, and to ask.
+    pub fn stranger(key: &[u8]) -> Result<SecureLink, JsError> {
+        Link::new(key, None).map(SecureLink).map_err(js)
     }
 
     /// A new key for this page.

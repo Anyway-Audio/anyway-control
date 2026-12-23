@@ -219,7 +219,9 @@ it as a file of its own, only when somebody asks to control or it holds a key;
 - **Who the device is, is settled there and not in the page's script.** Until
   it is, nothing can be sent. A device that proves another key than the one
   the page holds is asked one thing, the changes of its key
-  (`GetKeyChanges`). When the known key signed for the new one, the page goes
+  (`GetKeyChanges`). In the handshake before that, any device that asks gets
+  the page's public key and the proof that the page holds it: an impostor can
+  recognise this browser again, and learns nothing more. When the known key signed for the new one, the page goes
   on and keeps the new one; else the link is closed to the page for good.
 - **The parts:** TLS is rustls on ring, as at the device. The page's secret key
   is made and used by ring alone. `p256` reads public keys and checks the
@@ -230,6 +232,12 @@ it as a file of its own, only when somebody asks to control or it holds a key;
   on its way, and then does what the changer likes. The page's key lies in the
   browser's storage of the device's address, where any page from that address
   can read it.
+- **A key that is missing is never a stranger by accident.** `new SecureLink`
+  throws without the device's key; `SecureLink.stranger` is for a device that
+  never had one here. The page keeps its own key and the device's together, in
+  one write, when the person has said yes, and never one alone: its own key
+  without the device's means that the device's was lost, and the page says so
+  and asks again. When the browser lost both, nothing tells it from a new one.
 - The page ends a link that is `Opening` for longer than 5 s: the module has
   no clock.
 
