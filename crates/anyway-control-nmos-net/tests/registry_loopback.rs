@@ -587,9 +587,6 @@ async fn a_client_that_pings_and_never_reads_is_closed() {
     );
 }
 
-/// What was said last arrives, with the client's bytes unread or on their
-/// way: a connection closed with bytes unread is reset, and Windows then
-/// takes from the client what it had not read yet.
 /// Every place taken, then all let go while nobody new comes: the next one
 /// is answered, not refused for connections that are gone.
 #[tokio::test]
@@ -617,6 +614,9 @@ async fn places_let_go_while_nobody_comes_are_free() {
     assert_eq!(send(&mut c, at, "GET", path, "", "").await.0, 200);
 }
 
+/// What was said last arrives, with the client's bytes unread or on their
+/// way: a connection closed with bytes unread is reset, and Windows then
+/// takes from the client what it had not read yet.
 #[tokio::test]
 async fn the_last_words_of_a_connection_arrive() {
     use futures_util::SinkExt;
