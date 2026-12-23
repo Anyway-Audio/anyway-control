@@ -355,6 +355,7 @@ pub struct VirtualHost {
     hardware: Vec<Hw>,
     pending: Option<Pending>,
     outputs: Vec<String>,
+    more_outputs: Vec<(u16, String)>,
     inputs: Vec<String>,
     limits: DeviceLimits,
     phantom_onos: Vec<u32>,
@@ -418,6 +419,7 @@ impl VirtualHost {
             hardware: Vec::new(),
             pending: None,
             outputs: (1..=outputs).map(|n| format!("Output {n}")).collect(),
+            more_outputs: Vec::new(),
             inputs: (1..=inputs).map(|n| format!("Input {n}")).collect(),
             limits: DeviceLimits::SMALL,
             phantom_onos: Vec::new(),
@@ -542,6 +544,13 @@ impl VirtualHost {
     pub fn set_send_status(&mut self, id: EndpointId, status: SenderStatus) {
         self.send_statuses.insert(id.0, status);
         self.notices.push(Notice::Status);
+    }
+
+    /// Outputs beside those it was made with, by number and name
+    /// ([`Host::more_outputs`]), in ascending order.
+    pub fn set_more_outputs(&mut self, outputs: Vec<(u16, String)>) {
+        self.more_outputs = outputs;
+        self.notices.push(Notice::Ports);
     }
 
     /// The device states, besides the store's own.
@@ -1146,9 +1155,12 @@ impl VirtualHost {
                     PortRef::Input(n) => (&mut self.inputs, format!("input {n} named {name}")),
                 };
                 let (PortRef::Output(n) | PortRef::Input(n)) = port;
+                let more = self.more_outputs.iter_mut();
+                let more = more.filter(|_| matches!(port, PortRef::Output(_)));
                 let slot = usize::from(n)
                     .checked_sub(1)
                     .and_then(|i| names.get_mut(i))
+                    .or(more.filter(|(m, _)| *m == n).map(|(_, name)| name).next())
                     .ok_or(Refused::Unknown)?;
                 *slot = name;
                 self.notices.push(Notice::Ports);
@@ -1481,6 +1493,12 @@ impl Host for VirtualHost {
         Ports {
             outputs: &self.outputs,
             inputs: &self.inputs,
+        }
+    }
+
+    fn more_outputs(&self, f: &mut dyn FnMut(u16, &str)) {
+        for (n, name) in &self.more_outputs {
+            f(*n, name);
         }
     }
 

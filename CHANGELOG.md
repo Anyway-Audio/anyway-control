@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Added** (`anyway-control-face`): `Host::more_outputs`, output ports whose numbers don't follow on from the others, as of a second sound output of the machine (257 and on). They are listed, named and routed to like the others; AddPort and DeletePort go on meaning the ports of `Host::ports`. A host that doesn't have it is as before.
+
 ## 0.1.0-beta.12 (2026-12-23), an NMOS controller for a terminal, the secure transport in a WebSocket, every IS-12 change told
 
 The nine crates on crates.io move to `0.1.0-beta.12` together, each requiring the others at exactly that version. They require `anyway-http` at `0.1.0-beta.14`, `anyway-dns` at `0.1.0-beta.13` and `anyway-trust` at `0.1.0-beta.11`, crates of Anyway Base.
