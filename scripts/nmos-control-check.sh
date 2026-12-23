@@ -4,7 +4,8 @@
 
 # anyway-nmos-control as a person uses it, with real multicast DNS and real
 # TCP, in network namespaces: the person's computer, a registry and six
-# made-up devices, each with an address of its own on one virtual switch.
+# made-up devices, and one that never registers, each with an address of
+# its own on one virtual switch.
 # Nothing reaches this machine's own network, and no root is needed
 # (Linux with unprivileged user namespaces, ip, nsenter, python3).
 #
@@ -43,7 +44,7 @@ on() { # NUMBER COMMAND...
 ip link set lo up
 ip link add switch type bridge mcast_snooping 0
 ip link set switch up
-for n in 1 5 10 11 12 13 14 15; do
+for n in 1 5 10 11 12 13 14 15 16; do
     unshare --net sleep 1000 &
     holder[$n]=$!
     sleep 0.1
@@ -82,6 +83,7 @@ control() { on 1 timeout 60 "$bin/anyway-nmos-control" "$@"; }
 # 1. No registry: the nodes that announce themselves are read.
 node 10 Stage --receivers 0 --sender --announce --register 192.0.2.5:8010
 node 11 "Amp 1" --announce --register 192.0.2.5:8010
+node 16 "Old box" --announce
 sleep 2
 control list >"$work/1" 2>&1
 has "$work/1" "no registry: " "with no registry the nodes are read"
@@ -90,7 +92,7 @@ control connect "Amp 1/In 1" Mic >"$work/1b" 2>&1
 has "$work/1b" "1 of 1 done" "and connected"
 
 # 2. A registry comes while somebody watches, and four more devices.
-control watch 14 >"$work/2" 2>&1 &
+control watch 40 >"$work/2" 2>&1 &
 watch=$!
 sleep 5
 on 5 "$bin/anyway-nmos-registry" --listen 192.0.2.5:8010 --announce --priority 10 >"$work/registry" 2>&1 &
@@ -105,6 +107,9 @@ has "$work/2" "registry \"Anyway registry " "the registry is found and named"
 has "$work/2" 'Read(Live)' "and read"
 has "$work/2" '"In 1" on' "the list was there from the start"
 has "$work/2" 'new: receiver ' "and a device it has comes into the list"
+
+has "$work/2" 'Now reading "Anyway registry ' "that it took over is said"
+has "$work/2" "1 device seen before is not in it" "with the device that is not in it"
 
 # 3. Five held, and taken: the one that refuses is named. (A node that found
 # no registry waits longer each time before it tries again: up to 32 s here.)

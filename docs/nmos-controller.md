@@ -65,9 +65,18 @@ The program ends with 0 only when everything asked for is done.
 3. While no registry answers, the devices themselves, where they announce
    themselves.
 
+A registry that is found takes over from devices that answer only after it
+has been live for 10 s without a break. What was there and is not in it stays
+for a minute, "not confirmed", and it is said: "Now reading ... N devices
+seen before are not in it".
+
 A registry that is out keeps its devices in the list, "not confirmed", and
-nothing new is taken there. **On a site with more than one registry, name
-yours**: a stranger's registry that answers is a registry like any other.
+nothing new is taken there. **On a site with more than one registry, and
+wherever strangers are on the network, name yours.** Anybody can announce a
+registry: one that answers is read like any other, and somebody who
+announces a new dead address with a better priority every few seconds keeps
+the right one waiting for as long. With a named registry nothing that is
+announced counts.
 
 ## Five held and taken, one refuses
 

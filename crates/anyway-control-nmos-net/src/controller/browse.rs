@@ -17,6 +17,18 @@
 //! What an announcement counts for, and how long something stays listed
 //! whose announcement ended, is [`Announced`]'s.
 //!
+//! # What a stranger can still do
+//!
+//! Anybody can announce a registry. One that answers, for 10 s without a
+//! break, is read like any other, and
+//! [`Sources::not_in_it`](anyway_control_nmos::controller::sources::Sources::not_in_it)
+//! then says how much of what was there is not in it. And one who announces
+//! a new address with a better priority every few seconds, each of them
+//! dead, keeps the right one waiting for as long as that goes on: those not
+//! tried yet come first, by their priority. **The remedy for both is to
+//! name the registry** ([`Look::set_named`]): then nothing announced
+//! counts.
+//!
 //! # Not done
 //!
 //! DNS-SD over unicast DNS, which IS-04 v1.3 prefers for registries

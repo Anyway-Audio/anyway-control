@@ -231,3 +231,52 @@ async fn a_registry_that_answers_outlives_its_announcement() {
     wait("gone", || read(&r).is_empty());
     drop(look);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn dead_registries_there_first_do_not_keep_the_right_one_out() {
+    // The review of 2673714. A test of the rules alone had handed the list
+    // over again and again; `Look` does so only when it has changed, and
+    // with sixteen dead ones there first the right one was never tried.
+    if !enabled() {
+        return;
+    }
+    let theirs = [
+        driver(11, "one-test.local"),
+        driver(11, "two-test.local"),
+        driver(11, "three-test.local"),
+    ];
+    let ours = driver(11, "look-test.local");
+    let mut limits = Limits::default();
+    // Long enough for the right one to be known before the first is given
+    // up.
+    limits.try_for = Duration::from_secs(6);
+    let r = Reader::start(Arc::new(Nobody), Config::default(), limits, 1);
+    let look = Look::start(&ours, r.clone(), all()).unwrap();
+    let dead: Vec<Registration> = (0..16)
+        .map(|n| {
+            let name = format!("Dead {n}");
+            announce(&theirs[n % 2], QUERY_TYPE, &name, 49160 + n as u16, &GOOD)
+        })
+        .collect();
+    let listed = || r.with(|s| s.registries().count());
+    wait("sixteen are listed", || listed() == 16);
+    // It comes before they were tried, and after that the list does not
+    // change any more.
+    let _good = announce(&theirs[2], QUERY_TYPE, "Hall A", 49190, &GOOD);
+    wait("the right one is known", || {
+        look.label(at(49190)).as_deref() == Some("Hall A")
+    });
+    // It has no place on the list: the first of the sixteen is still tried.
+    assert!(
+        r.with(|s| s.standing(at(49190))).is_none(),
+        "listed at once"
+    );
+    // Nothing more is announced. When that one is given up, it has a place,
+    // and with it its turn.
+    wait("the right one is listed", || {
+        r.with(|s| s.standing(at(49190))).is_some()
+    });
+    assert_eq!(r.with(|s| s.not_listed().0), 1);
+    drop(dead);
+}

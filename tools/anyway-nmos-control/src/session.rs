@@ -293,6 +293,9 @@ impl Session {
                 println!("note: {n} nodes cannot be read (HTTPS only, no v1.3, or a sign-in)");
             }
         }
+        if let Some(words) = self.taken_over() {
+            println!("{words}");
+        }
         if registries.is_empty() {
             let n = self.reader.with(|s| s.mirrors().count());
             println!("no registry: {n} nodes read themselves");
@@ -361,6 +364,7 @@ impl Session {
         self.reader.take_events();
         let mut changed = self.reader.changed();
         let mut before = self.standings();
+        let mut taken_over = self.taken_over();
         let until = secs.map(|s| Instant::now() + s);
         loop {
             let over = async {
@@ -379,6 +383,13 @@ impl Session {
                     println!("{line}");
                 }
                 before = now;
+            }
+            let words = self.taken_over();
+            if words != taken_over {
+                if let Some(words) = &words {
+                    println!("{words}");
+                }
+                taken_over = words;
             }
             let events = self.reader.take_events();
             if events.overflowed {
@@ -404,6 +415,20 @@ impl Session {
                 println!("{what}: {kind} {id}{}", words.unwrap_or_default());
             }
         }
+    }
+
+    /// What to say when a registry that was found has taken over, and not
+    /// all that was there is in it.
+    fn taken_over(&self) -> Option<String> {
+        let (reading, missing) = self.reader.with(|s| (s.reading(), s.not_in_it()));
+        let reading = reading.filter(|_| missing > 0)?;
+        let devices = if missing == 1 { "device" } else { "devices" };
+        let are = if missing == 1 { "is" } else { "are" };
+        Some(format!(
+            "Now reading {}. {missing} {devices} seen before {are} not in it. \
+             To read one registry always, name it: --registry ADDRESS:PORT",
+            self.registry_words(reading.addr)
+        ))
     }
 
     fn standings(&self) -> Vec<String> {
