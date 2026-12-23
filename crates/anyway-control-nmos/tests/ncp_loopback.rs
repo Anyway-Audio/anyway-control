@@ -167,6 +167,7 @@ async fn a_status_that_moves_is_told_and_an_error_keeps_the_socket() {
     let o = Observation {
         active: true,
         activation: 1,
+        taken: 0,
         alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
@@ -300,6 +301,7 @@ async fn a_program_that_stops_telling_is_not_shown_as_it_was() {
     let o = Observation {
         active: false,
         activation: 1,
+        taken: 0,
         alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,

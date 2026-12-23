@@ -93,14 +93,17 @@ domains: healthy, partially healthy (why), unhealthy (why), **not measured
   details beside any status ("Connection status"); the activation itself
   resets the messages, so it stands from the next look on (0.25 s in Anyway
   Route), and a reset takes it away.
-- **A dead stream cannot be kept healthy by activating it.** An activation
-  that changes nothing gives no grace and resets nothing. One that changes
-  something, while it is on, gives another grace only if a packet came since
-  the last one began; else its status stays as it is and recovers as any
-  other does. Off for less than a second counts as on. BCP-008 asks for a
-  grace at every activation ("Receiver status reporting delay"), so the last
-  two are a departure from its letter, made because a peer with no login
-  could hide a fault otherwise: activating every 2.9 s did, for 10 minutes.
+- **Each activation is a new start, but one that is repeated is held back.**
+  BCP-008 asks for the grace and the reset at every activation ("Receiver
+  status reporting delay", "transition counters", "status messages"), and a
+  take that changes nothing gets them too. While it is on, one that changes
+  nothing, or that comes with no packet since the last new start, is a new
+  start once in 30 s at most (`LEAST_AGAIN`); between, its status stays as it
+  is, recovers as any other does, and nothing is reset. Off for less than a
+  second counts as on. This is a departure (`nmos.monitor-new-start` in Anyway
+  Base's registry): a controller that repeats itself every few seconds would
+  show a dead stream as healthy for good. `Device::set_every_activation` is
+  the standard to the letter.
 - **What is left of that**: whoever may connect a Receiver may turn it off
   for a second and on again, and it then reads `Inactive` for that second
   and `Healthy` for the delay, as BCP-008 has it. Every subscriber is told
@@ -244,11 +247,14 @@ sum takes notifications of 20 KB and 8 KB. A program with longer names,
 labels or lists of members adds more than their length: a list takes about 7
 times its text while it is answered (4,000 monitors: 679 KB of text, 4.7 MB),
 a notification of it 8 times, and a
-subscription 24 KB for each session that watches 4,000 objects. Many changes
-in one message are told once for each property, the last, with a block's
-members read once, in notification messages closed at 16 KiB and made for one
+subscription 24 KB for each session that watches 4,000 objects. Each change
+of a message is told, in its order, as MS-05-02 has it; only a block's
+members are read and told once for a message, as they are at its end (a
+program that takes labels: each label would send the whole list again),
+in notification messages closed at 16 KiB and made for one
 session after another. 256 resets of 256 Receivers (9 properties each) with 16
-sessions take 0.5 MB beside the 5.4 MB that then wait. With everything full at
+sessions take 0.5 MB beside the 5.4 MB that then wait; 256 settings of one
+monitor 0.1 MB beside 0.6 MB. With everything full at
 once 16.7 MB and 1.0 MB were measured. A message is weighed before it is read as JSON:
 64 KiB of `{"":0}` took 6.4 MB. What is sent is written from the queue that
 counts it, header and text in one write, and goes with the queue when the

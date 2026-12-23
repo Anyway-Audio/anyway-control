@@ -36,6 +36,7 @@ fn observation() -> Observation {
     Observation {
         active: true,
         activation: 1,
+        taken: 0,
         alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
@@ -770,6 +771,44 @@ fn a_session_is_told_of_what_it_subscribed_to_and_nothing_else() {
 
 /// A program that takes the messages late: a change is told by what was
 /// subscribed to when it was made known, whatever is subscribed to since.
+/// MS-05-02 "PropertyChanged event". So Anyway Base's registry has no row
+/// for it: a change here needs one.
+#[test]
+fn each_change_of_a_message_is_told_in_its_order() {
+    let mut b = Bench::new();
+    let receiver = b.receiver();
+    let subscribe = json!({"messageType": 3, "subscriptions": [2, receiver]});
+    b.text(&subscribe.to_string());
+    let set = |level, index, value: Value| {
+        json!({"handle": 1, "oid": receiver, "methodId": {"level": 1, "index": 2},
+            "arguments": {"id": {"level": level, "index": index}, "value": value}})
+    };
+    let commands = json!({"messageType": 0, "commands": [
+        set(3, 3, json!(4)), set(4, 14, json!(false)), set(3, 3, json!(5)),
+        set(3, 3, json!(5)), set(3, 3, json!(4)), set(1, 6, json!("a")), set(1, 6, json!("b")),
+    ]});
+    let out = b.text(&commands.to_string());
+    let told: Vec<(String, Value)> = out[1..]
+        .iter()
+        .flat_map(|m| m["notifications"].as_array().unwrap())
+        .map(|n| {
+            let d = &n["eventData"];
+            let p = &d["propertyId"];
+            (format!("{} {}", p["level"], p["index"]), d["value"].clone())
+        })
+        .collect();
+    let want = [
+        ("3 3", json!(4)),
+        ("4 14", json!(false)),
+        // Set to what it was: no change.
+        ("3 3", json!(5)),
+        ("3 3", json!(4)),
+        ("1 6", json!("a")),
+        ("1 6", json!("b")),
+    ];
+    assert_eq!(told, want.map(|(p, v)| (p.to_string(), v)));
+}
+
 #[test]
 fn changes_are_told_by_the_subscriptions_of_their_time() {
     let mut b = Bench::new();

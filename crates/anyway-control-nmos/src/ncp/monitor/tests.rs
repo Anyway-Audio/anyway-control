@@ -11,6 +11,7 @@ fn good() -> Observation {
     Observation {
         active: true,
         activation: 1,
+        taken: 0,
         alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
@@ -26,6 +27,7 @@ fn idle() -> Observation {
     Observation {
         active: false,
         activation: 0,
+        taken: 0,
         alive: 0,
         ..good()
     }
@@ -391,10 +393,9 @@ fn dead(activation: u64) -> Observation {
 }
 
 #[test]
-fn an_activation_that_changes_nothing_gives_nothing() {
+fn looking_again_is_no_activation() {
     let mut m = Monitor::new();
     m.observe(&idle(), s(0));
-    // Made again every 250 ms, by its number the same one.
     for t in (1_000..4_000).step_by(250) {
         m.observe(&dead(1), s(t));
         assert_eq!(shown(&m)[0], 1, "{t}");
@@ -412,11 +413,80 @@ fn changing_a_dead_stream_again_and_again_does_not_hide_it() {
         let mut m = Monitor::new();
         m.set_delay(delay);
         m.observe(&idle(), s(0));
-        let grace_ends = 1_000 + u64::from(delay) * 1_000;
+        // A new start is the first activation 30 s after the last one.
+        let (mut began, mut number) = (None, None);
         for t in (1_000..600_000).step_by(50) {
-            m.observe(&dead(1 + (t - 1_000) / every), s(t));
-            assert_eq!(shown(&m)[0] == 3, t >= grace_ends, "{delay} {every} {t}");
+            let n = 1 + (t - 1_000) / every;
+            if number.replace(n) != Some(n) && began.is_none_or(|b| t >= b + 30_000) {
+                began = Some(t);
+            }
+            m.observe(&dead(n), s(t));
+            let healthy = t < began.unwrap() + u64::from(delay) * 1_000;
+            assert_eq!(shown(&m)[0] == 1, healthy, "{delay} {every} {t}");
         }
+    }
+}
+
+/// The departure `nmos.monitor-new-start` of Anyway Base's registry, as it is
+/// written there.
+#[test]
+fn a_take_that_changes_nothing_is_a_new_start_but_not_again_and_again() {
+    let take = |taken| Observation { taken, ..dead(1) };
+    let mut m = Monitor::new();
+    m.observe(&idle(), s(0));
+    m.observe(&take(1), s(1_000));
+    m.observe(&take(1), s(40_000));
+    assert_eq!((shown(&m)[0], transitions(&m)[1]), (3, 1));
+    // As BCP-008 has it: healthy, the counters reset, then what is true.
+    m.observe(&take(2), s(41_000));
+    assert_eq!((shown(&m)[0], transitions(&m)[1]), (1, 0));
+    m.observe(&take(2), s(43_999));
+    assert_eq!(shown(&m)[0], 1);
+    m.observe(&take(2), s(44_000));
+    assert_eq!((shown(&m)[0], transitions(&m)[1]), (3, 1));
+    // Repeated: what is true stays, and nothing is reset.
+    m.observe(&take(3), s(70_999));
+    assert_eq!((shown(&m)[0], transitions(&m)[1]), (3, 1));
+    m.observe(&take(4), s(71_000));
+    assert_eq!((shown(&m)[0], transitions(&m)[1]), (1, 0));
+    // Off for less than a second and on again is a repeat too.
+    m.observe(&take(4), s(80_000));
+    let off = Observation {
+        active: false,
+        ..take(4)
+    };
+    m.observe(&off, s(80_100));
+    m.observe(&take(5), s(81_000));
+    assert_eq!((shown(&m)[0], transitions(&m)[1]), (3, 1));
+}
+
+#[test]
+fn a_stream_with_loss_is_not_healthy_because_it_is_taken_again_and_again() {
+    let mut m = settled();
+    let mut healthy = 0;
+    for i in 0..400u64 {
+        let o = Observation {
+            alive: 2 + i,
+            taken: 1 + i / 8,
+            connection: bad("packets lost"),
+            ..good()
+        };
+        m.observe(&o, s(20_000 + i * 250));
+        healthy += u64::from(shown(&m)[0] == 1);
+    }
+    // 100 s: at most 4 times 3 s.
+    assert!((1..=48).contains(&healthy), "{healthy}");
+}
+
+#[test]
+fn every_activation_can_be_a_new_start() {
+    let mut m = Monitor::new();
+    m.set_every_activation(true);
+    m.observe(&idle(), s(0));
+    for t in (1_000..100_000).step_by(100) {
+        let taken = (t - 1_000) / 2_900;
+        m.observe(&Observation { taken, ..dead(1) }, s(t));
+        assert_eq!(shown(&m)[0], 1, "{t}");
     }
 }
 
@@ -472,11 +542,12 @@ fn what_is_not_said_again_is_not_known_after_two_seconds() {
 }
 
 /// With no packet for longer than one delay and the grace, nothing a peer
-/// does makes a monitor say healthy: activations that change something or
+/// does makes a monitor say healthy but one new start in 30 s, for one delay
+/// at most: activations that change something or
 /// nothing, resets, other delays, turning it off for a moment, in any order
 /// and at any pace.
 #[test]
-fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
+fn nothing_a_peer_does_keeps_a_dead_stream_healthy() {
     // The two longest delays there are, whatever was set.
     let settled_by = 2 * 1_000 * u64::from(MAX_DELAY);
     let mut looked = 0;
@@ -490,6 +561,9 @@ fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
         };
         let mut m = Monitor::new();
         let (mut now, mut activation, mut off) = (0, 1, false);
+        let mut taken = 0;
+        // When it last began to be healthy.
+        let mut began: Option<u64> = None;
         // Alive for a while first, half of the time.
         if roll(2) == 0 {
             m.observe(&good(), s(0));
@@ -506,12 +580,13 @@ fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
             // Off for less than a second: the next step ends it.
             now += roll(900);
             let was_off = std::mem::take(&mut off);
-            match roll(8) {
+            match roll(9) {
                 0 | 1 => activation += 1,
                 2 => m.reset(),
                 3 => m.set_delay(roll(u64::from(MAX_DELAY) + 5) as u32),
                 4 => m.set_auto_reset(roll(2) == 0),
                 5 => off = !was_off,
+                7 => taken += 1,
                 6 => {
                     m.expire(s(now));
                 }
@@ -520,6 +595,7 @@ fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
             let mut o = Observation {
                 active: !off,
                 alive,
+                taken,
                 ..dead(activation)
             };
             if roll(3) == 0 {
@@ -528,8 +604,15 @@ fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
             m.observe(&o, s(now));
             if now > died + settled_by {
                 looked += 1;
-                assert_ne!(shown(&m)[0], 1, "seed {seed} at {now}");
-                assert_ne!(shown(&m)[2], 1, "seed {seed} at {now}");
+                if shown(&m)[0] == 1 || shown(&m)[2] == 1 {
+                    let since = began.map(|b| now - b);
+                    match since {
+                        Some(0..=10_000) => {}
+                        // The first may have begun before this looks.
+                        None | Some(29_000..) => began = Some(now),
+                        Some(_) => panic!("seed {seed} at {now}: {since:?}"),
+                    }
+                }
             }
         }
     }

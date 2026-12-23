@@ -186,6 +186,7 @@ async fn main() -> std::io::Result<()> {
         let idle = Observation {
             active: false,
             activation: 0,
+            taken: 0,
             alive: 0,
             link: Reading::Healthy,
             connection: Reading::NotUsed,

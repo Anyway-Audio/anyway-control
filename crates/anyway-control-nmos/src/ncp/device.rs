@@ -167,11 +167,11 @@ pub struct Device {
     /// What controllers changed, in words, for the program's own record.
     notes: Vec<Note>,
     /// The notifications made since they were last given out.
-    /// One for each property, the last; none for the members of a block,
-    /// which are read once, when they are told.
+    /// Each change is one, in its order; the members of a block are read
+    /// once, when they are told, and have no value here.
     changes: Vec<(u32, ElementId, Option<Value>)>,
-    /// Where each is in `changes`.
-    changed_at: BTreeMap<(u32, ElementId), usize>,
+    /// Whether every activation is a new start for the monitors.
+    every_activation: bool,
 }
 
 fn role_of(what: &Monitored) -> String {
@@ -199,7 +199,7 @@ impl Device {
             max_message: MAX_MESSAGE_BYTES,
             outgoing: Vec::new(),
             changes: Vec::new(),
-            changed_at: BTreeMap::new(),
+            every_activation: false,
         }
     }
 
@@ -249,6 +249,15 @@ impl Device {
         self.max_message = bytes;
     }
 
+    /// Whether every activation is a new start for a monitor, as BCP-008 has
+    /// it ([`Monitor::set_every_activation`]). Off unless told.
+    pub fn set_every_activation(&mut self, every: bool) {
+        self.every_activation = every;
+        for w in self.monitors.values_mut() {
+            w.monitor.set_every_activation(every);
+        }
+    }
+
     /// The Receivers and Senders there are now. One that stays keeps its
     /// monitor and its object ID; the ID of one that went is not used
     /// again.
@@ -279,9 +288,11 @@ impl Device {
                 }
                 Some(_) => {}
                 None => {
+                    let mut monitor = Monitor::new();
+                    monitor.set_every_activation(self.every_activation);
                     let watched = Watched {
                         what: m.clone(),
-                        monitor: Monitor::new(),
+                        monitor,
                     };
                     self.monitors.insert(self.next_oid, watched);
                     self.next_oid += 1;
@@ -500,12 +511,15 @@ impl Device {
     }
 
     fn change(&mut self, oid: u32, property: ElementId, value: Option<Value>) {
-        match self.changed_at.get(&(oid, property)) {
-            Some(&i) => self.changes[i].2 = value,
-            None => {
-                self.changed_at.insert((oid, property), self.changes.len());
-                self.changes.push((oid, property, value));
-            }
+        // Told each time, a block's members (one label among them changed,
+        // say) would be read and sent whole for each of 256 commands.
+        let told = value.is_none()
+            && self
+                .changes
+                .iter()
+                .any(|(o, p, v)| v.is_none() && *o == oid && *p == property);
+        if !told {
+            self.changes.push((oid, property, value));
         }
     }
 
@@ -515,7 +529,6 @@ impl Device {
         if changes.is_empty() {
             return;
         }
-        self.changed_at.clear();
         let told = changes
             .into_iter()
             .map(|(oid, property, value)| {
