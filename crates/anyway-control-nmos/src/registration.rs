@@ -28,6 +28,7 @@
 //!   backoff) is posted when registration resumes, also when the next
 //!   registry answers the first heartbeat with 200.
 //! - Unregistration on shutdown: children before parents, the Node last.
+//!   [`Registrar::restart`] registers again afterwards.
 //!
 //! A `409` means the registry holds the Node at another API version.
 //! IS-04 asks the Node to unregister at that version first; this module
@@ -222,6 +223,8 @@ pub struct Registrar {
     stale_deleted: bool,
     stopping: bool,
     stopped: bool,
+    /// To begin again when the shutdown is over.
+    again: bool,
     events: Vec<Event>,
 }
 
@@ -272,6 +275,7 @@ impl Registrar {
             stale_deleted: false,
             stopping: false,
             stopped: false,
+            again: false,
             events: Vec::new(),
         }
     }
@@ -355,6 +359,8 @@ impl Registrar {
     /// Starts the controlled unregistration: deletes what is registered,
     /// children first, then the Node; no more heartbeats.
     pub fn shutdown(&mut self) {
+        // (Also one that was to begin again: the last word counts.)
+        self.again = false;
         if self.stopping {
             return;
         }
@@ -375,6 +381,33 @@ impl Registrar {
         if self.queue.is_empty() && self.in_flight.is_none() {
             self.stop();
         }
+    }
+
+    /// Registers again after a [`shutdown`](Self::shutdown): at once if
+    /// that is over, or when it is (what it has begun to unregister, it
+    /// unregisters whole). The resources and registries set meanwhile
+    /// count. Nothing if no shutdown was begun.
+    pub fn restart(&mut self) {
+        if self.stopped {
+            self.begin_again();
+        } else if self.stopping {
+            self.again = true;
+        }
+    }
+
+    fn begin_again(&mut self) {
+        self.stopping = false;
+        self.stopped = false;
+        self.again = false;
+        self.current = None;
+        self.failed.clear();
+        self.rejected.clear();
+        self.dirty.clear();
+        self.backoff = BACKOFF_FIRST;
+        self.retry_at = None;
+        self.in_flight = None;
+        self.queue.clear();
+        self.reregister();
     }
 
     /// True once shutdown is over.
@@ -642,6 +675,9 @@ impl Registrar {
         self.link = Link::New;
         self.queue.clear();
         self.events.push(Event::Stopped);
+        if self.again {
+            self.begin_again();
+        }
     }
 
     fn queue_post(&mut self, id: Uuid) {

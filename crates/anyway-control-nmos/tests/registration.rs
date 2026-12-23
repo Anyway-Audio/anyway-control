@@ -607,3 +607,42 @@ fn txt_records_filter_registries() {
         Err(Skipped::BadTxt("api_auth"))
     );
 }
+
+#[test]
+fn it_registers_again_after_a_shutdown() {
+    let (mut r, all) = registrar();
+    r.restart();
+    r.set_registries(vec![reg("a", 10)]);
+    let first = drive(&mut r, secs(0), ok);
+    r.shutdown();
+    drive(&mut r, secs(1), ok);
+    assert!(r.is_stopped() && !r.is_registered());
+    r.restart();
+    assert!(!r.is_stopped());
+    let again = drive(&mut r, secs(2), ok);
+    assert_eq!(again, first, "everything, in order, from the start");
+    assert!(r.is_registered());
+
+    // Asked for while the shutdown goes on: that is finished first.
+    r.shutdown();
+    let one = r.poll(secs(3)).unwrap();
+    assert_eq!(one.method, "DELETE");
+    r.restart();
+    r.answer(secs(3), Answer::Status(204));
+    let calls = drive(&mut r, secs(3), ok);
+    let gone = calls.iter().take_while(|c| c.starts_with("DELETE")).count();
+    assert_eq!(gone, all.len() - 1);
+    assert_eq!(calls[gone..], first);
+    assert!(r.is_registered());
+
+    // And off again before that has begun: off is the last word.
+    r.shutdown();
+    let one = r.poll(secs(4)).unwrap();
+    r.restart();
+    r.shutdown();
+    r.answer(secs(4), Answer::Status(204));
+    assert!(one.method == "DELETE");
+    let calls = drive(&mut r, secs(4), ok);
+    assert!(calls.iter().all(|c| c.starts_with("DELETE")));
+    assert!(r.is_stopped());
+}
