@@ -275,9 +275,12 @@ impl Net {
             let seen = self.s.get(*kind, *id).unwrap();
             // It is a copy that a source holds; confirmed when one that is
             // live has it so.
+            // (One that was found and is only tried yet counts for nothing.)
+            let trying = self.s.trying();
             let copies: Vec<_> = self
                 .s
                 .mirrors()
+                .filter(|m| Some(m.source().addr) != trying)
                 .filter_map(|m| Some((m, m.get(*kind, *id)?)))
                 .collect();
             let current = |m: &Mirror| m.is_current(*kind, *id);
@@ -347,6 +350,7 @@ fn one_registry_that_was_found_is_read_and_the_others_stand_by() {
     sign_in.not_used = Some(NotUsed::SignIn);
     let all = [found(2, 20), found(1, 10), found(4, 100), sign_in];
     n.s.set_registries(n.now, &all);
+    n.pass(1);
     // Nodes that announce themselves are not read beside a registry.
     n.put(reg(9), 9, Some(1));
     n.s.set_nodes(n.now, &[reg(9)]);
@@ -505,29 +509,105 @@ fn a_registry_that_never_answers_takes_no_node_away() {
         assert_eq!(n.s.trying(), Some(reg(1)));
         assert!(n.s.wants_nodes(n.now));
     }
-    // It answers: it alone is read.
+    // It answers, and must do so for ten seconds before it takes over.
+    // What the Nodes had that it has not stays for a minute, not
+    // confirmed, and that is said.
     n.put(reg(1), 7, Some(1));
+    n.put(reg(1), 6, Some(2));
     n.down(reg(1), false);
-    n.pass(70);
-    assert_eq!(
-        (n.labels(), n.s.trying()),
-        (vec!["node 7 at 1".into()], None)
-    );
-    assert_eq!(n.s.mirrors().count(), 1);
+    while n.s.standing(reg(1)) != Some(LIVE) {
+        n.pass(1);
+    }
+    n.pass(8);
+    assert_eq!(n.labels(), ["node 5 at 1", "node 6 at 1"]);
+    n.pass(4);
+    assert_eq!((n.s.trying(), n.s.mirrors().count()), (None, 1));
+    let of = |n: &Net| -> Vec<(String, bool)> {
+        let all = n.s.iter(Kind::Node);
+        all.map(|(_, s)| (s.entry.label.to_string(), s.confirmed))
+            .collect()
+    };
+    let there = |label: &str, confirmed| (label.to_string(), confirmed);
+    let want = [
+        there("node 5 at 1", false),
+        there("node 6 at 2", true),
+        there("node 7 at 1", true),
+    ];
+    assert_eq!(of(&n), want);
+    n.pass(50);
+    assert_eq!(of(&n), want);
+    n.pass(12);
+    assert_eq!(n.labels(), ["node 6 at 2", "node 7 at 1"]);
     assert!(!n.s.wants_nodes(n.now));
     // It is out for a while: nothing changes. Then the Nodes are read
     // beside it, and what it had stays, not confirmed.
     n.down(reg(1), true);
     n.pass(20);
-    assert_eq!(n.labels(), ["node 7 at 1"]);
+    assert_eq!(
+        of(&n),
+        [there("node 6 at 2", false), there("node 7 at 1", false)]
+    );
     assert!(!n.s.wants_nodes(n.now));
     n.pass(20);
-    assert_eq!(n.labels(), ["node 5 at 1", "node 6 at 1", "node 7 at 1"]);
-    let confirmed: Vec<bool> = n.s.iter(Kind::Node).map(|(_, s)| s.confirmed).collect();
-    assert_eq!(confirmed, [true, true, false]);
-    n.down(reg(1), false);
-    n.pass(70);
-    assert_eq!(n.labels(), ["node 7 at 1"]);
+    let beside = [
+        there("node 5 at 1", true),
+        there("node 6 at 1", true),
+        there("node 7 at 1", false),
+    ];
+    assert_eq!(of(&n), beside);
+}
+
+#[test]
+fn a_registry_that_answers_now_and_then_leaves_no_node_unsure() {
+    // The review of 2673714: one that answers for one second in eleven
+    // left ten live Nodes unsure for 243 of 440 seconds. The same for one
+    // that was good for long before.
+    for good_before in [false, true] {
+        let mut n = Net::new(Config::default());
+        n.nodes = true;
+        let nodes: Vec<SocketAddr> = (50..60).map(reg).collect();
+        for (k, at) in nodes.iter().enumerate() {
+            n.put(*at, k as u32, Some(1));
+            n.put(reg(1), k as u32, Some(1));
+        }
+        n.s.set_registries(n.now, &[found(1, 10)]);
+        n.s.set_nodes(n.now, &nodes);
+        n.down(reg(1), !good_before);
+        n.pass(100);
+        assert_eq!(n.s.wants_nodes(n.now), !good_before);
+        let mut unsure = 0;
+        for _ in 0..40 {
+            n.down(reg(1), false);
+            n.pass(1);
+            n.down(reg(1), true);
+            for _ in 0..10 {
+                n.pass(1);
+                let all = n.s.iter(Kind::Node);
+                unsure += usize::from(all.filter(|(_, s)| s.confirmed).count() < 10);
+            }
+        }
+        println!("good before {good_before}: unsure for {unsure} s of 440");
+        // (A good one that goes bad has its half minute first.)
+        assert!(unsure <= if good_before { 40 } else { 0 }, "{unsure}");
+    }
+}
+
+#[test]
+fn what_nodes_had_and_the_registry_has_not_is_counted() {
+    let mut n = Net::new(Config::default());
+    n.named = true;
+    half(&mut n, reg(1), 1, 10);
+    half(&mut n, reg(1), 2, 20);
+    half(&mut n, reg(2), 1, 10);
+    n.s.set_registries(n.now, &[found(1, 10), found(2, 20)]);
+    n.pass(5);
+    assert_eq!(n.s.not_in_it(), 0);
+    n.down(reg(1), true);
+    n.pass(40);
+    assert_eq!((n.s.reading().unwrap().addr, n.s.not_in_it()), (reg(2), 1));
+    assert_eq!(taken(&n, 20), Err(Doubt::NotConfirmed));
+    n.pass(60);
+    assert_eq!(n.s.not_in_it(), 0);
 }
 
 #[test]
@@ -556,8 +636,9 @@ fn a_registry_is_shown_when_all_of_it_was_read_and_not_before() {
     }
     assert!(half_read, "it was never seen half read");
     n.told = [(Kind::Node, id(5))].into();
-    n.settle();
-    assert_eq!(n.labels().len(), 30);
+    n.pass(10);
+    // (And the Node's own, for a minute.)
+    assert_eq!(n.labels().len(), 31);
 }
 
 #[test]
@@ -574,19 +655,17 @@ fn dead_registries_do_not_keep_the_right_one_out() {
         n.s.set_registries(n.now, &all);
         n.pass(5);
         all.push(found(200, 5));
-        // A browse gives its whole list again and again.
+        // The list is handed over once, as `Look` does: only when it has
+        // changed.
+        n.s.set_registries(n.now, &all);
         let from = n.now;
-        while n.s.reading().map(|f| f.addr) != Some(reg(200))
-            || n.standings().iter().all(|s| *s != LIVE)
-        {
-            n.s.set_registries(n.now, &all);
+        while n.s.standing(reg(200)) != Some(LIVE) {
             n.pass(1);
             // (Each is tried for ten seconds, or a little less.)
             assert!(n.now < from + secs(u64::from(dead) * 10), "{dead}: never");
         }
         println!("{dead} dead ones: read after {:?}", n.now - from);
         for _ in 0..100 {
-            n.s.set_registries(n.now, &all);
             n.pass(1);
             assert_eq!(taken(&n, 10), Ok(()));
         }
@@ -870,7 +949,10 @@ fn a_thousand_nodes_are_read_themselves_when_there_is_no_registry() {
     // A registry appears: it alone is read.
     n.put(reg(1), 7, Some(2));
     n.s.set_registries(n.now, &[found(1, 10)]);
-    n.settle();
+    for _ in 0..80 {
+        n.now += secs(1);
+        n.settle();
+    }
     assert_eq!(
         (n.s.mirrors().count(), n.labels()),
         (1, vec!["node 7 at 2".to_string()])

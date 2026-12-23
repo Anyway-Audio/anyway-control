@@ -22,8 +22,11 @@
 //!    [`Sources::reading`] says which it is, for a screen that offers to
 //!    use this one always: that names it.
 //! 3. **Nodes are read themselves** when no registry that was found
-//!    answers: while there is none, until one has been live, and again
-//!    beside one that has been out for [`Limits::failover`].
+//!    answers: while there is none, until one has been live for
+//!    [`Limits::prove_for`] without a break, and again beside one that has
+//!    been out for [`Limits::failover`]. Then what the Nodes had and the
+//!    registry has not stays for [`Limits::lost_after`], not confirmed, and
+//!    [`Sources::not_in_it`] says how much that is.
 //!
 //! **What a device answers on its own connection counts more than anything
 //! that is announced.** An announcement may add a candidate, and never
@@ -79,6 +82,10 @@ use crate::serde_util::First;
 /// The most registries listed.
 pub const MAX_REGISTRIES: usize = 16;
 
+/// The most registries kept of those that were found: which of them are
+/// listed changes as they are tried.
+pub const MAX_FOUND: usize = 1_024;
+
 /// The most registries that a person named and that are read.
 pub const MAX_READ: usize = 4;
 
@@ -111,6 +118,9 @@ pub struct Limits {
     /// How long a registry that was found is tried that has never
     /// answered (default 10 s), before the next is.
     pub try_for: Duration,
+    /// How long a registry that was found must have been live without a
+    /// break before it takes the place of Nodes that answer (default 10 s).
+    pub prove_for: Duration,
 }
 
 impl Default for Limits {
@@ -122,6 +132,7 @@ impl Default for Limits {
             node_page_bytes: 256 << 10,
             each_node: Duration::from_millis(50),
             try_for: Duration::from_secs(10),
+            prove_for: Duration::from_secs(10),
         }
     }
 }
@@ -268,10 +279,12 @@ impl Holds for Sources {
     }
 
     fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry> {
+        let past = self.past.iter().map(|p| &p.mirror);
         self.shown()
-            .chain(self.past.as_ref())
-            .filter(|r| r.mirror.source().addr == from)
-            .find_map(|r| r.mirror.get(kind, id))
+            .map(|r| &r.mirror)
+            .chain(past)
+            .filter(|m| m.source().addr == from)
+            .find_map(|m| m.get(kind, id))
     }
 }
 
@@ -383,9 +396,12 @@ struct Reader {
     mirror: Mirror,
     /// Its place among those a person named, or among the Nodes.
     place: usize,
-    /// Since when it has not been live, or since when it has.
-    out_since: Option<Duration>,
+    /// Whether it is live, as far as was looked last; and since when.
+    live: bool,
     live_since: Duration,
+    /// Since when it has not been live for [`Limits::prove_for`] without a
+    /// break: one that answers now and then is out, too.
+    out_since: Option<Duration>,
     /// It was live at some time: what it holds was all there was.
     was_live: bool,
     /// It is the one registry that was found, and that no person named.
@@ -401,9 +417,26 @@ impl Reader {
     }
 
     fn is_out(&self, now: Duration, long: Duration) -> bool {
-        self.out_since
-            .is_some_and(|at| now.saturating_sub(at) >= long)
+        let out = |at| now.saturating_sub(at) >= long;
+        !self.is_live() && self.out_since.is_some_and(out)
     }
+
+    /// Whether it has been live for that long without a break.
+    fn is_steady(&self, now: Duration, long: Duration) -> bool {
+        self.is_live() && now >= self.live_since + long
+    }
+
+    fn is_node(&self) -> bool {
+        self.mirror.source().api == Api::Node
+    }
+}
+
+/// What a source held that is read no more: shown until the one in its
+/// place has it, or for [`Limits::lost_after`].
+#[derive(Clone, Debug)]
+struct Past {
+    mirror: Mirror,
+    since: Duration,
 }
 
 /// What is known of a resource that a source let go of, or that may be
@@ -426,6 +459,8 @@ pub struct Sources {
     config: Config,
     limits: Limits,
     seed: u64,
+    /// All that were found, and those of them that are listed.
+    found: Vec<Found>,
     registries: Vec<Found>,
     registries_left_out: usize,
     nodes: Vec<SocketAddr>,
@@ -438,7 +473,7 @@ pub struct Sources {
     given_up: BTreeMap<SocketAddr, Duration>,
     /// What the registry that was found before this one held. Nothing is
     /// asked of it any more.
-    past: Option<Reader>,
+    past: Vec<Past>,
     /// The numbers given out for the mirrors' own.
     calls: BTreeMap<CallId, (u64, CallId)>,
     sockets: BTreeMap<SocketId, (u64, SocketId)>,
@@ -460,6 +495,7 @@ impl Sources {
             limits,
             seed,
             registries: Vec::new(),
+            found: Vec::new(),
             registries_left_out: 0,
             nodes: Vec::new(),
             nodes_left_out: 0,
@@ -467,7 +503,7 @@ impl Sources {
             next_reader: 0,
             turn: 0,
             given_up: BTreeMap::new(),
-            past: None,
+            past: Vec::new(),
             calls: BTreeMap::new(),
             sockets: BTreeMap::new(),
             next_id: 1,
@@ -486,34 +522,42 @@ impl Sources {
     /// announcement ended for as long as it is still live.
     pub fn set_registries(&mut self, now: Duration, found: &[Found]) {
         let mut seen = BTreeSet::new();
-        // In that order before any is left out, or sixteen announced
-        // first would hide the right one. (One that is both named and
-        // found is named.)
         let mut sorted: Vec<Found> = found.to_vec();
-        let order = |f: &Found| (!f.named, Self::barred(f).is_some(), f.priority);
-        sorted.sort_by_key(order);
-        let mut one_each: Vec<Found> = sorted.into_iter().filter(|f| seen.insert(f.addr)).collect();
-        // Nor may they push out the one that is read, whatever they
-        // announce.
-        // And one that did not answer is behind those not tried yet, or
-        // sixteen dead ones would keep the right one out for good.
+        sorted.sort_by_key(Self::order);
+        sorted.retain(|f| seen.insert(f.addr));
+        self.found = sorted;
+        self.list();
+        self.choose(now);
+    }
+
+    /// (One that is both named and found is named.)
+    fn order(f: &Found) -> (bool, bool, u32) {
+        (!f.named, Self::barred(f).is_some(), f.priority)
+    }
+
+    /// Which of those found are listed: named ones; the one that is read,
+    /// whatever the others announce; and those not tried yet before those
+    /// that did not answer, or sixteen dead ones would keep the right one
+    /// out for good. Done again whenever a choice is made, since what was
+    /// tried changes and what was found may not.
+    fn list(&mut self) {
+        let found = &self.found;
         self.given_up
-            .retain(|addr, _| one_each.iter().any(|f| f.addr == *addr));
-        one_each.sort_by_key(|f| {
+            .retain(|addr, _| found.iter().any(|f| f.addr == *addr));
+        let mut all = self.found.clone();
+        all.sort_by_key(|f| {
             let usable = Self::barred(f).is_none();
             let read = usable && self.is_read(f.addr);
-            (
-                !f.named,
-                !read,
-                !usable,
-                self.given_up.get(&f.addr).copied(),
-            )
+            let tried = self.given_up.get(&f.addr).copied();
+            (!f.named, !read, !usable, tried, f.priority)
         });
-        self.registries_left_out = one_each.len().saturating_sub(MAX_REGISTRIES);
-        self.registries = one_each;
+        self.registries_left_out = all.len().saturating_sub(MAX_REGISTRIES);
+        self.registries.clone_from(&all);
         self.registries.truncate(MAX_REGISTRIES);
-        self.registries.sort_by_key(order);
-        self.choose(now);
+        self.registries.sort_by_key(Self::order);
+        // (What a network can announce is bounded; a caller's list, too.)
+        all.truncate(MAX_FOUND);
+        self.found = all;
     }
 
     /// The Nodes that announce themselves now: the first [`MAX_NODES`].
@@ -546,6 +590,13 @@ impl Sources {
             };
             (*f, standing)
         })
+    }
+
+    /// What the registry at this address is to this program now.
+    pub fn standing(&self, addr: SocketAddr) -> Option<Standing> {
+        self.registries()
+            .find(|(f, _)| f.addr == addr)
+            .map(|(_, standing)| standing)
     }
 
     /// The registry that is read of those that were found, with none
@@ -592,12 +643,40 @@ impl Sources {
         self.named().next().is_none() && !self.found_answers(now)
     }
 
-    /// Whether the registry that was found has been live, and is not out
-    /// for long.
+    /// Whether the registry that was found answers, so that no Nodes are
+    /// needed: against Nodes that answer it must have proved itself.
     fn found_answers(&self, now: Duration) -> bool {
-        self.readers
-            .values()
-            .any(|r| r.found && r.was_live && !r.is_out(now, self.limits.failover))
+        let nodes = self.has_live_nodes();
+        self.readers.values().any(|r| {
+            let answers = if nodes {
+                r.is_steady(now, self.limits.prove_for)
+            } else {
+                !r.is_out(now, self.limits.failover)
+            };
+            r.found && r.shown && r.was_live && answers
+        })
+    }
+
+    fn has_live_nodes(&self) -> bool {
+        self.readers.values().any(|r| r.is_node() && r.is_live())
+    }
+
+    /// How many Devices were there before the registry that is read now
+    /// took over, and are not in it: for a screen that says "Now reading
+    /// ..., N devices seen before are not in it", and offers to name a
+    /// registry instead. They are in the list for
+    /// [`Limits::lost_after`], not confirmed.
+    pub fn not_in_it(&self) -> usize {
+        let before: BTreeSet<Uuid> = self
+            .past
+            .iter()
+            .flat_map(|p| p.mirror.iter(Kind::Device).map(|(id, _)| id))
+            .collect();
+        let is_in = |id: &Uuid| {
+            self.shown()
+                .any(|r| r.mirror.get(Kind::Device, *id).is_some())
+        };
+        before.iter().filter(|id| !is_in(id)).count()
     }
 
     /// Whether a registry or a Node at this address is read and answers:
@@ -639,18 +718,21 @@ impl Sources {
         devices: &mut DevicesRead,
     ) -> Option<Seen<'a>> {
         // One a live source confirms before one that waits for its
-        // source; then the newest, and the first in their order. (Which
+        // source; a device's own word before a registry's; then the
+        // newest, and the first in their order. (Which
         // of two confirmed ones is shown is no choice between them: when
         // they differ in anything that counts, that is a conflict.)
         let best = copies.iter().max_by_key(|(r, e)| {
             let confirmed = r.mirror.is_current(kind, id);
-            (confirmed, e.version, Reverse(r.place))
+            (confirmed, r.is_node(), e.version, Reverse(r.place))
         });
         let Some((r, entry)) = best else {
-            let past = self.past.as_ref()?;
+            let had = self.past.iter().map(|p| &p.mirror);
+            let had = had.filter_map(|m| Some((m, m.get(kind, id)?)));
+            let (mirror, entry) = had.max_by_key(|(_, e)| e.version)?;
             return Some(Seen {
-                entry: past.mirror.get(kind, id)?,
-                source: past.mirror.source(),
+                entry,
+                source: mirror.source(),
                 confirmed: false,
                 conflict: None,
             });
@@ -665,6 +747,8 @@ impl Sources {
             let own = Said::read(&r.mirror, kind, entry, devices);
             conflict = current
                 .filter(|(other, _)| other.mirror.source() != r.mirror.source())
+                // (A registry beside Nodes is behind them, or new.)
+                .filter(|(other, _)| other.is_node() == r.is_node())
                 .find(|(other, e)| own.differs(&Said::read(&other.mirror, kind, e, devices)))
                 .map(|(other, _)| Conflict {
                     shown: r.mirror.source().addr,
@@ -685,12 +769,14 @@ impl Sources {
         let mut devices = DevicesRead::new();
         // (What the registry before had comes last, and is no copy beside
         // the others'.)
-        let read = self.shown().map(|r| (r, true));
-        let mut rest: Vec<_> = read
-            .chain(self.past.as_ref().map(|r| (r, false)))
-            .map(|(r, read)| (r, read, r.mirror.iter(kind).peekable()))
+        let past = self.past.iter().map(|p| (None, &p.mirror));
+        let mut rest: Vec<_> = self
+            .shown()
+            .map(|r| (Some(r), &r.mirror))
+            .chain(past)
+            .map(|(r, m)| (r, m.iter(kind).peekable()))
             .collect();
-        for (n, (_, _, it)) in rest.iter_mut().enumerate() {
+        for (n, (_, it)) in rest.iter_mut().enumerate() {
             if let Some((id, _)) = it.peek() {
                 heads.push(Reverse((*id, n)));
             }
@@ -703,9 +789,9 @@ impl Sources {
                     break;
                 }
                 heads.pop();
-                let (r, read, it) = &mut rest[n];
-                if let Some((_, e)) = it.next().filter(|_| *read) {
-                    copies.push((*r, e));
+                let (r, it) = &mut rest[n];
+                if let (Some((_, e)), Some(r)) = (it.next(), *r) {
+                    copies.push((r, e));
                 }
                 if let Some((after, _)) = it.peek() {
                     heads.push(Reverse((*after, n)));
@@ -715,15 +801,17 @@ impl Sources {
         })
     }
 
-    fn all_readers(&self) -> impl Iterator<Item = &Reader> {
-        self.readers.values().chain(self.past.as_ref())
+    /// All that is held: of the sources read, and of those before.
+    fn holding(&self) -> impl Iterator<Item = &Mirror> {
+        let past = self.past.iter().map(|p| &p.mirror);
+        self.readers.values().map(|r| &r.mirror).chain(past)
     }
 
     /// The memory all that is held takes ([`Mirror::memory`]), and how
     /// many copies of resources that is.
     pub fn held(&self) -> (usize, usize) {
-        self.all_readers().fold((0, 0), |(memory, count), r| {
-            (memory + r.mirror.memory(), count + r.mirror.len())
+        self.holding().fold((0, 0), |(memory, count), m| {
+            (memory + m.memory(), count + m.len())
         })
     }
 
@@ -760,8 +848,8 @@ impl Sources {
         // whether one of them held it before.
         let mut said: BTreeMap<(Kind, Uuid), (usize, bool)> = BTreeMap::new();
         let in_past = |kind, id| {
-            let past = self.past.as_ref();
-            past.is_some_and(|r| r.mirror.get(kind, id).is_some())
+            let mut past = self.past.iter();
+            past.any(|p| p.mirror.get(kind, id).is_some())
         };
         for ((kind, id), t) in std::mem::take(&mut self.touched) {
             let new = t.new_in_past && in_past(kind, id);
@@ -791,10 +879,12 @@ impl Sources {
         let changes = said
             .into_iter()
             .filter_map(|((kind, id), (saying, before))| {
+                let past = self.past.iter().map(|p| &p.mirror);
                 let holding = self
                     .shown()
-                    .chain(self.past.as_ref())
-                    .filter(|r| r.mirror.get(kind, id).is_some())
+                    .map(|r| &r.mirror)
+                    .chain(past)
+                    .filter(|m| m.get(kind, id).is_some())
                     .count();
                 // One that holds it and said nothing held it before.
                 let before = before || holding > saying;
@@ -904,6 +994,26 @@ impl Sources {
     /// Reads what is to be read, and nothing else.
     fn choose(&mut self, now: Duration) {
         self.chosen_at = now;
+        self.list();
+        // One that was found is in the list from when it is live; where
+        // Nodes answer, from when it has proved itself.
+        let nodes = self.has_live_nodes();
+        let prove_for = self.limits.prove_for;
+        let mut appear = Vec::new();
+        for (k, r) in &mut self.readers {
+            let steady = r.is_steady(now, prove_for);
+            if steady {
+                r.out_since = None;
+            }
+            if !r.shown && r.is_live() && (steady || !nodes) {
+                r.shown = true;
+                appear.push(*k);
+            }
+        }
+        for k in appear {
+            self.appears(k);
+        }
+        let answers = self.found_answers(now);
         let wanted = self.wanted(now);
         let key = |s: Source| (s.api == Api::Node, s.addr);
         let places: BTreeMap<_, usize> = wanted
@@ -920,15 +1030,20 @@ impl Sources {
             .map(|(k, _)| *k)
             .collect();
         for k in stopped {
-            // The one that was found and is replaced by the next: what it
-            // held is shown until that one has it. Of any other nothing
-            // stays.
-            let replaced = one_found && self.readers.get(&k).is_some_and(|r| r.found);
+            // What is replaced by a registry that was found (the one before
+            // it, or the Nodes) is shown until that one has it. Of any
+            // other nothing stays.
+            let replaced = one_found
+                && self
+                    .readers
+                    .get(&k)
+                    .is_some_and(|r| r.found || (answers && r.is_node()));
             self.stop(now, k, replaced);
         }
         if !one_found {
-            self.forget_past();
+            self.forget(|_| true);
         }
+        self.trim_past();
         let read: BTreeMap<_, u64> = self
             .readers
             .iter()
@@ -954,16 +1069,20 @@ impl Sources {
         for k in appear {
             self.appears(k);
         }
-        // The new one has been there long enough: what it does not have is
-        // gone.
-        let settled = self
+        // The one in their place has been there long enough: what it does
+        // not have is gone. What Nodes had goes in that time in any case:
+        // if they are read again, they are there themselves.
+        let lost_after = self.limits.lost_after;
+        let live_since = self
             .readers
             .values()
-            .filter(|r| r.found)
-            .any(|r| r.is_live() && now >= r.live_since + self.limits.lost_after);
-        if settled {
-            self.forget_past();
-        }
+            .filter(|r| r.found && r.shown && r.is_live())
+            .map(|r| r.live_since)
+            .max();
+        self.forget(|p| {
+            let settled = live_since.is_some_and(|at| now >= at.max(p.since) + lost_after);
+            settled || (p.mirror.source().api == Api::Node && now >= p.since + lost_after)
+        });
         self.share();
     }
 
@@ -984,8 +1103,9 @@ impl Sources {
         let reader = Reader {
             mirror,
             place: 0,
-            out_since: Some(now),
+            live: false,
             live_since: now,
+            out_since: Some(now),
             was_live: false,
             found: false,
             shown: false,
@@ -1032,25 +1152,59 @@ impl Sources {
             }
         }
         if keep {
-            self.given_up.insert(r.mirror.source().addr, now);
+            if !r.is_node() {
+                self.given_up.insert(r.mirror.source().addr, now);
+            }
             if !r.was_live {
                 // It never had a whole list: what was there before it
                 // stays.
                 return;
             }
-            self.forget_past();
-            r.mirror
-                .cut(self.config.max_bytes / 2, self.config.max_resources / 2);
-            self.past = Some(r);
+            // (What the same source had longer ago is no more than this.)
+            let source = r.mirror.source();
+            self.forget(|p| p.mirror.source() == source);
+            self.past.push(Past {
+                mirror: r.mirror,
+                since: now,
+            });
         }
     }
 
-    fn forget_past(&mut self) {
-        if let Some(past) = self.past.take() {
-            for (kind, id) in Self::ids(&past.mirror, self.config.max_events) {
-                self.touch(kind, id, |t| t.told |= !t.new_in_past);
-            }
+    /// Lets go of what sources before held.
+    fn forget(&mut self, which: impl Fn(&Past) -> bool) {
+        let (gone, stays) = std::mem::take(&mut self.past).into_iter().partition(&which);
+        self.past = stays;
+        let gone: Vec<Past> = gone;
+        for p in gone {
+            self.touch_past(&p.mirror);
         }
+    }
+
+    /// What is held of a source before may be gone.
+    fn touch_past(&mut self, mirror: &Mirror) {
+        for (kind, id) in Self::ids(mirror, self.config.max_events) {
+            self.touch(kind, id, |t| t.told |= !t.new_in_past);
+        }
+    }
+
+    /// No more than half of what may be held is of sources before.
+    fn trim_past(&mut self) {
+        let over = |past: &[Past], bytes: usize, count: usize| {
+            let sum = past.iter().map(|p| (p.mirror.memory(), p.mirror.len()));
+            let (b, c) = sum.fold((0, 0), |(b, c), (x, y)| (b + x, c + y));
+            b > bytes || c > count
+        };
+        let (bytes, count) = (self.config.max_bytes / 2, self.config.max_resources / 2);
+        if !over(&self.past, bytes, count) {
+            return;
+        }
+        let n = self.past.len();
+        let mut past = std::mem::take(&mut self.past);
+        for p in &mut past {
+            self.touch_past(&p.mirror);
+            p.mirror.cut(bytes / n, count / n);
+        }
+        self.past = past;
     }
 
     /// What a source holds is in the list from now on.
@@ -1090,8 +1244,7 @@ impl Sources {
     /// registry before still holds. A registry with Nodes read beside it
     /// takes nothing from them: it has what they leave.
     fn share(&mut self) {
-        let is_node = |r: &Reader| r.mirror.source().api == Api::Node;
-        let nodes_read = self.readers.values().filter(|r| is_node(r));
+        let nodes_read = self.readers.values().filter(|r| r.is_node());
         let (read, theirs, their_count) = nodes_read.fold((0, 0, 0), |(n, bytes, count), r| {
             (n + 1, bytes + r.mirror.memory(), count + r.mirror.len())
         });
@@ -1101,8 +1254,9 @@ impl Sources {
         }
         let past = self
             .past
-            .as_ref()
-            .map_or((0, 0), |r| (r.mirror.memory(), r.mirror.len()));
+            .iter()
+            .map(|p| (p.mirror.memory(), p.mirror.len()));
+        let past = past.fold((0, 0), |(bytes, count), (b, c)| (bytes + b, count + c));
         let bytes = self.config.max_bytes.saturating_sub(past.0) / n;
         let resources = self.config.max_resources.saturating_sub(past.1) / n;
         let pinned = self.config.pinned_bytes / n;
@@ -1148,19 +1302,16 @@ impl Sources {
             return self.share();
         };
         let live = r.is_live();
-        let turned = live == r.out_since.is_some();
-        let first = live && !r.shown;
-        if turned {
-            r.out_since = (!live).then_some(now);
+        if live != r.live {
+            r.live = live;
             if live {
                 r.live_since = now;
+            } else {
+                r.out_since.get_or_insert(now);
             }
             r.was_live |= live;
             let found = r.found;
-            if first {
-                r.shown = true;
-                self.appears(key);
-            } else if r.shown {
+            if r.shown {
                 // All it holds may be taken no more, or again.
                 for (kind, id) in Self::ids(&r.mirror, self.config.max_events) {
                     self.touch(kind, id, |_| ());
@@ -1179,25 +1330,25 @@ impl Sources {
     /// one that was found has been out for long enough, and when what the
     /// one before it held is to go.
     fn review_at(&self) -> Option<Duration> {
-        let out = self
-            .readers
-            .values()
-            .filter(|r| r.mirror.source().api == Api::Query)
-            .filter_map(|r| {
-                let tried = r.out_since? + self.limits.try_for;
-                let out = r.out_since? + self.limits.failover;
-                Some(if r.was_live || tried <= self.chosen_at {
-                    out
-                } else {
-                    tried
-                })
-            });
-        let settled = self
-            .readers
-            .values()
-            .filter(|r| self.past.is_some() && r.is_live())
-            .map(|r| r.live_since + self.limits.lost_after);
-        out.chain(settled).filter(|at| *at > self.chosen_at).min()
+        let limits = &self.limits;
+        let of_registries = self.readers.values().filter(|r| !r.is_node());
+        let turns = of_registries.filter_map(|r| {
+            let out = r.out_since?;
+            if r.is_live() {
+                return Some(r.live_since + limits.prove_for);
+            }
+            let tried = out + limits.try_for;
+            let first = !r.was_live && tried > self.chosen_at;
+            Some(if first { tried } else { out + limits.failover })
+        });
+        let live = self.readers.values().filter(|r| r.found && r.is_live());
+        let live_since = live.map(|r| r.live_since).max();
+        let settled = self.past.iter().filter_map(|p| {
+            let node = p.mirror.source().api == Api::Node;
+            let from = live_since.map(|at| at.max(p.since));
+            Some(from.or(node.then_some(p.since))? + limits.lost_after)
+        });
+        turns.chain(settled).filter(|at| *at > self.chosen_at).min()
     }
 
     /// The next thing to do at `now`, if any, as [`Mirror::poll`]. Call

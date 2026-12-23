@@ -231,3 +231,49 @@ async fn a_registry_that_answers_outlives_its_announcement() {
     wait("gone", || read(&r).is_empty());
     drop(look);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn dead_registries_there_first_do_not_keep_the_right_one_out() {
+    // The review of 2673714. A test of the rules alone had handed the list
+    // over again and again; `Look` does so only when it has changed, and
+    // with sixteen dead ones there first the right one was never tried.
+    if !enabled() {
+        return;
+    }
+    let theirs = [
+        driver(11, "one-test.local"),
+        driver(11, "two-test.local"),
+        driver(11, "three-test.local"),
+    ];
+    let ours = driver(11, "look-test.local");
+    let mut limits = Limits::default();
+    limits.try_for = Duration::from_millis(200);
+    let r = Reader::start(Arc::new(Nobody), Config::default(), limits, 1);
+    let look = Look::start(&ours, r.clone(), all()).unwrap();
+    let dead: Vec<Registration> = (0..16)
+        .map(|n| {
+            let name = format!("Dead {n}");
+            announce(&theirs[n % 2], QUERY_TYPE, &name, 49160 + n as u16, &GOOD)
+        })
+        .collect();
+    let listed = || r.with(|s| s.registries().count());
+    wait("sixteen are listed", || listed() == 16);
+    // They are tried in turn.
+    let mut tried = std::collections::BTreeSet::new();
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_secs(6) {
+        tried.extend(r.with(|s| s.trying()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("{} of 16 tried in 6 s", tried.len());
+    let _good = announce(&theirs[2], QUERY_TYPE, "Hall A", 49190, &GOOD);
+    wait("the right one is known", || {
+        look.label(at(49190)).as_deref() == Some("Hall A")
+    });
+    let from = Instant::now();
+    wait("and tried", || r.with(|s| s.trying()) == Some(at(49190)));
+    assert!(from.elapsed() < Duration::from_secs(10));
+    assert_eq!(r.with(|s| s.not_listed().0), 1);
+    drop(dead);
+}
