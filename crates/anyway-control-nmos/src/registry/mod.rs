@@ -85,9 +85,10 @@ pub struct Config {
     pub max_resource_bytes: usize,
     /// The most memory the resources held may take ([`Registry::held_bytes`]);
     /// a registration past it is refused (503). Ordinary resources take
-    /// about eight times their JSON text, a hostile one a hundred times.
+    /// 5 to 14 times their JSON text, a hostile one a hundred times.
     pub max_held_bytes: usize,
-    /// The most memory one resource may take; a larger one is refused (413).
+    /// The most memory one resource may take, 4 MiB by default (9 with
+    /// serde_json's `preserve_order`); a larger one is refused (413).
     pub max_resource_held_bytes: usize,
     /// The most bytes of changes that may wait in one subscription for
     /// its next Grain. Past it the subscription's connections are closed.
@@ -122,7 +123,8 @@ impl Config {
             // A Device that lists 1,700 Senders is about 70 KiB.
             max_resource_bytes: 256 * 1024,
             max_held_bytes: 512 * 1024 * 1024,
-            max_resource_held_bytes: 1024 * 1024,
+            // A Receiver of 250 kB with Constraint Sets takes 3.5 MB.
+            max_resource_held_bytes: json_memory::MAX_RESOURCE_MEMORY,
             max_pending_bytes: 1024 * 1024,
             max_subscription_params: 16,
             max_removed_per_poll: 4096,

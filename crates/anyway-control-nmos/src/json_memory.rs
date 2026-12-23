@@ -24,6 +24,10 @@ const PRESERVES_ORDER: bool = VALUE > 32;
 /// bulk elements are within it.
 pub(crate) const MAX_BODY_MEMORY: usize = 256 * 1024 * VALUE;
 
+/// The default of the memory one resource of the registry may take.
+#[cfg(feature = "registry")]
+pub(crate) const MAX_RESOURCE_MEMORY: usize = 128 * 1024 * VALUE;
+
 /// The first node of a map, and for each entry after the first, its share
 /// of the nodes that follow; or of the list, the one it grew out of, and
 /// the table.

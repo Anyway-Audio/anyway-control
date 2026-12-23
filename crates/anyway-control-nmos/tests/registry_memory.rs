@@ -139,7 +139,7 @@ fn what_is_held_is_what_is_counted() {
         println!("{what}, {} bytes: {status}, {peak} at most", text.len());
         assert!(matches!(status, 201 | 413), "{what}: {status}");
         // The body, and a copy of the resource with what checking it takes.
-        assert!(peak <= BODY + 4 * MIB, "{what}: {peak}");
+        assert!(peak <= 2 * BODY, "{what}: {peak}");
         assert!(r.held_bytes() <= r.config().max_resource_held_bytes);
         assert!(status == 201 || r.held_bytes() == 0, "{what}: kept");
 
@@ -159,7 +159,7 @@ fn what_is_held_is_what_is_counted() {
         // The most of it that one resource may have, again and again until
         // the registry is full.
         let mut config = Config::new(Uuid::new_v4([0x77; 16]));
-        config.max_held_bytes = 6 * MIB;
+        config.max_held_bytes = 9 * BODY / 4;
         let mut r = Registry::new(config).unwrap();
         // The tables' first places, and what the first check makes for good.
         assert_eq!(post(&mut r, &node(999, "0")), 201);
@@ -182,7 +182,7 @@ fn what_is_held_is_what_is_counted() {
         });
         truthful(what, &r, first, live);
         assert!(n >= 3, "{what}: {n}");
-        assert!(r.held_bytes() <= 6 * MIB, "{what}: {}", r.held_bytes());
+        assert!(r.held_bytes() <= 9 * BODY / 4, "{what}: {}", r.held_bytes());
         // An update is counted by its difference, a removal gives it back.
         assert_eq!(post(&mut r, &node(0, "0")), 200);
         let less = r.held_bytes();
@@ -242,6 +242,27 @@ fn ordinary() {
         held as f64 / text as f64
     );
     assert!(held < 2 * live, "{held} counted for {live}");
+
+    // A Receiver with as many Constraint Sets (BCP-004-01) as 250 kB hold.
+    let mut receiver = serde_json::to_value(&e.receivers[0]).unwrap();
+    let set = json!({
+        "urn:x-nmos:cap:meta:label": "48 kHz, 24 bit",
+        "urn:x-nmos:cap:meta:preference": 0,
+        "urn:x-nmos:cap:meta:enabled": true,
+        "urn:x-nmos:cap:format:media_type": {"enum": ["audio/L24"]},
+        "urn:x-nmos:cap:format:channel_count": {"minimum": 1, "maximum": 8},
+        "urn:x-nmos:cap:format:sample_rate": {"enum": [{"numerator": 48000}]},
+        "urn:x-nmos:cap:format:sample_depth": {"enum": [24]},
+        "urn:x-nmos:cap:transport:packet_time": {"enum": [0.125, 1]},
+        "urn:x-nmos:cap:transport:max_packet_time": {"maximum": 1},
+    });
+    let sets = 250_000 / (set.to_string().len() + 1);
+    receiver["caps"]["constraint_sets"] = Value::Array(vec![set; sets]);
+    let (text, held) = (r.bytes(), r.held_bytes());
+    add(&mut r, "receiver", &receiver);
+    let (text, held) = (r.bytes() - text, r.held_bytes() - held);
+    println!("a Receiver of {text} bytes, {sets} sets: {held} counted");
+    assert!(text > 245_000, "{text}");
 
     // A connection's first Grain takes its text and the resources' own.
     let ask = json!({"max_update_rate_ms": 100, "persist": false, "resource_path": "/senders", "params": {}});

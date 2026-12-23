@@ -134,7 +134,7 @@ Bounds, all fixed at start, so that nothing grows without limit:
 | resources | 65,536 | 503 |
 | bytes of all resources (as JSON text) | 64 MiB | 503 |
 | memory of all resources (their values, keys, strings and places) | 512 MiB | 503 |
-| memory of one resource | 1 MiB | 413 |
+| memory of one resource | 4 MiB | 413 |
 | memory a request body takes once read, estimated before it is | 8 MiB (also IS-05 `PATCH` and bulk) | 413 |
 | bytes of one resource | 256 KiB (a Device that lists 1,700 Senders is about 70 KiB) | 413 |
 | text of a schema error in an answer | 2,048 bytes | cut |
@@ -159,9 +159,12 @@ that never read keep the others out until their writes are given up (5 s).
 Accepted for now: the peer filter decides who may connect at all.
 
 Memory: JSON grows once it is read, and how much depends on what it is.
-Ordinary Senders are counted at 7.3 times their text, and a store of 64 MiB
-took 563 MB of RAM when the reviewer measured it (2026-12-22); `{"":0}`
-takes about 100 times. So what is held is counted beside the text
+Ordinary resources are counted at 4.9 times their text (a Device) to 12.6
+(a Receiver with BCP-004-01 Constraint Sets; 14 when it is nearly all sets),
+Senders at 7.3; `{"":0}` takes about 100 times. Above about 8 times, the
+512 MiB of memory are reached before the 64 MiB of text. Measured in review:
+1,500 Nodes with 51,000 resources in all are counted at 364 MB, take 325 MB,
+and none is refused. So what is held is counted beside the text
 (`Registry::held_bytes`, an estimate from above for a 64-bit machine that
 `tests/registry_memory.rs` holds against an allocator that counts), and a
 body is weighed before it is read. What waits in a subscription is kept as

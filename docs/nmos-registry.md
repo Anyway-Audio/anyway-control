@@ -49,8 +49,10 @@ sent first.
   again when their heartbeat is answered 404.
 - At most 65,536 resources and 64 MiB of them (as JSON text), 256 KiB each
   (a larger registration is answered 413). In memory at most 512 MiB for
-  all and 1 MiB for one, counted as they are held: ordinary resources take
-  about seven times their text.
+  all and 4 MiB for one, counted as they are held: ordinary resources take
+  5 (a Device) to 13 times their text (a Receiver with Constraint Sets), so
+  above about 8 times this limit comes before the one on the text. 1,500
+  Nodes with 51,000 resources in all took 325 MB when measured in review.
 - At most 256 subscriptions, of 16 query parameters each. An attribute
   path in a query (`a.b.c`, also inside RQL) may be 256 bytes and 16 parts,
   and the value it is compared with 2,048 bytes (400 beyond).
