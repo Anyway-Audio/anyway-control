@@ -11,6 +11,7 @@ fn good() -> Observation {
     Observation {
         active: true,
         activation: 1,
+        alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
         synchronization: Reading::Healthy,
@@ -25,6 +26,7 @@ fn idle() -> Observation {
     Observation {
         active: false,
         activation: 0,
+        alive: 0,
         ..good()
     }
 }
@@ -53,7 +55,8 @@ fn settled() -> Monitor {
     let mut m = Monitor::new();
     m.observe(&idle(), s(0));
     m.observe(&good(), s(1_000));
-    m.observe(&good(), s(10_000));
+    // Packets came: `alive` moved.
+    m.observe(&Observation { alive: 1, ..good() }, s(10_000));
     assert_eq!(shown(&m), [1, 1, 1, 1, 1]);
     m
 }
@@ -102,9 +105,19 @@ fn an_activation_is_healthy_at_once_and_bad_news_waits_for_the_delay() {
     assert_eq!(m.property(4, 5), Some(json!("no packets")));
     assert_eq!(m.property(3, 2), Some(json!("Connection: no packets")));
     assert_eq!(transitions(&m), [0, 1, 0, 0]);
-    // Activated again with the same parameters: the same again.
+    // Changed while no packet has come: judged at once, though the
+    // counters and messages start again.
     let again = Observation { activation: 2, ..o };
     m.observe(&again, s(5_000));
+    assert_eq!(shown(&m), [3, 1, 3, 1, 1]);
+    // Packets came, and it is changed again: healthy, as an activation is.
+    let again = Observation { alive: 1, ..again };
+    m.observe(&again, s(5_250));
+    let again = Observation {
+        activation: 3,
+        ..again
+    };
+    m.observe(&again, s(5_500));
     assert_eq!(shown(&m), [1, 1, 1, 1, 1]);
     assert_eq!(transitions(&m), [0; 4]);
     assert_eq!(m.property(4, 5), Some(json!(null)));
@@ -364,4 +377,160 @@ fn whatever_is_read_the_rules_hold() {
             assert_eq!(m.overall, after.code().max(1));
         }
     }
+}
+
+/// What a dead stream reads, alone or with other trouble.
+fn dead(activation: u64) -> Observation {
+    Observation {
+        activation,
+        connection: bad("no packets"),
+        stream: Reading::NotMeasured("no packets to look at".into()),
+        ..good()
+    }
+}
+
+#[test]
+fn an_activation_that_changes_nothing_gives_nothing() {
+    let mut m = Monitor::new();
+    m.observe(&idle(), s(0));
+    // Made again every 250 ms, by its number the same one.
+    for t in (1_000..4_000).step_by(250) {
+        m.observe(&dead(1), s(t));
+        assert_eq!(shown(&m)[0], 1, "{t}");
+    }
+    for t in (4_000..600_000).step_by(250) {
+        m.observe(&dead(1), s(t));
+        assert_eq!(shown(&m)[0], 3, "{t}");
+    }
+    assert_eq!(transitions(&m)[1], 1);
+}
+
+#[test]
+fn changing_a_dead_stream_again_and_again_does_not_hide_it() {
+    for (delay, every) in [(3, 2_900), (3, 250), (10, 9_900), (0, 250)] {
+        let mut m = Monitor::new();
+        m.set_delay(delay);
+        m.observe(&idle(), s(0));
+        let grace_ends = 1_000 + u64::from(delay) * 1_000;
+        for t in (1_000..600_000).step_by(50) {
+            m.observe(&dead(1 + (t - 1_000) / every), s(t));
+            assert_eq!(shown(&m)[0] == 3, t >= grace_ends, "{delay} {every} {t}");
+        }
+    }
+}
+
+#[test]
+fn turned_off_for_a_moment_is_not_a_new_start() {
+    let off = Observation {
+        active: false,
+        ..dead(1)
+    };
+    let mut m = Monitor::new();
+    m.observe(&off, s(0));
+    m.observe(&dead(1), s(1_000));
+    m.observe(&dead(1), s(5_000));
+    assert_eq!(shown(&m)[0], 3);
+    m.observe(&off, s(6_000));
+    assert_eq!(shown(&m)[0], 0);
+    m.observe(&dead(2), s(6_500));
+    assert_eq!(shown(&m)[0], 3, "off for half a second");
+    // Off for a second, which everybody saw: a new start.
+    m.observe(&off, s(7_000));
+    m.observe(&dead(2), s(8_000));
+    assert_eq!(shown(&m)[0], 1);
+    m.observe(&dead(2), s(11_000));
+    assert_eq!(shown(&m)[0], 3);
+}
+
+#[test]
+fn what_is_not_said_again_is_not_known_after_two_seconds() {
+    let mut m = settled();
+    m.observe(&good(), s(20_000));
+    assert!(!m.expire(s(22_000)));
+    assert_eq!(shown(&m), [1, 1, 1, 1, 1]);
+    assert!(m.expire(s(22_001)));
+    assert_eq!(shown(&m), [2, 2, 2, 2, 2]);
+    let said = m.property(3, 2).unwrap().to_string();
+    assert!(
+        said.contains("Not measured: the device has stopped"),
+        "{said}"
+    );
+    // An inactive one stays inactive, and says it of the device's own.
+    let mut m = Monitor::new();
+    m.observe(&idle(), s(0));
+    m.expire(s(3_000));
+    assert_eq!(shown(&m), [0, 2, 0, 2, 0]);
+    // Heard from again: healthy after the delay, as any recovery.
+    let mut m = settled();
+    m.observe(&good(), s(20_000));
+    m.expire(s(23_000));
+    m.observe(&good(), s(24_000));
+    assert_eq!(shown(&m)[0], 2);
+    m.observe(&good(), s(27_000));
+    assert_eq!(shown(&m)[0], 1);
+}
+
+/// With no packet for longer than one delay and the grace, nothing a peer
+/// does makes a monitor say healthy: activations that change something or
+/// nothing, resets, other delays, turning it off for a moment, in any order
+/// and at any pace.
+#[test]
+fn nothing_a_peer_does_makes_a_dead_stream_healthy() {
+    // The two longest delays there are, whatever was set.
+    let settled_by = 2 * 1_000 * u64::from(MAX_DELAY);
+    let mut looked = 0;
+    for seed in 1..=400u64 {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut roll = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let mut m = Monitor::new();
+        let (mut now, mut activation, mut off) = (0, 1, false);
+        // Alive for a while first, half of the time.
+        if roll(2) == 0 {
+            m.observe(&good(), s(0));
+            for i in 1..40 {
+                now = i * 250;
+                let o = Observation { alive: i, ..good() };
+                m.observe(&o, s(now));
+            }
+        }
+        let alive = 1_000;
+        // The last packet, and what follows it.
+        let died = now;
+        for _ in 0..400 {
+            // Off for less than a second: the next step ends it.
+            now += roll(900);
+            let was_off = std::mem::take(&mut off);
+            match roll(8) {
+                0 | 1 => activation += 1,
+                2 => m.reset(),
+                3 => m.set_delay(roll(u64::from(MAX_DELAY) + 5) as u32),
+                4 => m.set_auto_reset(roll(2) == 0),
+                5 => off = !was_off,
+                6 => {
+                    m.expire(s(now));
+                }
+                _ => {}
+            }
+            let mut o = Observation {
+                active: !off,
+                alive,
+                ..dead(activation)
+            };
+            if roll(3) == 0 {
+                o.connection = Reading::NotMeasured("?".into());
+            }
+            m.observe(&o, s(now));
+            if now > died + settled_by {
+                looked += 1;
+                assert_ne!(shown(&m)[0], 1, "seed {seed} at {now}");
+                assert_ne!(shown(&m)[2], 1, "seed {seed} at {now}");
+            }
+        }
+    }
+    assert!(looked > 50_000, "{looked}");
 }

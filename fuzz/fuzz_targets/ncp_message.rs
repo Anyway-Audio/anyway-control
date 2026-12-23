@@ -54,6 +54,7 @@ fuzz_target!(|data: &[u8]| {
     let seen = Observation {
         active: true,
         activation: 1,
+        alive: 0,
         link: Reading::Healthy,
         connection: Reading::Unhealthy("no packets".into()),
         synchronization: Reading::NotUsed,

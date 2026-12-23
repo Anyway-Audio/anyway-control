@@ -6,13 +6,14 @@
 //! the sessions that read them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use super::catalogue::{object, Catalogue};
 use super::message::{parse, Call, ElementId, Incoming};
-use super::monitor::{Monitor, Observation, DEFAULT_DELAY, MAX_DELAY};
+use super::monitor::{Monitor, Observation, DEFAULT_DELAY, MAX_AGE, MAX_DELAY};
 use super::{Access, Status, MS_05_02_VERSION};
 use crate::id::Uuid;
 
@@ -40,6 +41,9 @@ pub const MAX_LABEL_BYTES: usize = 255;
 /// answered `BufferOverflow` and is not carried out, so that a small
 /// message cannot ask for a very large answer.
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// The most notes kept until they are taken.
+const MAX_NOTES: usize = 8;
 
 /// What the device manager says. Nothing here changes while the program
 /// runs.
@@ -86,6 +90,12 @@ pub trait Host {
     /// `root`), so that it is there after a restart, before the change is
     /// shown. `Err` refuses it with the reason.
     fn keep_label(&mut self, path: &[String], label: Option<&str>) -> Result<(), String>;
+
+    /// A controller at `peer` changed something of a monitor
+    /// ([`Device::take_notes`]): for the program's own record, since a
+    /// reset takes a fault's message from every controller. Ignored unless
+    /// the program does something with it.
+    fn note(&mut self, _peer: IpAddr, _what: &str) {}
 }
 
 /// A host that keeps no labels: each is refused.
@@ -119,12 +129,15 @@ pub struct Device {
     name: String,
     /// `operationalState`: the generic state and the details.
     state: (u8, Option<String>),
+    state_told: Option<Duration>,
     monitors: BTreeMap<u32, Watched>,
     next_oid: u32,
     labels: BTreeMap<u32, String>,
     sessions: BTreeMap<SessionId, BTreeSet<u32>>,
     next_session: u64,
     outgoing: Vec<(SessionId, String)>,
+    /// What controllers changed, in words, for the program's own record.
+    notes: Vec<String>,
     /// The notifications made since they were last given out.
     changes: Vec<(u32, ElementId, Value)>,
 }
@@ -143,6 +156,8 @@ impl Device {
             config,
             name: name.into(),
             state: (0, None),
+            state_told: None,
+            notes: Vec::new(),
             monitors: BTreeMap::new(),
             next_oid: FIRST_MONITOR,
             labels: BTreeMap::new(),
@@ -165,8 +180,14 @@ impl Device {
 
     /// `operationalState`: `healthy` is `NormalOperation`, not healthy
     /// `InternalError`, none `Unknown` (the state before this is first
-    /// called); and the details.
-    pub fn set_state(&mut self, healthy: Option<bool>, details: Option<String>) {
+    /// called, and once it was not called for [`MAX_AGE`]); and the
+    /// details. `now` is monotonic.
+    pub fn set_state(&mut self, healthy: Option<bool>, details: Option<String>, now: Duration) {
+        self.state_told = Some(now);
+        self.show_state(healthy, details);
+    }
+
+    fn show_state(&mut self, healthy: Option<bool>, details: Option<String>) {
         let state = (healthy.map_or(0, |h| if h { 1 } else { 5 }), details);
         if self.state != state {
             self.state = state;
@@ -237,6 +258,43 @@ impl Device {
         };
         self.change_monitor(oid, |m| m.observe(observation, now));
         true
+    }
+
+    /// Lets go of what was told longer ago than [`MAX_AGE`] at `now`: it
+    /// is not known any more. To be called about twice a second by
+    /// something other than what tells it, so that a program that has
+    /// stopped looking is not shown as it once was.
+    pub fn expire(&mut self, now: Duration) {
+        let oids: Vec<u32> = self.monitors.keys().copied().collect();
+        for oid in oids {
+            self.change_monitor(oid, |m| {
+                m.expire(now);
+            });
+        }
+        if self
+            .state_told
+            .is_some_and(|t| now.saturating_sub(t) > MAX_AGE)
+        {
+            self.show_state(None, Some("the device has stopped saying".into()));
+        }
+    }
+
+    /// What controllers changed since the last call: a setting of a
+    /// monitor, or a reset that took a count or a message away.
+    pub fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
+    }
+
+    fn note(&mut self, oid: u32, what: &str) {
+        if self.notes.len() < MAX_NOTES {
+            let label = self
+                .monitors
+                .get(&oid)
+                .map(|w| w.what.label.clone())
+                .unwrap_or_default();
+            self.notes
+                .push(format!("the status monitor of {label}: {what}"));
+        }
     }
 
     /// Gives a kept user label back at start, by the object's role path.
@@ -637,6 +695,13 @@ impl Device {
         let reset = if receiver { 3 } else { 2 };
         if index == reset {
             may(access, Access::Operate)?;
+            if let Some(m) = self.monitors.get(&oid).map(|w| &w.monitor) {
+                if m.has_history() {
+                    let said = m.property(3, 2).and_then(|v| v.as_str().map(String::from));
+                    let said = said.map_or(String::new(), |s| format!(" (it said: {s})"));
+                    self.note(oid, &format!("counters and messages reset{said}"));
+                }
+            }
             self.change_monitor(oid, Monitor::reset);
             return Ok(None);
         }
@@ -809,6 +874,9 @@ impl Device {
                         format!("{name} must be a whole number of seconds from 0 to {MAX_DELAY}"),
                     );
                 };
+                if self.value(oid, DELAY) != json!(seconds) {
+                    self.note(oid, &format!("reporting delay set to {seconds} s"));
+                }
                 self.change_monitor(oid, |m| m.set_delay(seconds));
                 Ok(())
             }
@@ -817,6 +885,9 @@ impl Device {
                 let Some(on) = value.as_bool() else {
                     return refuse(Status::ParameterError, format!("{name} must be a boolean"));
                 };
+                if self.value(oid, AUTO_RESET) != json!(on) {
+                    self.note(oid, &format!("automatic reset set to {on}"));
+                }
                 self.change_monitor(oid, |m| m.set_auto_reset(on));
                 Ok(())
             }

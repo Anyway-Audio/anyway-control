@@ -159,6 +159,7 @@ async fn a_status_that_moves_is_told_and_an_error_keeps_the_socket() {
     let o = Observation {
         active: true,
         activation: 1,
+        alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
         synchronization: Reading::NotUsed,
@@ -230,4 +231,119 @@ async fn a_peer_that_has_gone_is_found_by_the_ping() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("still held");
+}
+
+/// Waits until the server holds this many sessions.
+async fn until_sessions(ncp: &Ncp, n: usize) {
+    for _ in 0..500 {
+        if ncp.sessions() == n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{} sessions, not {n}", ncp.sessions());
+}
+
+/// An answer queued for each ping took 1.79 GB in 25 s, outside every
+/// count: the connection must end once it takes no bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_pings_and_never_reads_is_closed() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut raw = socket.connect(at).await.unwrap();
+    raw.write_all(format!("GET {PATH} HTTP/1.1\r\n{}\r\n", local("")).as_bytes())
+        .await
+        .unwrap();
+    // A ping of 125 bytes, its mask zero (RFC 6455 section 5.2).
+    let mut ping = vec![0x89, 0x80 | 125, 0, 0, 0, 0];
+    ping.extend([b'p'; 125]);
+    let pings = ping.repeat(512);
+    let flood = async { while raw.write_all(&pings).await.is_ok() {} };
+    assert!(
+        tokio::time::timeout(Duration::from_secs(25), flood)
+            .await
+            .is_ok(),
+        "still open"
+    );
+    until_sessions(&ncp, 0).await;
+}
+
+#[tokio::test]
+async fn a_program_that_stops_ends_its_sessions_and_takes_no_more() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let mut ws = open(at, "").await;
+    assert_eq!(ncp.sessions(), 1);
+    ncp.close();
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(m)) = ws.next().await {
+            assert!(!m.is_text(), "{m}");
+        }
+    });
+    ended.await.expect("closed");
+    until_sessions(&ncp, 0).await;
+    assert_eq!(ask(at, PATH, &local("")).await.0, 503);
+}
+
+#[tokio::test]
+async fn a_program_that_stops_telling_is_not_shown_as_it_was() {
+    let (at, ncp) = start(Options::default(), Access::Read).await;
+    let mut ws = open(at, "").await;
+    let o = Observation {
+        active: false,
+        activation: 1,
+        alive: 0,
+        link: Reading::Healthy,
+        connection: Reading::Healthy,
+        synchronization: Reading::NotUsed,
+        source: None,
+        stream: Reading::Healthy,
+        lost: vec![],
+        late: vec![],
+    };
+    ncp.with_device(|d, now| d.observe(Direction::Receiver, receiver(), &o, now));
+    say(
+        &mut ws,
+        json!({"messageType": 3, "subscriptions": [MONITOR]}),
+    )
+    .await;
+    // Nothing more is told, and nothing is asked: it is told by itself.
+    let n = next(&mut ws).await;
+    let link = &n["notifications"][0]["eventData"];
+    assert_eq!(link["propertyId"], json!({"level": 4, "index": 1}));
+    assert_eq!(link["value"], 2);
+}
+
+/// Several addresses that hold every place do not keep another out.
+#[cfg(target_os = "linux")] // the whole of 127.0.0.0/8 is there
+#[tokio::test]
+async fn an_address_with_no_session_gets_the_place_of_the_one_with_most() {
+    let mut options = Options::default();
+    options.max_sessions = 6;
+    options.max_per_peer = 3;
+    let (at, ncp) = start(options, Access::Read).await;
+    let from = |last: u8| async move {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, last], 0).into()).unwrap();
+        let mut s = socket.connect(at).await.unwrap();
+        s.write_all(format!("GET {PATH} HTTP/1.1\r\n{}\r\n", local("")).as_bytes())
+            .await
+            .unwrap();
+        let mut head = [0u8; 12];
+        s.read_exact(&mut head).await.unwrap();
+        (String::from_utf8_lossy(&head[9..]).into_owned(), s)
+    };
+    let mut held = Vec::new();
+    for last in [11, 11, 11, 12, 12, 12] {
+        let (status, s) = from(last).await;
+        assert_eq!(status, "101");
+        held.push(s);
+    }
+    until_sessions(&ncp, 6).await;
+    // A new address is let in; one that has its share is not.
+    let (status, _third) = from(13).await;
+    assert_eq!(status, "101");
+    until_sessions(&ncp, 6).await;
+    assert_eq!(from(11).await.0, "503");
+    assert_eq!(from(12).await.0, "503");
 }

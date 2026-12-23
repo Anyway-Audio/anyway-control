@@ -41,7 +41,7 @@ Read as text, models and schemas; no implementation's source was read.
   publishes no file. There is no class of our own.
 - A monitor's touchpoint is its Receiver or Sender.
 - `statusReportingDelay` publishes its bounds as a runtime constraint: 0 to
-  60 s in steps of 1, 3 by default.
+  10 s in steps of 1, 3 by default.
 
 ## What can be changed, and by whom
 
@@ -62,6 +62,12 @@ default), to operate, to administer.
 - The three monitor settings change how a status is reported, never the
   audio. They are shared by all controllers and last until the program
   ends.
+- The longest delay is 10 s for everybody: BCP-008 lets a device publish the
+  values it takes ("Receiver status reporting delay"; 3 s must be among
+  them), and has one set of limits for a monitor, not one for each peer.
+- A reset takes a fault's message from every controller. The program is told
+  who made one and what the message was, for its own record (`Host::note`,
+  at most one line in 10 s for a session).
 - A label is kept by the program before it is shown or answered.
 - A browser page whose origin may only read gets read, whoever its peer is.
   An origin that is not allowed is refused at the handshake (403).
@@ -74,10 +80,25 @@ domains: healthy, partially healthy (why), unhealthy (why), **not measured
 
 - Worse is shown at once. Better is shown once it has held for
   `statusReportingDelay`, at the best level that has held that long.
-- At an activation (an IS-05 activation, also of the same parameters, or a
-  change made elsewhere) the connection and the stream read `Healthy`, and
-  no status gets worse until the delay is over. The counters and messages
-  are reset unless `autoResetCountersAndMessages` is off.
+- When it is turned on, the connection and the stream read `Healthy`, and
+  no status gets worse until the delay is over (the grace). The counters and
+  messages are reset unless `autoResetCountersAndMessages` is off.
+- **A dead stream cannot be kept healthy by activating it.** An activation
+  that changes nothing gives no grace and resets nothing. One that changes
+  something, while it is on, gives another grace only if a packet came since
+  the last one began; else its status stays as it is and recovers as any
+  other does. Off for less than a second counts as on. BCP-008 asks for a
+  grace at every activation ("Receiver status reporting delay"), so the last
+  two are a departure from its letter, made because a peer with no login
+  could hide a fault otherwise: activating every 2.9 s did, for 10 minutes.
+- **What is left of that**: whoever may connect a Receiver may turn it off
+  for a second and on again, and it then reads `Inactive` for that second
+  and `Healthy` for the delay, as BCP-008 has it. Every subscriber is told
+  each time.
+- **A reading has an age.** Two seconds after the program last told one, it
+  is not measured any more, whatever stopped: this is looked at by the
+  sessions' own tasks, not by what tells. A program that stops ends its
+  sessions.
 - At a deactivation the overall, connection and stream statuses are
   `Inactive` at once.
 - A new synchronisation source is at least `PartiallyHealthy` until it has
@@ -118,8 +139,8 @@ or Windows while the address stays.
 |---|---|
 | A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
 | One answer | 1 MiB of results; commands past it answer 413 and are not carried out |
-| Sessions | 16; 4 from one address |
-| Waiting for a controller that does not read | 64 messages or 4 MiB, then it is closed; 5 s for one write |
+| Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most |
+| Waiting for a controller that does not read | 64 messages or 4 MiB, then it is closed; 5 s for one write, the answer to a ping included, before anything more is read |
 | A silent peer | Pinged every 20 s, closed after 50 s |
 
 An unreadable message, or one command with no usable handle, is an `Error`

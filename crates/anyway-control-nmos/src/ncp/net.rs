@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -75,6 +75,7 @@ impl Default for Options {
 }
 
 struct Queue {
+    peer: IpAddr,
     tx: mpsc::Sender<String>,
     bytes: Arc<AtomicUsize>,
 }
@@ -83,6 +84,7 @@ struct Shared {
     device: Mutex<Device>,
     host: Mutex<Box<dyn Host + Send>>,
     queues: Mutex<HashMap<SessionId, Queue>>,
+    closed: AtomicBool,
     seats: Mutex<HashMap<IpAddr, usize>>,
     start: Instant,
     options: Options,
@@ -105,6 +107,24 @@ fn refusal(status: u16) -> Vec<u8> {
     r.body = serde_json::to_vec(&NmosError::new(status, reason(status))).unwrap_or_default();
     encode(&r, true)
 }
+
+/// The bounds of a session's WebSocket. A message one byte over the
+/// model's limit is answered with an error by the model; one far over ends
+/// the connection. What waits to be written is at most what one session
+/// may have waiting, a header and two control frames: the library's
+/// default is no bound at all.
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .write_buffer_size(0)
+        .max_write_buffer_size(MAX_WAITING_BYTES + 14 + 2 * 129)
+        .max_message_size(Some(2 * MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(2 * MAX_MESSAGE_BYTES))
+}
+
+/// How often what the program told is looked at for its age.
+const EXPIRE_EVERY: Duration = Duration::from_millis(500);
+/// The least time between two notes of one session ([`Host::note`]).
+const NOTE_EVERY: Duration = Duration::from_secs(10);
 
 /// A session's place, given back when it is dropped.
 struct Seat<'a> {
@@ -171,11 +191,36 @@ impl Shared {
         let mut seats = lock(&self.seats);
         let all: usize = seats.values().sum();
         let mine = seats.get(&peer).copied().unwrap_or(0);
-        if all >= self.options.max_sessions || mine >= self.options.max_per_peer {
+        if self.closed.load(Ordering::SeqCst) || mine >= self.options.max_per_peer {
+            return None;
+        }
+        if all >= self.options.max_sessions && !self.make_room(mine, all) {
             return None;
         }
         seats.insert(peer, mine + 1);
         Some(Seat { shared: self, peer })
+    }
+
+    /// With every place taken: ends the oldest session of the address that
+    /// has the most, for a newcomer whose own address would still have
+    /// fewer. So a few addresses cannot keep every other one out. False
+    /// when there is no such session.
+    fn make_room(&self, mine: usize, all: usize) -> bool {
+        // Sessions being ended still have their seats, for a few seconds.
+        if all >= 2 * self.options.max_sessions {
+            return false;
+        }
+        let mut queues = lock(&self.queues);
+        let mut held: HashMap<IpAddr, (usize, SessionId)> = HashMap::new();
+        for (id, q) in queues.iter() {
+            let e = held.entry(q.peer).or_insert((0, *id));
+            e.0 += 1;
+            e.1 = e.1.min(*id);
+        }
+        let Some((most, oldest)) = held.into_values().max_by_key(|h| h.0) else {
+            return false;
+        };
+        mine + 1 < most && queues.remove(&oldest).is_some()
     }
 
     /// The status to refuse a request with, or what its session may do.
@@ -217,6 +262,7 @@ impl Ncp {
             device: Mutex::new(device),
             host: Mutex::new(host),
             queues: Mutex::new(HashMap::new()),
+            closed: AtomicBool::new(false),
             seats: Mutex::new(HashMap::new()),
             start: Instant::now(),
             options,
@@ -231,6 +277,16 @@ impl Ncp {
         let r = change(&mut device, self.0.start.elapsed());
         self.0.deliver(&mut device);
         r
+    }
+
+    /// Ends every session, and refuses new ones (503) from now on: for a
+    /// program that stops what it tells the model, so that nobody goes on
+    /// reading what was true before.
+    pub fn close(&self) {
+        // Set before the queues are cleared: a session looks at it once its
+        // queue is in.
+        self.0.closed.store(true, Ordering::SeqCst);
+        lock(&self.0.queues).clear();
     }
 
     /// The sessions open now.
@@ -275,13 +331,9 @@ impl Ncp {
         if !write_all(&mut stream, accept.as_bytes()).await {
             return;
         }
-        let mut config = WebSocketConfig::default();
-        // One byte over is answered with an error by the model; far over
-        // ends the connection.
-        config.max_message_size = Some(2 * MAX_MESSAGE_BYTES);
-        config.max_frame_size = Some(2 * MAX_MESSAGE_BYTES);
-        let ws = WebSocketStream::from_raw_socket(stream, Role::Server, Some(config)).await;
-        shared.serve(ws, access).await;
+        let ws =
+            WebSocketStream::from_raw_socket(stream, Role::Server, Some(websocket_config())).await;
+        shared.serve(ws, peer, access).await;
     }
 }
 
@@ -289,6 +341,7 @@ impl Shared {
     async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut ws: WebSocketStream<S>,
+        peer: IpAddr,
         access: Access,
     ) {
         let (tx, mut rx) = mpsc::channel::<String>(MAX_WAITING_MESSAGES);
@@ -297,13 +350,23 @@ impl Shared {
             let mut device = lock(&self.device);
             let id = device.connect();
             let bytes = waiting.clone();
-            lock(&self.queues).insert(id, Queue { tx, bytes });
+            let peer = peer.to_canonical();
+            let mut queues = lock(&self.queues);
+            // Closed since its seat was taken: no queue, so it ends below.
+            if !self.closed.load(Ordering::SeqCst) {
+                queues.insert(id, Queue { peer, tx, bytes });
+            }
+            drop(queues);
             Session { shared: self, id }
         };
         let every = self.options.ping_interval;
         let mut ping = tokio::time::interval(every);
         ping.tick().await;
         let mut heard = tokio::time::Instant::now();
+        let mut expire = tokio::time::interval(EXPIRE_EVERY);
+        expire.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // When this session's last note was made, and those left out since.
+        let (mut noted, mut unsaid) = (None::<Instant>, 0usize);
         loop {
             tokio::select! {
                 text = rx.recv() => {
@@ -325,7 +388,17 @@ impl Shared {
                         // IS-12 is JSON text: refused by the model's reader.
                         Some(Ok(Message::Binary(_))) => "".into(),
                         Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-                        // Pings are answered by the library.
+                        // The library queues the answer to a ping. It is
+                        // written before anything more is read: a client
+                        // that sends pings and never reads would queue one
+                        // for each. One that takes no bytes is closed.
+                        Some(Ok(Message::Ping(_))) => {
+                            heard = tokio::time::Instant::now();
+                            if !matches!(tokio::time::timeout(WRITE_TIMEOUT, ws.flush()).await, Ok(Ok(()))) {
+                                break;
+                            }
+                            continue;
+                        }
                         Some(Ok(_)) => {
                             heard = tokio::time::Instant::now();
                             continue;
@@ -334,7 +407,26 @@ impl Shared {
                     heard = tokio::time::Instant::now();
                     let mut device = lock(&self.device);
                     let mut host = lock(&self.host);
+                    device.expire(self.start.elapsed());
                     device.receive(session.id, text.as_str(), access, &mut **host);
+                    let notes = device.take_notes();
+                    self.deliver(&mut device);
+                    drop(device);
+                    for note in notes {
+                        if noted.is_some_and(|t| t.elapsed() < NOTE_EVERY) {
+                            unsaid += 1;
+                            continue;
+                        }
+                        noted = Some(Instant::now());
+                        match std::mem::take(&mut unsaid) {
+                            0 => host.note(peer, &note),
+                            n => host.note(peer, &format!("{note} (and {n} changes before it)")),
+                        }
+                    }
+                }
+                _ = expire.tick() => {
+                    let mut device = lock(&self.device);
+                    device.expire(self.start.elapsed());
                     self.deliver(&mut device);
                 }
                 _ = ping.tick() => {

@@ -36,6 +36,7 @@ fn observation() -> Observation {
     Observation {
         active: true,
         activation: 1,
+        alive: 0,
         link: Reading::Healthy,
         connection: Reading::Healthy,
         synchronization: Reading::NotUsed,
@@ -778,13 +779,14 @@ fn the_device_says_what_it_is_and_how_it_is() {
     let mut b = Bench::new();
     assert_eq!(b.get(2, 3, 8)["generic"], 0, "unknown until it is told");
     b.text(&json!({"messageType": 3, "subscriptions": [2]}).to_string());
-    b.device.set_state(Some(true), None);
+    b.device.set_state(Some(true), None, Duration::ZERO);
     b.device.set_name("Studio");
     let out = b.told();
     assert_eq!(out[0]["notifications"].as_array().unwrap().len(), 2);
     assert_eq!(b.get(2, 3, 6), "Studio");
     assert_eq!(b.get(2, 3, 8)["generic"], 1);
-    b.device.set_state(Some(false), Some("clock".into()));
+    b.device
+        .set_state(Some(false), Some("clock".into()), Duration::ZERO);
     assert_eq!(b.told().len(), 1);
     assert_eq!(
         b.get(2, 3, 8),
@@ -802,4 +804,55 @@ fn an_ended_session_is_forgotten() {
     b.device
         .receive(b.session, "{}", Access::Administer, &mut b.labels);
     assert!(b.device.take_outgoing().is_empty());
+}
+
+#[test]
+fn what_the_program_stops_telling_is_not_known_any_more() {
+    let mut b = Bench::new();
+    let receiver = b.receiver();
+    let good = observation();
+    let s = Duration::from_secs;
+    b.device.set_state(Some(true), None, s(0));
+    b.device.observe(Direction::Receiver, id(1), &good, s(0));
+    b.device.observe(Direction::Receiver, id(1), &good, s(9));
+    b.device.set_state(Some(true), None, s(9));
+    b.device.expire(s(11));
+    assert_eq!(b.get(receiver, 3, 1), 1);
+    b.text(&json!({"messageType": 3, "subscriptions": [receiver, 2]}).to_string());
+    b.device.expire(s(12));
+    assert!(!b.told().is_empty(), "its subscribers are told");
+    assert_eq!(b.get(receiver, 3, 1), 2);
+    assert_eq!(b.get(2, 3, 8)["generic"], 0);
+}
+
+#[test]
+fn what_a_controller_takes_away_is_noted() {
+    let mut b = Bench::new();
+    let receiver = b.receiver();
+    let reset = |b: &mut Bench| b.call(receiver, 4, 3, json!({}));
+    let bad = Observation {
+        connection: Reading::Unhealthy("no packets".into()),
+        ..observation()
+    };
+    for at in [0, 9] {
+        b.device
+            .observe(Direction::Receiver, id(1), &bad, Duration::from_secs(at));
+    }
+    reset(&mut b);
+    b.set(receiver, 3, 3, json!(3));
+    b.set(receiver, 3, 3, json!(4));
+    b.set(receiver, 4, 14, json!(false));
+    assert_eq!(
+        b.device.take_notes(),
+        [
+            "the status monitor of Out 1: counters and messages reset (it said: Connection: no packets)",
+            "the status monitor of Out 1: reporting delay set to 4 s",
+            "the status monitor of Out 1: automatic reset set to false",
+        ]
+    );
+    // Nothing left to take: nothing to note. What was refused is not.
+    reset(&mut b);
+    b.access = Access::Read;
+    b.set(receiver, 3, 3, json!(5));
+    assert!(b.device.take_notes().is_empty());
 }

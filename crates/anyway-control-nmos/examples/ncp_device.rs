@@ -163,7 +163,7 @@ async fn main() -> std::io::Result<()> {
         },
         "Simulated",
     );
-    device.set_state(Some(true), None);
+    device.set_state(Some(true), None, Duration::ZERO);
     let monitored: Vec<Monitored> = node
         .receivers
         .iter()
@@ -186,6 +186,7 @@ async fn main() -> std::io::Result<()> {
         let idle = Observation {
             active: false,
             activation: 0,
+            alive: 0,
             link: Reading::Healthy,
             connection: Reading::NotUsed,
             synchronization: Reading::NotUsed,

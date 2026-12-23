@@ -85,9 +85,13 @@ pub struct Count {
 pub struct Observation {
     /// Its IS-05 `master_enable` as active.
     pub active: bool,
-    /// Moves with every activation, also one that changes nothing: the
-    /// activation time as nanoseconds, say.
+    /// Which activation it is in: another number when an activation
+    /// changed something (its address, its transport file), **the same**
+    /// when one changed nothing, however often it is made.
     pub activation: u64,
+    /// Moves whenever a packet came in (a Receiver) or left (a Sender)
+    /// since the last look: a count of packets, say.
+    pub alive: u64,
     /// The network interfaces it uses.
     pub link: Reading,
     /// `connectionStatus` or `transmissionStatus`. Not looked at while not
@@ -109,8 +113,16 @@ pub struct Observation {
 
 /// The default `statusReportingDelay`, in seconds.
 pub const DEFAULT_DELAY: u32 = 3;
-/// The longest `statusReportingDelay` taken, in seconds.
-pub const MAX_DELAY: u32 = 60;
+/// The longest `statusReportingDelay` taken, in seconds. The delay also
+/// holds back a fault after an activation, and anyone who may operate a
+/// monitor may set it, so it is short.
+pub const MAX_DELAY: u32 = 10;
+/// Turned off and on again within this, with no packet since it was last
+/// turned on, it is the same activation: no new time to settle.
+pub const LEAST_OFF: Duration = Duration::from_secs(1);
+/// How old a reading may be. After this, what was read is not known any
+/// more ([`Monitor::expire`]).
+pub const MAX_AGE: Duration = Duration::from_secs(2);
 
 /// The four domains, in the order of their properties.
 const LINK: usize = 0;
@@ -278,6 +290,13 @@ pub struct Monitor {
     activation: Option<u64>,
     /// Until when an activation holds bad news back.
     grace_until: Option<Duration>,
+    /// When it was turned off.
+    off_since: Option<Duration>,
+    /// Whether a packet was seen since that grace began.
+    heard: bool,
+    alive: u64,
+    /// When it was last observed, and with what.
+    last: Option<(Duration, Observation)>,
     /// The source shown, and the last one there was.
     source: Option<String>,
     last_source: Option<String>,
@@ -317,6 +336,10 @@ impl Monitor {
             active: false,
             activation: None,
             grace_until: None,
+            off_since: None,
+            heard: false,
+            alive: 0,
+            last: None,
             source: None,
             last_source: None,
             changed_from: None,
@@ -331,8 +354,43 @@ impl Monitor {
 
     /// Takes what is known at `now` (monotonic).
     pub fn observe(&mut self, o: &Observation, now: Duration) {
+        self.last = Some((now, o.clone()));
+        self.take(o, now);
+    }
+
+    /// Lets go of a reading older than [`MAX_AGE`] at `now`: every domain
+    /// is not measured until the program is heard from again. To be called
+    /// by something that does not depend on what reads the statuses.
+    /// Whether anything was let go.
+    pub fn expire(&mut self, now: Duration) -> bool {
+        let Some((at, o)) = &self.last else {
+            return false;
+        };
+        if now.saturating_sub(*at) <= MAX_AGE {
+            return false;
+        }
+        let unknown = || Reading::NotMeasured("the device has stopped saying".into());
+        let o = Observation {
+            link: unknown(),
+            connection: unknown(),
+            synchronization: unknown(),
+            stream: unknown(),
+            source: None,
+            ..o.clone()
+        };
+        self.take(&o, now);
+        true
+    }
+
+    fn take(&mut self, o: &Observation, now: Duration) {
         let first = self.activation.is_none();
-        let activated = o.active && (!self.active || self.activation != Some(o.activation));
+        let started = o.active && !self.active;
+        let activated = started || (o.active && self.activation != Some(o.activation));
+        if o.alive != self.alive {
+            self.alive = o.alive;
+            // What moved before this activation is not of it.
+            self.heard |= !first && !activated;
+        }
         let delay = Duration::from_secs(u64::from(self.delay));
         count(&mut self.lost, &o.lost);
         count(&mut self.late, &o.late);
@@ -342,9 +400,25 @@ impl Monitor {
             self.domains[LINK] = Domain::default();
             self.domains[SYNC] = Domain::default();
         }
-        if activated {
+        // One grace, of one delay, from when it was turned on (having been
+        // off for more than a moment). A change made
+        // while it is on gives another only if packets came since the last
+        // one began: otherwise a stream that is dead could be kept healthy
+        // by changing it again and again.
+        let same = started
+            && !self.heard
+            && self.grace_until.is_some()
+            && self
+                .off_since
+                .is_some_and(|t| now.saturating_sub(t) < LEAST_OFF);
+        let fresh = started && !same;
+        if fresh || (activated && self.heard) {
             self.grace_until = Some(now + delay);
-            for d in [CONNECTION, STREAM] {
+            self.heard = false;
+        }
+        if activated {
+            let shown_healthy = self.grace_until.is_some_and(|t| now < t) || fresh;
+            for d in [CONNECTION, STREAM].into_iter().filter(|_| shown_healthy) {
                 let d = &mut self.domains[d];
                 d.shown = Some(Level::Healthy);
                 d.message = None;
@@ -356,7 +430,9 @@ impl Monitor {
             }
         }
         if !o.active {
-            self.grace_until = None;
+            if self.active || self.off_since.is_none() {
+                self.off_since = Some(now);
+            }
             for d in [CONNECTION, STREAM] {
                 let d = &mut self.domains[d];
                 *d = Domain {
@@ -367,7 +443,7 @@ impl Monitor {
         }
         self.active = o.active;
         self.activation = Some(o.activation);
-        let grace = self.grace_until.is_some_and(|t| now < t);
+        let grace = o.active && self.grace_until.is_some_and(|t| now < t);
 
         let used = |r: &Reading| match r {
             Reading::NotUsed => Reading::NotMeasured("no reading".into()),
@@ -459,6 +535,16 @@ impl Monitor {
     /// `GetLatePacketCounters`.
     pub fn late(&self) -> Value {
         counters(&self.late)
+    }
+
+    /// Whether a reset would take anything away: a count, a message.
+    pub fn has_history(&self) -> bool {
+        self.overall_message.is_some()
+            || self
+                .domains
+                .iter()
+                .any(|d| d.transitions > 0 || d.message.is_some())
+            || self.lost.iter().chain(&self.late).any(|m| m.total > 0)
     }
 
     /// `overallStatus`: 0 inactive, else the worst [`Level`].
