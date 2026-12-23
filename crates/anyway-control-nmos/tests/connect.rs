@@ -1,0 +1,3636 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Chase Fiore
+
+//! The IS-05 client and Take against this crate's own Node side
+//! (`api::Api::handle` with the `is05` model behind it), both with no
+//! I/O: the two halves written against each other. Then against made-up
+//! answers, for what a hostile or broken device does.
+
+mod support;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+use anyway_control_nmos::api::{
+    Api, Applied, Cors, Face, NodeResources, Request, TransportFileAnswer,
+};
+use anyway_control_nmos::controller::connect::{
+    self, connect_patch, control_of, disconnect_patch, manifest_call, manifest_link, read, read_as,
+    sdp_legs, Call, CallId, Config, Control, ControlFault, Failure, Item, Leg, ManifestFault,
+    Operation, OperationFault, Outcome, Place, ReadFault, Refusal, Reply, Shown, Side, Stage, View,
+    When,
+};
+use anyway_control_nmos::controller::link::{self, LinkFault, Scheme};
+use anyway_control_nmos::controller::take::{Entry, Silent, Take, TakeFault};
+use anyway_control_nmos::is05::{
+    Connection, Constraints, FecMode, NmosError, ReceiverAuto, ReceiverLeg, ReceiverStaged,
+    Response, SenderStaged, TransportFile,
+};
+use anyway_control_nmos::{TaiTime, Uuid};
+use serde_json::{json, Value};
+use support::{engine, t};
+
+fn base() -> TaiTime {
+    t(1_800_000_000, 0)
+}
+
+fn tai(mono: Duration) -> TaiTime {
+    base().checked_add(TaiTime::from_duration(mono)).unwrap()
+}
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+fn ip(s: &str) -> IpAddr {
+    s.parse().unwrap()
+}
+
+/// The device's side: what it checks, and what it does when it
+/// activates.
+#[derive(Default)]
+struct TestFace {
+    /// Receivers whose every change it refuses, and with what.
+    refuse: BTreeMap<Uuid, NmosError>,
+    /// Receivers it says yes to and then leaves as they were.
+    ignore: BTreeSet<Uuid>,
+    /// Receivers of which it takes the Sender's ID and the enable, and
+    /// keeps the legs and the file it had.
+    half: BTreeSet<Uuid>,
+    kept: BTreeMap<Uuid, ReceiverStaged>,
+}
+
+impl Face for TestFace {
+    fn check_receiver(&mut self, id: Uuid, _: &ReceiverStaged) -> Result<(), NmosError> {
+        self.refuse.get(&id).cloned().map_or(Ok(()), Err)
+    }
+
+    fn read_transport_file(
+        &mut self,
+        _: Uuid,
+        file: &TransportFile,
+    ) -> Result<Vec<ReceiverLeg>, NmosError> {
+        // A toy: one `c=IN IP4 <group>` line for each leg, and the
+        // source of the one source filter.
+        let text = file.data.as_deref().unwrap_or("");
+        let source = text
+            .lines()
+            .find_map(|l| l.strip_prefix("a=source-filter:"))
+            .and_then(|f| f.split_whitespace().last());
+        let legs: Vec<Value> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("c=IN IP4 "))
+            .map(|g| {
+                json!({"multicast_ip": g.split('/').next().unwrap(), "destination_port": 5004,
+                       "source_ip": source})
+            })
+            .collect();
+        if legs.is_empty() {
+            return Err(NmosError::bad_request(
+                "the transport file has no media path",
+            ));
+        }
+        serde_json::from_value(Value::Array(legs))
+            .map_err(|e| NmosError::bad_request(e.to_string()))
+    }
+
+    fn activate_sender(
+        &mut self,
+        _: Uuid,
+        params: &SenderStaged,
+        at: TaiTime,
+    ) -> Result<Applied<SenderStaged>, NmosError> {
+        Ok(Applied {
+            params: params.clone(),
+            at,
+        })
+    }
+
+    fn activate_receiver(
+        &mut self,
+        id: Uuid,
+        params: &ReceiverStaged,
+        at: TaiTime,
+    ) -> Result<Applied<ReceiverStaged>, NmosError> {
+        if self.ignore.contains(&id) {
+            return Ok(Applied {
+                params: self.kept[&id].clone(),
+                at,
+            });
+        }
+        let auto = ReceiverAuto {
+            interface_ip: ip("192.0.2.10"),
+            fec_mode: FecMode::OneD,
+        };
+        let legs = params
+            .transport_params
+            .iter()
+            .map(|l| l.resolve(&auto).unwrap())
+            .collect();
+        if self.half.contains(&id) {
+            let kept = self.kept[&id].clone();
+            let kept_legs = kept
+                .transport_params
+                .iter()
+                .map(|l| l.resolve(&auto).unwrap())
+                .collect();
+            return Ok(Applied {
+                params: ReceiverStaged {
+                    transport_params: kept_legs,
+                    transport_file: kept.transport_file,
+                    ..params.clone()
+                },
+                at,
+            });
+        }
+        Ok(Applied {
+            params: ReceiverStaged {
+                transport_params: legs,
+                ..params.clone()
+            },
+            at,
+        })
+    }
+
+    fn sender_transport_file(&self, _: Uuid) -> Option<TransportFileAnswer> {
+        None
+    }
+}
+
+/// A Node with five Receivers of one leg each, and the wire to it.
+struct Node {
+    api: Api,
+    face: TestFace,
+    addr: SocketAddr,
+    receivers: Vec<Uuid>,
+    /// It answers nothing.
+    silent: bool,
+    /// It does what a request of this method asks, and its answer is
+    /// lost.
+    answer_lost: Option<&'static str>,
+    /// It has no bulk interface.
+    no_bulk: bool,
+    /// What it answers to a bulk request, in place of its own answer.
+    bulk_answer: Option<Value>,
+    /// Every request it got: the method and the target.
+    log: Vec<(String, String)>,
+    /// Every body it got, with the target.
+    bodies: Vec<(String, Value)>,
+    /// What it answers to a read of `/active`, in place of its own.
+    active_answer: Option<Value>,
+    /// How long after a `PATCH` its `/active` still shows what was
+    /// before: an honest slow device.
+    slow: Option<Duration>,
+    stale: Option<(TaiTime, BTreeMap<String, Vec<u8>>)>,
+    /// How far its clock is behind.
+    behind: Duration,
+}
+
+/// The Sender's device: it serves the transport file, and nothing else.
+struct SenderHost {
+    /// The file; `None`: 404.
+    sdp: Option<String>,
+    silent: bool,
+    asked: usize,
+}
+
+thread_local! {
+    static HOST: std::cell::RefCell<SenderHost> = const {
+        std::cell::RefCell::new(SenderHost { sdp: None, silent: false, asked: 0 })
+    };
+}
+
+fn host_addr() -> SocketAddr {
+    "192.0.2.99:8080".parse().unwrap()
+}
+
+/// Sets what the Sender's device serves from now on.
+fn host(sdp: Option<&str>) {
+    HOST.with_borrow_mut(|h| h.sdp = sdp.map(str::to_owned));
+}
+
+fn host_answer(call: &Call) -> Reply {
+    assert_eq!((call.method, call.target.as_str()), ("GET", "/sdp/mic1"));
+    HOST.with_borrow_mut(|h| {
+        h.asked += 1;
+        if h.silent {
+            return Reply::Failed(Failure::Timeout);
+        }
+        match &h.sdp {
+            Some(sdp) => Reply::Answer {
+                status: 200,
+                body: sdp.clone().into_bytes(),
+            },
+            None => Reply::Answer {
+                status: 404,
+                body: Vec::new(),
+            },
+        }
+    })
+}
+
+fn all(_: IpAddr) -> bool {
+    true
+}
+
+fn node_at(addr: &str, salt: u8) -> Node {
+    let e = engine();
+    let receivers: Vec<_> = (0..5u8)
+        .map(|n| {
+            let mut r = e.receivers[1].clone();
+            r.core.id = Uuid::new_v4([salt.wrapping_mul(16).wrapping_add(n + 1); 16]);
+            r
+        })
+        .collect();
+    let ids: Vec<Uuid> = receivers.iter().map(|r| r.core.id).collect();
+    let res = NodeResources {
+        node: e.node,
+        devices: vec![e.device],
+        sources: e.sources,
+        flows: e.flows,
+        senders: Vec::new(),
+        receivers,
+    };
+    let mut api = Api::new(res, Cors::default());
+    let mut face = TestFace::default();
+    for id in &ids {
+        let staged: ReceiverStaged = serde_json::from_value(json!({
+            "sender_id": null, "master_enable": false,
+            "transport_file": {"data": null, "type": null},
+            "transport_params": [
+                {"source_ip": null, "multicast_ip": null, "interface_ip": "auto", "destination_port": 5004, "rtp_enabled": true}
+            ]
+        }))
+        .unwrap();
+        let c = Connection::new(
+            staged.clone(),
+            Constraints::rtp_receiver(&[&[ip("192.0.2.10")]]),
+        )
+        .unwrap();
+        face.kept.insert(*id, staged.clone());
+        api.add_receiver(*id, c, staged).unwrap();
+    }
+    Node {
+        api,
+        face,
+        addr: addr.parse().unwrap(),
+        receivers: ids,
+        silent: false,
+        answer_lost: None,
+        no_bulk: false,
+        bulk_answer: None,
+        log: Vec::new(),
+        bodies: Vec::new(),
+        active_answer: None,
+        slow: None,
+        stale: None,
+        behind: Duration::ZERO,
+    }
+}
+
+fn node() -> Node {
+    node_at("192.0.2.10:3212", 1)
+}
+
+impl Node {
+    fn control(&self) -> Control {
+        let device = json!({"controls": [{
+            "type": "urn:x-nmos:control:sr-ctrl/v1.1",
+            "href": format!("http://{}/x-nmos/connection/v1.1/", self.addr),
+        }]});
+        control_of(&device.to_string(), self.addr.ip(), &all).unwrap()
+    }
+
+    /// The device's own time at `now`.
+    fn clock(&self, now: TaiTime) -> TaiTime {
+        now.checked_sub(TaiTime::from_duration(self.behind))
+            .unwrap()
+    }
+
+    /// Another controller connects a Receiver to its own Sender.
+    fn other_connects(&mut self, id: Uuid, now: TaiTime) -> Value {
+        let patch = json!({
+            "sender_id": Uuid::new_v4([0xcc; 16]).to_string(),
+            "master_enable": true,
+            "transport_file": {"data": OTHER_SDP, "type": "application/sdp"},
+            "activation": {"mode": "activate_immediate"},
+        });
+        let target = format!("/x-nmos/connection/v1.1/single/receivers/{id}/staged");
+        let host = self.addr.ip().to_string();
+        let body = patch.to_string();
+        let req = Request::new("PATCH", &target)
+            .with_host(&host)
+            .with_json(body.as_bytes());
+        // (A device that refuses us refuses them too.)
+        self.api.handle(&req, now, &mut self.face);
+        // What it shows late is our change, not theirs.
+        if let Some((_, was)) = &mut self.stale {
+            was.remove(&format!(
+                "/x-nmos/connection/v1.1/single/receivers/{id}/active"
+            ));
+        }
+        self.active(id)
+    }
+
+    fn answer(&mut self, call: &Call, now: TaiTime) -> Reply {
+        if call.addr == host_addr() {
+            return host_answer(call);
+        }
+        assert_eq!(call.addr, self.addr, "a call to another address");
+        let now = self.clock(now);
+        self.log
+            .push((call.method.to_string(), call.target.clone()));
+        if let Some(body) = &call.body {
+            self.bodies.push((
+                call.target.clone(),
+                serde_json::from_slice(body).expect("a body that is not JSON"),
+            ));
+        }
+        if self.silent {
+            return Reply::Failed(Failure::Timeout);
+        }
+        if call.method == "GET" && call.target.ends_with("/active") {
+            if let Some(made_up) = &self.active_answer {
+                return Reply::Answer {
+                    status: 200,
+                    body: made_up.to_string().into_bytes(),
+                };
+            }
+            if let Some((until, was)) = &self.stale {
+                if now < *until {
+                    if let Some(body) = was.get(&call.target) {
+                        return Reply::Answer {
+                            status: 200,
+                            body: body.clone(),
+                        };
+                    }
+                }
+            }
+        }
+        if let (Some(slow), true) = (self.slow, call.method != "GET") {
+            // What every Receiver shows now is what it shows for a
+            // while yet.
+            let host = self.addr.ip().to_string();
+            let mut was = BTreeMap::new();
+            for id in self.receivers.clone() {
+                let target = format!("/x-nmos/connection/v1.1/single/receivers/{id}/active");
+                let req = Request::new("GET", &target).with_host(&host);
+                let body = self.api.handle(&req, now, &mut self.face).body;
+                was.insert(target, body);
+            }
+            let until = now.checked_add(TaiTime::from_duration(slow)).unwrap();
+            self.stale = Some((until, was));
+        }
+        let bulk = call.target.contains("/bulk/");
+        if bulk && self.no_bulk {
+            return Reply::Answer {
+                status: 404,
+                body: Vec::new(),
+            };
+        }
+        let host = self.addr.ip().to_string();
+        let mut req = Request::new(call.method, &call.target).with_host(&host);
+        if let Some(body) = &call.body {
+            req = req.with_json(body);
+        }
+        let r = self.api.handle(&req, now, &mut self.face);
+        if self.answer_lost == Some(call.method) {
+            return Reply::Failed(Failure::Timeout);
+        }
+        if r.body.len() > call.limit {
+            return Reply::Failed(Failure::TooLarge);
+        }
+        if let (true, Some(made_up)) = (bulk, &self.bulk_answer) {
+            return Reply::Answer {
+                status: 200,
+                body: made_up.to_string().into_bytes(),
+            };
+        }
+        Reply::Answer {
+            status: r.status,
+            body: r.body,
+        }
+    }
+
+    fn active(&self, id: Uuid) -> Value {
+        serde_json::to_value(self.api.receiver_active(id).unwrap()).unwrap()
+    }
+
+    fn sent(&self, method: &str) -> usize {
+        self.log.iter().filter(|(m, _)| m == method).count()
+    }
+}
+
+/// An `Operation` or a `Take`.
+trait Machine {
+    fn poll(&mut self, now: Duration) -> Option<Call>;
+    fn answer(&mut self, now: Duration, id: CallId, reply: Reply);
+    fn wake_at(&self, now: Duration) -> Option<Duration>;
+    fn is_done(&self) -> bool;
+}
+
+macro_rules! machine {
+    ($t:ty) => {
+        impl Machine for $t {
+            fn poll(&mut self, now: Duration) -> Option<Call> {
+                <$t>::poll(self, now)
+            }
+            fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
+                <$t>::answer(self, now, id, reply)
+            }
+            fn wake_at(&self, now: Duration) -> Option<Duration> {
+                <$t>::wake_at(self, now)
+            }
+            fn is_done(&self) -> bool {
+                <$t>::is_done(self)
+            }
+        }
+    };
+}
+machine!(Operation);
+machine!(Take);
+
+/// Runs a machine against the Nodes until it is done, from `now`; gives
+/// back the time it ended.
+fn run(m: &mut impl Machine, nodes: &mut [&mut Node], mut now: Duration) -> Duration {
+    for _ in 0..10_000 {
+        while let Some(call) = m.poll(now) {
+            let reply = if call.addr == host_addr() {
+                host_answer(&call)
+            } else {
+                let node = nodes
+                    .iter_mut()
+                    .find(|n| n.addr == call.addr)
+                    .expect("a call to no Node of the test");
+                node.answer(&call, tai(now))
+            };
+            m.answer(now, call.id, reply);
+        }
+        if m.is_done() {
+            assert_eq!(m.wake_at(now), None, "done, and nothing more is due");
+            assert_eq!(m.poll(now + secs(3_600)), None, "nor ever will be");
+            return now;
+        }
+        now = m.wake_at(now).expect("not done, and nothing is due");
+        for node in nodes.iter_mut() {
+            let at = node.clock(tai(now));
+            node.api.poll(at, &mut node.face);
+        }
+    }
+    panic!("the machine never ended");
+}
+
+const SDP: &str = "v=0\r\no=- 1 1 IN IP4 192.0.2.99\r\ns=Mic 1\r\nt=0 0\r\n\
+m=audio 5004 RTP/AVP 97\r\nc=IN IP4 239.69.1.2/32\r\n\
+a=source-filter: incl IN IP4 239.69.1.2 192.0.2.99\r\na=rtpmap:97 L24/48000/2\r\na=ptime:1\r\n";
+
+/// Another controller's stream.
+const OTHER_SDP: &str = "v=0\r\no=- 1 1 IN IP4 192.0.2.77\r\ns=Other\r\nt=0 0\r\n\
+m=audio 5004 RTP/AVP 97\r\nc=IN IP4 239.69.9.9/32\r\n\
+a=source-filter: incl IN IP4 239.69.9.9 192.0.2.77\r\na=rtpmap:97 L24/48000/2\r\na=ptime:1\r\n";
+
+fn sender() -> Uuid {
+    Uuid::new_v4([0xee; 16])
+}
+
+/// A Sender as a person saw it.
+fn shown(label: &str, device: u8, device_label: &str) -> Shown {
+    let text = json!({
+        "id": sender().to_string(),
+        "device_id": Uuid::new_v4([device; 16]).to_string(),
+        "manifest_href": format!("http://{}/sdp/mic1", host_addr()),
+    });
+    Shown::read(
+        sender(),
+        &text.to_string(),
+        label,
+        Some(device_label),
+        ip("192.0.2.5"),
+        &all,
+    )
+    .unwrap()
+}
+
+fn saw() -> Shown {
+    shown("Mic 1", 7, "Stagebox A")
+}
+
+/// The Sender is still what was seen.
+fn still(_: Uuid) -> Option<Shown> {
+    Some(saw())
+}
+
+/// A Receiver connected to the Sender seen; its device serves the file.
+fn connect(id: Uuid) -> Item {
+    host(Some(SDP));
+    Item::connect(id, saw(), SDP)
+}
+
+fn op(node: &Node, items: Vec<Item>, when: When) -> Operation {
+    Operation::new(
+        node.control(),
+        Side::Receiver,
+        items,
+        when,
+        CallId(0),
+        Config::default(),
+        &still,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_click_is_a_patch_and_the_devices_own_active_read_after_it() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    // Rule 1: nothing has been asked of the device yet; the machine
+    // gives calls only when it is polled.
+    assert!(n.log.is_empty());
+    assert_eq!(o.outcome(id), Some(&Outcome::Waiting));
+    run(&mut o, &mut [&mut n], secs(1));
+    let base = format!("/x-nmos/connection/v1.1/single/receivers/{id}");
+    assert_eq!(
+        n.log,
+        [
+            ("GET".to_string(), format!("{base}/active")),
+            ("PATCH".to_string(), format!("{base}/staged")),
+            ("GET".to_string(), format!("{base}/active")),
+        ]
+    );
+    assert_eq!(o.outcome(id), Some(&Outcome::Active { answered: true }));
+    assert_eq!(o.outcome(id).unwrap().to_string(), "active");
+    let active = n.active(id);
+    assert_eq!(active["sender_id"], json!(sender().to_string()));
+    assert_eq!(active["master_enable"], json!(true));
+    assert_eq!(
+        active["transport_params"][0]["multicast_ip"],
+        json!("239.69.1.2")
+    );
+    // What was there before is kept, for an undo.
+    let before: Value = serde_json::from_str(o.before(id).unwrap()).unwrap();
+    assert_eq!(before["sender_id"], Value::Null);
+}
+
+#[test]
+fn staged_is_not_active() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut o = op(&n, vec![connect(id)], When::Stage);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(o.outcome(id), Some(&Outcome::Staged));
+    assert_eq!(o.outcome(id).unwrap().to_string(), "staged");
+    // The request carried no activation, and the device's own `/staged`
+    // was read after it.
+    assert_eq!(
+        n.log.last().unwrap().1,
+        format!("/x-nmos/connection/v1.1/single/receivers/{id}/staged")
+    );
+    assert_eq!(n.active(id)["sender_id"], Value::Null, "nothing is active");
+    assert_eq!(
+        n.api.receiver(id).unwrap().staged().sender_id,
+        Some(sender())
+    );
+    // Nothing to undo: nothing was activated.
+    assert!(o.undo().is_empty());
+}
+
+#[test]
+fn a_refusal_is_said_with_its_status_and_the_devices_words() {
+    // 400: the device does not take these settings.
+    let mut n = node();
+    let id = n.receivers[0];
+    n.face.refuse.insert(
+        id,
+        NmosError::bad_request("no\u{1b}[31m such group\n".to_string() + &"x".repeat(500)),
+    );
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    let out = o.outcome(id).unwrap().clone();
+    let Outcome::Refused { status: 400, error } = &out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(out.refusal(), Some(Refusal::BadRequest));
+    assert!(error.starts_with("no [31m such group "), "{error:?}");
+    assert_eq!(error.chars().count(), 200, "cut");
+    assert!(!error.chars().any(char::is_control));
+    assert!(out
+        .to_string()
+        .starts_with("refused: the device does not take these settings (400: no [31m such group"));
+    assert_eq!(n.active(id)["sender_id"], Value::Null);
+    assert_eq!(n.sent("GET"), 1, "no read after a refusal");
+    assert!(o.undo().is_empty(), "nothing was changed");
+
+    // 423: locked by a scheduled activation.
+    let mut n = node();
+    let id = n.receivers[0];
+    let far = tai(secs(3_600));
+    let lock = json!({"activation": {"mode": "activate_scheduled_absolute", "requested_time": far.to_string()}});
+    let target = format!("/x-nmos/connection/v1.1/single/receivers/{id}/staged");
+    let r = n.api.handle(
+        &Request::new("PATCH", &target)
+            .with_host("192.0.2.10")
+            .with_json(lock.to_string().as_bytes()),
+        tai(secs(0)),
+        &mut n.face,
+    );
+    assert_eq!(r.status, 202);
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(o.outcome(id).unwrap().refusal(), Some(Refusal::Locked));
+    assert!(o
+        .outcome(id)
+        .unwrap()
+        .to_string()
+        .starts_with("refused: locked, a scheduled change is pending (423"));
+
+    // 404: the device has no such Receiver. Said at the first read, and
+    // nothing is sent.
+    let mut n = node();
+    let gone = Uuid::new_v4([0x99; 16]);
+    let mut o = op(&n, vec![connect(gone)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(o.outcome(gone).unwrap().refusal(), Some(Refusal::NotFound));
+    assert_eq!(n.sent("PATCH"), 0);
+
+    // The words for the others.
+    for (status, refusal, words) in [
+        (401, Refusal::NotAllowed, "refused: not allowed (401)"),
+        (403, Refusal::NotAllowed, "refused: not allowed (403)"),
+        (500, Refusal::DeviceFailed, "the device failed (500)"),
+        (503, Refusal::DeviceFailed, "the device failed (503)"),
+        (302, Refusal::Other, "refused (302)"),
+    ] {
+        let out = Outcome::Refused {
+            status,
+            error: String::new(),
+        };
+        assert_eq!(
+            (out.refusal(), out.to_string().as_str()),
+            (Some(refusal), words)
+        );
+    }
+}
+
+#[test]
+fn no_answer_is_not_a_refusal_and_is_said_by_where_it_happened() {
+    // The device is not there: nothing was sent.
+    let mut n = node();
+    let id = n.receivers[0];
+    n.silent = true;
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    let out = o.outcome(id).unwrap();
+    assert_eq!(
+        out,
+        &Outcome::NoAnswer {
+            stage: Stage::Before,
+            failure: Failure::Timeout
+        }
+    );
+    assert_eq!(out.to_string(), "no answer; nothing was sent (timed out)");
+    assert_eq!(n.sent("PATCH"), 0);
+    assert!(o.undo().is_empty());
+
+    // The request reached the device and its answer was lost: the
+    // device's own `/active` is read, and it shows the change.
+    let mut n = node();
+    n.answer_lost = Some("PATCH");
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    let out = o.outcome(id).unwrap();
+    assert_eq!(out, &Outcome::Active { answered: false });
+    assert_eq!(
+        out.to_string(),
+        "active (the request got no answer; the device shows it)"
+    );
+
+    // The request got no answer and the device does not show it.
+    let mut n = node();
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let now = secs(1);
+    let patch = to_request(&mut o, &mut n, now);
+    assert_eq!(patch.method, "PATCH");
+    o.answer(now, patch.id, Reply::Failed(Failure::NoConnection));
+    assert_eq!(o.outcome(id), Some(&Outcome::Waiting), "not known yet");
+    run(&mut o, &mut [&mut n], now);
+    let out = o.outcome(id).unwrap();
+    assert_eq!(
+        out,
+        &Outcome::NoAnswer {
+            stage: Stage::Request,
+            failure: Failure::NoConnection
+        }
+    );
+    assert_eq!(
+        out.to_string(),
+        "no answer to the request; the device does not show it (no connection)"
+    );
+    // The device showed afterwards what it showed before: there is
+    // nothing to put back.
+    assert!(o.undo().is_empty());
+
+    // Accepted, and then the device cannot be read.
+    let mut n = node();
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let patch = to_request(&mut o, &mut n, now);
+    let reply = n.answer(&patch, tai(now));
+    o.answer(now, patch.id, reply);
+    assert_eq!(o.outcome(id), Some(&Outcome::Accepted), "a yes is not done");
+    assert!(!o.outcome(id).unwrap().is_shown());
+    // It is read again for two seconds, and never answers.
+    let mut at = now;
+    let mut reads = 0;
+    while !o.is_done() {
+        at = o.wake_at(at).unwrap();
+        let get = o.poll(at).unwrap();
+        assert_eq!(get.method, "GET");
+        o.answer(at, get.id, Reply::Failed(Failure::Timeout));
+        reads += 1;
+    }
+    assert_eq!((reads, at), (9, now + secs(2)));
+    let out = o.outcome(id).unwrap();
+    assert_eq!(
+        out,
+        &Outcome::NoAnswer {
+            stage: Stage::After,
+            failure: Failure::Timeout
+        }
+    );
+    assert_eq!(
+        out.to_string(),
+        "accepted, then no answer; not known whether it is done (timed out)"
+    );
+    // Nothing was read of it since: nothing is put back blind. Its
+    // `/active` is read and shown to the person first.
+    let undo = o.undo();
+    assert!(undo.items.is_empty() && undo.pending.is_empty());
+    assert_eq!(undo.unread, [id]);
+    assert_eq!(o.undo_as_read(n.receivers[1], "{}"), None);
+    let seen = n.active(id).to_string();
+    let item = o.undo_as_read(id, &seen).unwrap();
+    // Another controller takes it before the person says yes: left.
+    let theirs = n.other_connects(id, tai(now + secs(3)));
+    let mut back = op(&n, vec![item.clone()], When::Now);
+    run(&mut back, &mut [&mut n], now + secs(4));
+    assert_eq!(back.outcome(id), Some(&Outcome::ChangedMeanwhile));
+    assert_eq!(n.active(id), theirs);
+}
+
+/// Answers an operation's reads until its request comes, and gives it.
+fn to_request(o: &mut Operation, n: &mut Node, now: Duration) -> Call {
+    loop {
+        let call = o.poll(now).expect("no request came");
+        if call.method != "GET" {
+            return call;
+        }
+        let reply = n.answer(&call, tai(now));
+        o.answer(now, call.id, reply);
+    }
+}
+
+#[test]
+fn accepted_and_not_done_is_a_state_of_its_own() {
+    // The device says 200 and leaves the Receiver as it was.
+    let mut n = node();
+    let id = n.receivers[0];
+    n.face.ignore.insert(id);
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    let out = o.outcome(id).unwrap();
+    let Outcome::AcceptedNotShown { place, differences } = out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(*place, Place::Active);
+    let what: Vec<&str> = differences.iter().map(|d| d.what.as_str()).collect();
+    assert_eq!(
+        what,
+        [
+            "master_enable",
+            "sender_id",
+            "transport_file",
+            "transport_params[0].multicast_ip",
+            "transport_params[0].source_ip"
+        ]
+    );
+    assert_eq!(
+        (differences[0].asked.as_str(), differences[0].shown.as_str()),
+        ("true", "false")
+    );
+    assert!(!out.is_shown() && out.is_final());
+    assert!(
+        out.to_string().starts_with(
+            "accepted, not done: the device does not show master_enable true (it shows false), sender_id"
+        ),
+        "{out}"
+    );
+    // Left as it was: nothing to put back.
+    assert!(o.undo().is_empty());
+}
+
+#[test]
+fn several_receivers_of_one_device_go_in_one_bulk_request_and_each_has_its_own_answer() {
+    let mut n = node();
+    let ids = n.receivers.clone();
+    n.face
+        .refuse
+        .insert(ids[2], NmosError::bad_request("not this one"));
+    let items: Vec<Item> = ids.iter().map(|id| connect(*id)).collect();
+    let mut o = op(&n, items, When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(n.sent("POST"), 1, "one bulk request");
+    assert_eq!(n.sent("PATCH"), 0);
+    assert_eq!(
+        n.sent("GET"),
+        5 + 4,
+        "each read before, and the four accepted after"
+    );
+    for (i, id) in ids.iter().enumerate() {
+        let out = o.outcome(*id).unwrap();
+        if i == 2 {
+            assert_eq!(
+                out,
+                &Outcome::Refused {
+                    status: 400,
+                    error: "not this one".into()
+                }
+            );
+            assert_eq!(n.active(*id)["sender_id"], Value::Null);
+        } else {
+            assert_eq!(out, &Outcome::Active { answered: true }, "{i}");
+            assert_eq!(n.active(*id)["master_enable"], json!(true));
+        }
+    }
+    assert_eq!(o.outcomes().count(), 5);
+
+    // Undo: what was active before is put back, for the four that
+    // changed, and each is held to what the device showed after.
+    let undo = o.undo();
+    assert!(undo.unread.is_empty() && undo.pending.is_empty());
+    let undo = undo.items;
+    assert_eq!(undo.len(), 4);
+    assert!(undo.iter().all(|i| i.id != ids[2]));
+    let mut back = op(&n, undo.clone(), When::Now);
+    run(&mut back, &mut [&mut n], secs(2));
+    for id in &ids {
+        let active = n.active(*id);
+        assert_eq!(
+            (&active["sender_id"], &active["master_enable"]),
+            (&Value::Null, &json!(false))
+        );
+        assert_eq!(active["transport_params"][0]["multicast_ip"], Value::Null);
+    }
+    assert!(back
+        .outcomes()
+        .all(|(_, o)| *o == Outcome::Active { answered: true }));
+    // Another controller changed one since: its undo leaves that one.
+    let mut again = op(&n, undo, When::Now);
+    run(&mut again, &mut [&mut n], secs(3));
+    assert!(again
+        .outcomes()
+        .all(|(_, o)| *o == Outcome::ChangedMeanwhile));
+}
+
+#[test]
+fn a_bulk_answer_is_read_for_each_element_and_never_summed_up() {
+    let ids = node().receivers;
+    let items = || ids.iter().map(|id| connect(*id)).collect::<Vec<Item>>();
+    // The answer names only some, names one twice, and names a stranger.
+    let mut n = node();
+    n.bulk_answer = Some(json!([
+        {"id": ids[0], "code": 200},
+        {"id": ids[1], "code": 423, "error": "locked"},
+        {"id": ids[1], "code": 200},
+        {"id": Uuid::new_v4([0x42; 16]), "code": 200},
+        {"id": ids[3], "code": 500, "error": "x".repeat(5_000), "debug": null},
+    ]));
+    // The device did all five; its answer is what lies.
+    let mut o = op(&n, items(), When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(o.outcome(ids[0]), Some(&Outcome::Active { answered: true }));
+    assert_eq!(
+        o.outcome(ids[1]).unwrap().refusal(),
+        Some(Refusal::Locked),
+        "the first that names it"
+    );
+    // Not named: no answer for these, and the device's `/active` is
+    // read: it shows the change.
+    assert_eq!(
+        o.outcome(ids[2]),
+        Some(&Outcome::Active { answered: false })
+    );
+    assert_eq!(
+        o.outcome(ids[4]),
+        Some(&Outcome::Active { answered: false })
+    );
+    let Some(Outcome::Refused { status: 500, error }) = o.outcome(ids[3]) else {
+        panic!()
+    };
+    assert_eq!(error.len(), 200);
+
+    // A bulk answer that is no list, or is too large: no answer for any.
+    let mut large = json!(ids
+        .iter()
+        .map(|id| json!({"id": id, "code": 200}))
+        .collect::<Vec<_>>())
+    .to_string()
+    .into_bytes();
+    large.resize(1 << 20, b' ');
+    for body in [b"{}".to_vec(), large] {
+        let mut n = node();
+        let mut o = op(&n, items(), When::Now);
+        let now = secs(1);
+        loop {
+            let call = o.poll(now).unwrap();
+            if call.method == "POST" {
+                // The device never got it.
+                o.answer(now, call.id, Reply::Answer { status: 200, body });
+                break;
+            }
+            let reply = n.answer(&call, tai(now));
+            o.answer(now, call.id, reply);
+        }
+        run(&mut o, &mut [&mut n], now);
+        for id in &ids {
+            assert_eq!(
+                o.outcome(*id),
+                Some(&Outcome::NoAnswer {
+                    stage: Stage::Request,
+                    failure: Failure::Unreadable
+                })
+            );
+        }
+    }
+
+    // The whole request refused: each element has that refusal.
+    let mut n = node();
+    let mut o = op(&n, items(), When::Now);
+    let now = secs(1);
+    loop {
+        let call = o.poll(now).unwrap();
+        if call.method == "POST" {
+            let body = json!({"code": 403, "error": "no", "debug": null}).to_string();
+            o.answer(
+                now,
+                call.id,
+                Reply::Answer {
+                    status: 403,
+                    body: body.into_bytes(),
+                },
+            );
+            break;
+        }
+        let reply = n.answer(&call, tai(now));
+        o.answer(now, call.id, reply);
+    }
+    assert!(o.is_done());
+    assert!(o
+        .outcomes()
+        .all(|(_, o)| o.refusal() == Some(Refusal::NotAllowed)));
+}
+
+#[test]
+fn a_device_without_bulk_gets_a_patch_for_each() {
+    let mut n = node();
+    n.no_bulk = true;
+    let ids = n.receivers.clone();
+    let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!((n.sent("POST"), n.sent("PATCH")), (1, 5));
+    assert!(o
+        .outcomes()
+        .all(|(_, o)| *o == Outcome::Active { answered: true }));
+}
+
+#[test]
+fn at_a_time_is_done_only_when_the_time_has_come_and_active_says_so() {
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let now = secs(10);
+    let lead = secs(2);
+    let when = When::At {
+        tai: tai(now + lead),
+        due: now + lead,
+    };
+    // One of the two is accepted and then never activated.
+    n.face.ignore.insert(ids[1]);
+    let mut o = op(&n, vec![connect(ids[0]), connect(ids[1])], when);
+    while let Some(call) = o.poll(now) {
+        let reply = n.answer(&call, tai(now));
+        o.answer(now, call.id, reply);
+    }
+    // Accepted (202 in the bulk answer). Not done, and not said done.
+    assert_eq!(o.outcome(ids[0]), Some(&Outcome::Accepted));
+    assert_eq!(
+        o.outcome(ids[0]).unwrap().to_string(),
+        "accepted, not done yet"
+    );
+    assert!(!o.is_done());
+    assert_eq!(n.active(ids[0])["sender_id"], Value::Null);
+    // The device's `/active` is read when the time has come, and not
+    // before.
+    assert_eq!(
+        o.wake_at(now),
+        Some(now + lead + Duration::from_millis(250))
+    );
+    assert_eq!(o.poll(now + lead), None);
+    let end = run(&mut o, &mut [&mut n], now);
+    assert_eq!(o.outcome(ids[0]), Some(&Outcome::Active { answered: true }));
+    assert_eq!(n.active(ids[0])["sender_id"], json!(sender().to_string()));
+    // The other: read three more times, a second apart, then said.
+    assert!(matches!(
+        o.outcome(ids[1]),
+        Some(Outcome::AcceptedNotShown {
+            place: Place::Active,
+            ..
+        })
+    ));
+    assert_eq!(end, now + lead + Duration::from_millis(250) + secs(3));
+    let body: Value = serde_json::from_slice(&{
+        let mut o = op(&n, vec![connect(ids[2]), connect(ids[3])], when);
+        let mut post = None;
+        while let Some(call) = o.poll(now) {
+            if call.method == "POST" {
+                post = call.body.clone();
+            }
+            let reply = n.answer(&call, tai(now));
+            o.answer(now, call.id, reply);
+        }
+        post.unwrap()
+    })
+    .unwrap();
+    assert_eq!(
+        body[0]["params"]["activation"],
+        json!({"mode": "activate_scheduled_absolute", "requested_time": tai(now + lead).to_string()})
+    );
+}
+
+#[test]
+fn a_receiver_that_changed_since_it_was_held_is_left_alone() {
+    let mut n = node();
+    let ids = n.receivers.clone();
+    // What the person was looking at.
+    let held: Vec<String> = ids.iter().map(|id| n.active(*id).to_string()).collect();
+    // Another controller connects the second meanwhile.
+    let theirs = n.other_connects(ids[1], tai(secs(1)));
+    n.log.clear();
+    let items = vec![
+        connect(ids[0]).held(&held[0]),
+        connect(ids[1]).held(&held[1]),
+    ];
+    let mut o = op(&n, items, When::Now);
+    run(&mut o, &mut [&mut n], secs(2));
+    assert_eq!(o.outcome(ids[0]), Some(&Outcome::Active { answered: true }));
+    let out = o.outcome(ids[1]).unwrap();
+    assert_eq!(out, &Outcome::ChangedMeanwhile);
+    assert_eq!(out.to_string(), "changed since it was held; left as it is");
+    assert_eq!(n.active(ids[1]), theirs, "never changed back");
+    // One was left to send: a `PATCH` for it alone.
+    assert_eq!((n.sent("POST"), n.sent("PATCH")), (0, 1));
+    // Only the activation differing is no change: the same thing
+    // activated again by someone.
+    let mut held: Value = serde_json::from_str(&n.active(ids[2]).to_string()).unwrap();
+    held["activation"] =
+        json!({"mode": "activate_immediate", "requested_time": null, "activation_time": "1:0"});
+    let mut o = op(&n, vec![connect(ids[2]).held(&held.to_string())], When::Now);
+    run(&mut o, &mut [&mut n], secs(3));
+    assert_eq!(o.outcome(ids[2]), Some(&Outcome::Active { answered: true }));
+}
+
+#[test]
+fn a_device_is_untrusted() {
+    let n = node();
+    let id = n.receivers[0];
+    let now = secs(1);
+    // An `/active` that is no object, or over the limit: nothing sent.
+    let mut large = n.active(id);
+    large["x"] = json!(" ".repeat(17 * 1024));
+    for body in [
+        b"[1,2]".to_vec(),
+        b"\xff\xfe".to_vec(),
+        large.to_string().into_bytes(),
+    ] {
+        let mut o = op(&n, vec![connect(id)], When::Now);
+        let call = o.poll(now).unwrap();
+        assert_eq!(call.limit, 16 * 1024);
+        assert_eq!(call.timeout, secs(5));
+        o.answer(now, call.id, Reply::Answer { status: 200, body });
+        assert_eq!(
+            o.outcome(id),
+            Some(&Outcome::NoAnswer {
+                stage: Stage::Before,
+                failure: Failure::Unreadable
+            })
+        );
+        assert_eq!(o.poll(now), None);
+    }
+    // An answer to a call never made, or made and answered, is ignored.
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let call = o.poll(now).unwrap();
+    o.answer(now, CallId(999), Reply::Failed(Failure::Timeout));
+    assert_eq!(o.outcome(id), Some(&Outcome::Waiting));
+    o.answer(now, call.id, Reply::Failed(Failure::Timeout));
+    o.answer(
+        now,
+        call.id,
+        Reply::Answer {
+            status: 200,
+            body: b"{}".to_vec(),
+        },
+    );
+    assert!(o.is_done());
+    // The bounds of an operation.
+    let many: Vec<Item> = (0..=256u32)
+        .map(|k| connect(Uuid::new_v4((k as u128 + 1).to_be_bytes())))
+        .collect();
+    let made = Operation::new(
+        n.control(),
+        Side::Receiver,
+        many,
+        When::Now,
+        CallId(0),
+        Config::default(),
+        &still,
+    );
+    assert_eq!(made.err(), Some(OperationFault::TooMany));
+    let made = Operation::new(
+        n.control(),
+        Side::Receiver,
+        vec![connect(id), connect(id)],
+        When::Now,
+        CallId(0),
+        Config::default(),
+        &still,
+    );
+    assert_eq!(made.err(), Some(OperationFault::Duplicate(id)));
+    // At most four calls to one device at a time.
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
+    let out: Vec<Call> = std::iter::from_fn(|| o.poll(now)).collect();
+    let own = out.iter().filter(|c| c.addr == n.addr).count();
+    // (Of its four places one is the request's.)
+    assert_eq!((own, out.len()), (3, 4), "and one to the Sender's");
+    assert_eq!(o.wake_at(now), None, "it waits for an answer");
+    let reply = n.answer(&out[0], tai(now));
+    o.answer(now, out[0].id, reply);
+    assert_eq!(o.wake_at(now), Some(now));
+}
+
+#[test]
+fn a_control_link_is_checked_and_never_called_on_sight() {
+    let from = ip("192.0.2.5");
+    let dev = |controls: Value| json!({"id": "x", "controls": controls}).to_string();
+    let ctl = |version: &str, href: &str| json!({"type": format!("urn:x-nmos:control:sr-ctrl/{version}"), "href": href});
+    // The newest version this crate speaks, whatever the order; a
+    // version it does not speak is passed over.
+    let c = control_of(
+        &dev(json!([
+            ctl("v1.0", "http://192.0.2.10:1/x-nmos/connection/v1.0/"),
+            ctl("v1.1", "http://192.0.2.10:2/x-nmos/connection/v1.1"),
+            ctl("v1.2", "http://192.0.2.10:3/x-nmos/connection/v1.2/"),
+            ctl("v9.9", "http://192.0.2.10:4/x-nmos/connection/v9.9/"),
+        ])),
+        from,
+        &all,
+    )
+    .unwrap();
+    assert_eq!(c.addr, "192.0.2.10:3".parse().unwrap());
+    assert_eq!(c.base(), "/x-nmos/connection/v1.2/");
+    let c = control_of(
+        &dev(json!([ctl(
+            "v1.1",
+            "http://192.0.2.10:2/x-nmos/connection/v1.1"
+        )])),
+        from,
+        &all,
+    )
+    .unwrap();
+    assert_eq!(c.base(), "/x-nmos/connection/v1.1/", "the slash is added");
+    // Links that are not followed.
+    for (href, fault) in [
+        (
+            "http://device.example/x-nmos/connection/v1.1/",
+            LinkFault::NotAnAddress,
+        ),
+        (
+            "http://127.0.0.1:80/x-nmos/connection/v1.1/",
+            LinkFault::Loopback,
+        ),
+        (
+            "http://u:p@192.0.2.10/x-nmos/connection/v1.1/",
+            LinkFault::Userinfo,
+        ),
+        (
+            "https://192.0.2.10/x-nmos/connection/v1.1/",
+            LinkFault::Scheme,
+        ),
+        (
+            "http://192.0.2.10/x-nmos/connection/v1.1/?a=b",
+            LinkFault::BadPath,
+        ),
+    ] {
+        assert_eq!(
+            control_of(&dev(json!([ctl("v1.1", href)])), from, &all),
+            Err(ControlFault::Link(fault)),
+            "{href}"
+        );
+    }
+    // A bad link beside a good one of the same version: the good one.
+    let c = control_of(
+        &dev(json!([
+            ctl("v1.1", "http://127.0.0.1/x-nmos/connection/v1.1/"),
+            ctl("v1.1", "http://192.0.2.10:2/x-nmos/connection/v1.1/"),
+        ])),
+        from,
+        &all,
+    );
+    assert_eq!(c.unwrap().addr.port(), 2);
+    assert_eq!(
+        control_of(&dev(json!([])), from, &all),
+        Err(ControlFault::None)
+    );
+    assert_eq!(
+        control_of(&dev(json!([1, "x", {"type": 5}])), from, &all),
+        Err(ControlFault::None)
+    );
+    assert_eq!(
+        control_of("nonsense", from, &all),
+        Err(ControlFault::Unreadable)
+    );
+    assert_eq!(
+        ControlFault::None.to_string(),
+        "the device has no connection control"
+    );
+
+    // A Sender's transport file: the same reader of links, and a limit.
+    let config = Config::default();
+    let s = |href: Value| json!({"id": "x", "manifest_href": href}).to_string();
+    let link = manifest_link(&s(json!("http://192.0.2.10:8080/sdp/1.sdp")), from, &all).unwrap();
+    let call = manifest_call(&link, CallId(7), &config);
+    assert_eq!(
+        (
+            call.method,
+            call.target.as_str(),
+            call.limit,
+            call.addr.port()
+        ),
+        ("GET", "/sdp/1.sdp", 16 * 1024, 8080)
+    );
+    assert_eq!(
+        manifest_link(&s(json!("http://localhost/x.sdp")), from, &all),
+        Err(ManifestFault::Link(LinkFault::NotAnAddress))
+    );
+    assert_eq!(
+        manifest_link(&s(Value::Null), from, &all),
+        Err(ManifestFault::None)
+    );
+    assert_eq!(connect::sdp_packet_times(SDP), (Some(1.0), None));
+}
+
+#[test]
+fn what_a_person_opens_is_read_and_nothing_else() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let control = n.control();
+    let config = Config::default();
+    let mut ask = |view: View| {
+        let call = read(&control, Side::Receiver, id, view, CallId(1), &config);
+        assert_eq!(call.method, "GET");
+        n.answer(&call, tai(secs(1)))
+    };
+    let constraints: Constraints = read_as(&ask(View::Constraints)).unwrap();
+    assert_eq!(constraints.0.len(), 1);
+    let staged: Response<ReceiverStaged> = read_as(&ask(View::Staged)).unwrap();
+    assert!(!staged.params.master_enable);
+    let active: Response<ReceiverStaged> = read_as(&ask(View::Active)).unwrap();
+    assert_eq!(active.params.sender_id, None);
+    let transport: String = read_as(&ask(View::TransportType)).unwrap();
+    assert_eq!(transport, "urn:x-nmos:transport:rtp");
+    assert_eq!(n.log.len(), 4);
+    // What is not there, not answered, or not what it should be.
+    let gone = read(
+        &control,
+        Side::Receiver,
+        Uuid::new_v4([9; 16]),
+        View::Active,
+        CallId(1),
+        &config,
+    );
+    let reply = n.answer(&gone, tai(secs(1)));
+    assert_eq!(read_as::<Value>(&reply), Err(ReadFault::Status(404)));
+    assert_eq!(
+        read_as::<Value>(&Reply::Failed(Failure::Timeout)),
+        Err(ReadFault::Failed(Failure::Timeout))
+    );
+    let odd = Reply::Answer {
+        status: 200,
+        body: b"[".to_vec(),
+    };
+    assert_eq!(read_as::<Constraints>(&odd), Err(ReadFault::Unreadable));
+    // Disconnecting is a patch like any other.
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(2));
+    let mut o = op(&n, vec![Item::receiver(id, &disconnect_patch())], When::Now);
+    run(&mut o, &mut [&mut n], secs(3));
+    assert_eq!(o.outcome(id), Some(&Outcome::Active { answered: true }));
+    assert_eq!(n.active(id)["master_enable"], json!(false));
+}
+
+// Take.
+
+fn entries(node: &Node, which: &[usize]) -> Vec<Entry> {
+    which
+        .iter()
+        .map(|i| Entry {
+            control: node.control(),
+            side: Side::Receiver,
+            item: connect(node.receivers[*i]),
+        })
+        .collect()
+}
+
+#[test]
+fn hold_five_take_and_one_refuses() {
+    // As the person sees it: five Receivers on two devices, one refuses.
+    let mut a = node_at("192.0.2.10:3212", 1);
+    let mut b = node_at("192.0.2.20:3212", 2);
+    let refuser = a.receivers[1];
+    a.face
+        .refuse
+        .insert(refuser, NmosError::bad_request("no such group"));
+    let mut all = entries(&a, &[0, 1, 2]);
+    all.extend(entries(&b, &[0, 1]));
+    // Held: nothing has been sent to either device.
+    assert!(a.log.is_empty() && b.log.is_empty());
+    let now = secs(100);
+    let lead = secs(2);
+    let when = When::At {
+        tai: tai(now + lead),
+        due: now + lead,
+    };
+    let mut take = Take::new(all, when, Some(secs(3)), &Config::default(), &still).unwrap();
+    assert_eq!(take.operations().len(), 2, "one for each device");
+    assert_eq!(take.report().waiting.len(), 5);
+    assert!(!take.report().all_done());
+    // The requests go out; the time has not come.
+    while let Some(call) = take.poll(now) {
+        let node = if call.addr == a.addr { &mut a } else { &mut b };
+        let reply = node.answer(&call, tai(now));
+        take.answer(now, call.id, reply);
+    }
+    assert_eq!(
+        (a.sent("POST"), b.sent("POST")),
+        (1, 1),
+        "one bulk request a device"
+    );
+    let report = take.report();
+    assert_eq!(
+        (
+            report.not_done.len(),
+            report.waiting.len(),
+            report.done.len()
+        ),
+        (1, 4, 0)
+    );
+    assert!(!report.all_done());
+    assert!(report
+        .to_string()
+        .starts_with("0 of 5 done, 1 not done, 4 waiting\nnot done: receiver "));
+    // The time comes, and each device's own `/active` is read.
+    run(&mut take, &mut [&mut a, &mut b], now);
+    let report = take.report();
+    assert!(!report.all_done(), "four of five is not done");
+    assert_eq!(
+        report.to_string(),
+        format!(
+            "4 of 5 done, 1 not done\n\
+             not done: receiver {refuser} at 192.0.2.10:3212: refused: the device does not take these settings (400: no such group)\n\
+             done: receiver {} at 192.0.2.10:3212: active\n\
+             done: receiver {} at 192.0.2.10:3212: active\n\
+             done: receiver {} at 192.0.2.20:3212: active\n\
+             done: receiver {} at 192.0.2.20:3212: active",
+            a.receivers[0], a.receivers[2], b.receivers[0], b.receivers[1]
+        )
+    );
+    assert_eq!(
+        report.list_age, None,
+        "a list three seconds old needs no word"
+    );
+    // Undo puts the four back, and the refused one is not touched.
+    let undo = take.undo();
+    assert!(undo.unread.is_empty() && undo.pending.is_empty());
+    let undo = undo.entries;
+    assert_eq!(undo.len(), 4);
+    let mut back = Take::new(undo, When::Now, None, &Config::default(), &still).unwrap();
+    run(&mut back, &mut [&mut a, &mut b], now + secs(10));
+    assert!(back.report().all_done());
+    assert_eq!(
+        back.report().to_string().lines().next(),
+        Some("4 of 4 done")
+    );
+    for id in &a.receivers {
+        assert_eq!(a.active(*id)["sender_id"], Value::Null);
+    }
+}
+
+#[test]
+fn a_device_that_does_not_answer_and_one_changed_meanwhile() {
+    let mut a = node_at("192.0.2.10:3212", 1);
+    let mut b = node_at("192.0.2.20:3212", 2);
+    b.silent = true;
+    let held = a.active(a.receivers[1]).to_string();
+    // Another controller takes a's second Receiver after it was held.
+    a.other_connects(a.receivers[1], tai(secs(1)));
+    let mut all = entries(&a, &[0, 1]);
+    all[1].item = all[1].item.clone().held(&held);
+    all.extend(entries(&b, &[0, 1]));
+    // The list was read by a slow walk: 95 s old when the person decided.
+    let mut take = Take::new(all, When::Now, Some(secs(95)), &Config::default(), &still).unwrap();
+    run(&mut take, &mut [&mut a, &mut b], secs(200));
+    let report = take.report();
+    assert_eq!(
+        report.to_string(),
+        format!(
+            "1 of 4 done, 3 not done; decided on a list 95 s old\n\
+             not done: receiver {} at 192.0.2.10:3212: changed since it was held; left as it is\n\
+             not done: receiver {} at 192.0.2.20:3212: no answer; nothing was sent (timed out)\n\
+             not done: receiver {} at 192.0.2.20:3212: no answer; nothing was sent (timed out)\n\
+             done: receiver {} at 192.0.2.10:3212: active",
+            a.receivers[1], b.receivers[0], b.receivers[1], a.receivers[0]
+        )
+    );
+    assert!(!report.all_done());
+    assert_eq!(b.sent("POST") + b.sent("PATCH"), 0);
+    // The age is said from ten seconds on, and "never read whole" too.
+    let age = |age| {
+        Take::new(
+            entries(&a, &[0]),
+            When::Now,
+            age,
+            &Config::default(),
+            &still,
+        )
+        .unwrap()
+        .report()
+        .list_age
+    };
+    assert_eq!(age(Some(Duration::from_millis(9_999))), None);
+    assert_eq!(age(Some(secs(10))), Some(secs(10)));
+    assert_eq!(age(None), None);
+    let never = Take::new(
+        entries(&a, &[0]),
+        When::Now,
+        Some(Duration::MAX),
+        &Config::default(),
+        &still,
+    )
+    .unwrap();
+    assert!(never
+        .report()
+        .to_string()
+        .starts_with("0 of 1 done, 1 waiting; decided on a list that was never read whole"));
+}
+
+fn op_is(
+    node: &Node,
+    items: Vec<Item>,
+    when: When,
+    is: &dyn Fn(Uuid) -> Option<Shown>,
+) -> Operation {
+    Operation::new(
+        node.control(),
+        Side::Receiver,
+        items,
+        when,
+        CallId(0),
+        Config::default(),
+        is,
+    )
+    .unwrap()
+}
+
+fn changed(was: &Shown, is: Option<&Shown>) -> Outcome {
+    Outcome::SenderChanged {
+        was: Box::new(was.clone()),
+        is: is.cloned().map(Box::new),
+    }
+}
+
+#[test]
+fn a_take_connects_exactly_the_sender_that_was_shown() {
+    // Crews change over: the Sender the person picked is, by the time of
+    // the Take, on another device, renamed, at another address, or
+    // gone. Nothing is sent for it, and the words say what it was and
+    // what it is.
+    let mut a = node_at("192.0.2.10:3212", 1);
+    let saw = saw();
+    let mut moved = saw.clone();
+    moved.manifest = Some(
+        link::admit(
+            link::check("http://192.0.2.44/sdp/mic1", Scheme::Http, ip("192.0.2.5")).unwrap(),
+            &all,
+        )
+        .unwrap(),
+    );
+    let cases = [
+        (
+            Some(shown("Mic 1", 8, "Stagebox B")),
+            "Changed meanwhile: was \"Mic 1\" on \"Stagebox A\", is now \"Mic 1\" on \"Stagebox B\"".to_owned(),
+        ),
+        (
+            Some(shown("Guitar", 7, "Stagebox A")),
+            "Changed meanwhile: was \"Mic 1\" on \"Stagebox A\", is now \"Guitar\" on \"Stagebox A\"".to_owned(),
+        ),
+        (
+            None,
+            "Changed meanwhile: was \"Mic 1\" on \"Stagebox A\", is now gone".to_owned(),
+        ),
+        // Another device under the same names: the IDs tell them apart.
+        (
+            Some(shown("Mic 1", 9, "Stagebox A")),
+            format!(
+                "Changed meanwhile: was \"Mic 1\" on \"Stagebox A\", is now \"Mic 1\" on \"Stagebox A\" (another device, {})",
+                Uuid::new_v4([9; 16])
+            ),
+        ),
+        // The same names and IDs, and its file is somewhere else now.
+        (
+            Some(moved),
+            "Changed meanwhile: was \"Mic 1\" on \"Stagebox A\", is now \"Mic 1\" on \"Stagebox A\" (at another address, 192.0.2.44:80)".to_owned(),
+        ),
+    ];
+    for (is, words) in cases {
+        a.log.clear();
+        HOST.with_borrow_mut(|h| h.asked = 0);
+        // The first Receiver's Sender is as it was; the second's is not.
+        let mut second = saw.clone();
+        second.sender = Uuid::new_v4([0xdd; 16]);
+        let items = vec![
+            connect(a.receivers[0]),
+            Item::connect(a.receivers[1], second.clone(), SDP),
+        ];
+        let is_second = is.clone().map(|mut s| {
+            s.sender = second.sender;
+            s
+        });
+        let mut o = op_is(&a, items, When::Now, &|id| {
+            if id == sender() {
+                Some(saw.clone())
+            } else {
+                is_second.clone()
+            }
+        });
+        // Over before anything is called.
+        let out = o.outcome(a.receivers[1]).unwrap().clone();
+        assert_eq!(out, changed(&second, is_second.as_ref()));
+        assert_eq!(out.to_string(), words);
+        assert!(out.is_final() && !out.is_shown());
+        run(&mut o, &mut [&mut a], secs(10));
+        assert!(
+            !a.log
+                .iter()
+                .any(|(_, target)| target.contains(&a.receivers[1].to_string())),
+            "nothing at all went to the device for it: {:?}",
+            a.log
+        );
+        assert_eq!(
+            HOST.with_borrow(|h| h.asked),
+            1,
+            "nor to the Sender's device"
+        );
+        // The other change of the set is not held up by it.
+        assert_eq!(
+            o.outcome(a.receivers[0]),
+            Some(&Outcome::Active { answered: true })
+        );
+        assert!(o.undo().items.iter().all(|i| i.id == a.receivers[0]));
+    }
+}
+
+#[test]
+fn a_sender_that_changes_up_to_the_moment_of_sending_stops_the_change() {
+    let mut a = node_at("192.0.2.10:3212", 1);
+    let saw = saw();
+    let is = shown("Mic 1", 8, "Stagebox B");
+    let now = secs(10);
+    // While the read before is under way.
+    let mut o = op(&a, vec![connect(a.receivers[0])], When::Now);
+    let call = o.poll(now).unwrap();
+    assert_eq!((call.method, call.addr), ("GET", a.addr));
+    o.compare(&|_| Some(is.clone()));
+    assert_eq!(o.outcome(a.receivers[0]), Some(&Outcome::Waiting));
+    assert_eq!(o.poll(now), None, "and nothing more is asked for it");
+    let reply = a.answer(&call, tai(now));
+    o.answer(now, call.id, reply);
+    assert_eq!(o.outcome(a.receivers[0]), Some(&changed(&saw, Some(&is))));
+    assert!(o.is_done());
+    assert_eq!(o.poll(now), None);
+    // After both reads, before the request.
+    let mut o = op(&a, vec![connect(a.receivers[0])], When::Now);
+    for _ in 0..2 {
+        let call = o.poll(now).unwrap();
+        assert_eq!(call.method, "GET");
+        let reply = a.answer(&call, tai(now));
+        o.answer(now, call.id, reply);
+    }
+    o.compare(&|_| None);
+    run(&mut o, &mut [&mut a], now);
+    assert_eq!(o.outcome(a.receivers[0]), Some(&changed(&saw, None)));
+    assert_eq!((a.sent("PATCH"), a.sent("POST")), (0, 0));
+
+    // Once the request is out, a later change is not this outcome: the
+    // device's own answer is.
+    let mut o = op(&a, vec![connect(a.receivers[1])], When::Now);
+    let call = to_request(&mut o, &mut a, now);
+    assert_eq!(call.method, "PATCH");
+    o.compare(&|_| None);
+    let reply = a.answer(&call, tai(now));
+    o.answer(now, call.id, reply);
+    run(&mut o, &mut [&mut a], now);
+    assert_eq!(
+        o.outcome(a.receivers[1]),
+        Some(&Outcome::Active { answered: true })
+    );
+}
+
+#[test]
+fn the_senders_transport_file_is_read_again_and_must_name_the_stream_held() {
+    let mut a = node_at("192.0.2.10:3212", 1);
+    let id = a.receivers[0];
+    let now = secs(10);
+    // The Sender's device now serves another stream under the same ID
+    // and names (an address taken over by another device).
+    let item = connect(id);
+    host(Some(OTHER_SDP));
+    let mut o = op(&a, vec![item.clone()], When::Now);
+    run(&mut o, &mut [&mut a], now);
+    let out = o.outcome(id).unwrap();
+    assert_eq!(
+        *out,
+        Outcome::StreamChanged {
+            was: "239.69.1.2:5004 from 192.0.2.99".into(),
+            is: Some("239.69.9.9:5004 from 192.0.2.77".into()),
+        }
+    );
+    assert_eq!(
+        out.to_string(),
+        "Changed meanwhile: the stream was 239.69.1.2:5004 from 192.0.2.99, \
+         is now 239.69.9.9:5004 from 192.0.2.77"
+    );
+    assert_eq!((a.sent("PATCH"), a.sent("POST")), (0, 0));
+    assert!(o.undo().is_empty());
+    // The same paths in another format.
+    host(Some(&SDP.replace("L24/48000/2", "L16/48000/2")));
+    let mut o = op(&a, vec![item.clone()], When::Now);
+    run(&mut o, &mut [&mut a], now);
+    assert_eq!(
+        o.outcome(id).unwrap().to_string(),
+        "Changed meanwhile: the stream was 239.69.1.2:5004 from 192.0.2.99, \
+         is now 239.69.1.2:5004 from 192.0.2.99 in another format"
+    );
+    // It has no file any more.
+    host(None);
+    let mut o = op(&a, vec![item.clone()], When::Now);
+    run(&mut o, &mut [&mut a], now);
+    assert_eq!(
+        o.outcome(id).unwrap().to_string(),
+        "Changed meanwhile: the stream was 239.69.1.2:5004 from 192.0.2.99, is now gone"
+    );
+    // Its device does not answer.
+    HOST.with_borrow_mut(|h| h.silent = true);
+    let mut o = op(&a, vec![item.clone()], When::Now);
+    run(&mut o, &mut [&mut a], now);
+    HOST.with_borrow_mut(|h| h.silent = false);
+    let out = o.outcome(id).unwrap();
+    assert_eq!(
+        *out,
+        Outcome::NoAnswer {
+            stage: Stage::Sender,
+            failure: Failure::Timeout
+        }
+    );
+    assert_eq!(
+        out.to_string(),
+        "the sender's device did not answer; nothing was sent (timed out)"
+    );
+    // A file too large to be one.
+    host(Some(&"a=x\r\n".repeat(4_000)));
+    let mut o = op(&a, vec![item.clone()], When::Now);
+    let call = loop {
+        let call = o.poll(now).unwrap();
+        if call.addr == host_addr() {
+            break call;
+        }
+        let reply = a.answer(&call, tai(now));
+        o.answer(now, call.id, reply);
+    };
+    assert_eq!(call.limit, 16 * 1024);
+    o.answer(
+        now,
+        call.id,
+        Reply::Answer {
+            status: 200,
+            body: vec![b'a'; 16 * 1024 + 1],
+        },
+    );
+    assert!(matches!(
+        o.outcome(id),
+        Some(Outcome::NoAnswer {
+            stage: Stage::Sender,
+            failure: Failure::TooLarge
+        })
+    ));
+    assert_eq!(
+        (a.sent("PATCH"), a.sent("POST")),
+        (0, 0),
+        "in none of these"
+    );
+    // A session that only counts up its version is the same stream.
+    host(Some(&SDP.replace("o=- 1 1", "o=- 1 2")));
+    let mut o = op(&a, vec![item], When::Now);
+    run(&mut o, &mut [&mut a], now);
+    assert_eq!(o.outcome(id), Some(&Outcome::Active { answered: true }));
+}
+
+#[test]
+fn a_change_that_names_a_sender_says_which_one_was_seen() {
+    let a = node_at("192.0.2.10:3212", 1);
+    let id = a.receivers[0];
+    let make = |item: Item| {
+        Operation::new(
+            a.control(),
+            Side::Receiver,
+            vec![item],
+            When::Now,
+            CallId(0),
+            Config::default(),
+            &still,
+        )
+        .err()
+    };
+    // Any ID with any file, and nothing of what the person saw.
+    assert_eq!(
+        make(Item::receiver(id, &connect_patch(sender(), SDP))),
+        Some(OperationFault::SenderNotShown(id))
+    );
+    // What was seen is another Sender than the patch connects.
+    let mut other = saw();
+    other.sender = Uuid::new_v4([0xdd; 16]);
+    assert_eq!(
+        make(Item::receiver(id, &connect_patch(sender(), SDP)).shown(other)),
+        Some(OperationFault::ShownOtherSender(id))
+    );
+    // A file in the patch, and the Sender seen has none to read again.
+    let mut bare = saw();
+    bare.manifest = None;
+    assert_eq!(
+        make(Item::connect(id, bare, SDP)),
+        Some(OperationFault::NoTransportFile(id))
+    );
+    // Disconnecting names no Sender.
+    assert_eq!(make(Item::receiver(id, &disconnect_patch())), None);
+}
+
+#[test]
+fn active_is_said_only_when_the_devices_legs_are_the_streams() {
+    // The device takes the new Sender's ID and goes on playing the old
+    // stream: its legs and its file are the old ones.
+    let mut n = node();
+    let id = n.receivers[0];
+    n.other_connects(id, tai(secs(1)));
+    n.face.kept.insert(
+        id,
+        serde_json::from_value(n.active(id)).map(|mut s: ReceiverStaged| {
+            s.transport_params = serde_json::from_value(json!([
+                {"source_ip": "192.0.2.77", "multicast_ip": "239.69.9.9", "interface_ip": "192.0.2.10",
+                 "destination_port": 5004, "rtp_enabled": true}
+            ]))
+            .unwrap();
+            s
+        })
+        .unwrap(),
+    );
+    n.face.half.insert(id);
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(2));
+    assert_eq!(n.active(id)["sender_id"], json!(sender().to_string()));
+    let out = o.outcome(id).unwrap();
+    let Outcome::AcceptedNotShown { differences, .. } = out else {
+        panic!("{out:?}")
+    };
+    let what: Vec<(&str, &str, &str)> = differences
+        .iter()
+        .map(|d| (d.what.as_str(), d.asked.as_str(), d.shown.as_str()))
+        .collect();
+    assert_eq!(
+        what,
+        [
+            (
+                "transport_params[0].multicast_ip",
+                "\"239.69.1.2\"",
+                "\"239.69.9.9\""
+            ),
+            (
+                "transport_params[0].source_ip",
+                "\"192.0.2.99\"",
+                "\"192.0.2.77\""
+            ),
+            (
+                "transport_file",
+                "\"239.69.1.2:5004 from 192.0.2.99\"",
+                "\"239.69.9.9:5004 from 192.0.2.77\""
+            ),
+        ]
+    );
+    assert!(!out.is_shown());
+}
+
+#[test]
+fn the_paths_of_an_sdp() {
+    let leg = |dest: &str, port, source: Option<&str>| Leg {
+        dest: Some(ip(dest)),
+        port,
+        sources: source.map(ip).into_iter().collect(),
+    };
+    assert_eq!(sdp_legs(SDP), [leg("239.69.1.2", 5004, Some("192.0.2.99"))]);
+    // Two paths, the address of the session for the one without its own.
+    let two = "v=0\r\nc=IN IP4 239.1.1.1/32\r\na=source-filter: incl IN IP4 * 192.0.2.1\r\n\
+               m=audio 5004 RTP/AVP 97\r\na=mid:1\r\n\
+               m=audio 5006 RTP/AVP 97\r\nc=IN IP4 239.2.2.2/32\r\n\
+               a=source-filter: incl IN IP4 239.2.2.2 192.0.2.2\r\n";
+    assert_eq!(
+        sdp_legs(two),
+        [
+            leg("239.1.1.1", 5004, Some("192.0.2.1")),
+            leg("239.2.2.2", 5006, Some("192.0.2.2"))
+        ]
+    );
+    assert_eq!(sdp_legs("nonsense"), []);
+    assert_eq!(sdp_legs(&"m=audio 1 RTP/AVP 0\r\n".repeat(100)).len(), 8);
+    assert_eq!(
+        leg("239.1.1.1", 5004, Some("192.0.2.1")).to_string(),
+        "239.1.1.1:5004 from 192.0.2.1"
+    );
+}
+
+#[test]
+fn undo_never_overwrites_somebody_else() {
+    // Our change was accepted and not shown as asked; then another
+    // controller connected the Receiver. Undo leaves theirs.
+    let mut n = node();
+    let id = n.receivers[0];
+    n.face.half.insert(id);
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert!(matches!(
+        o.outcome(id),
+        Some(Outcome::AcceptedNotShown { .. })
+    ));
+    n.face.half.clear();
+    let theirs = n.other_connects(id, tai(secs(5)));
+    let undo = o.undo();
+    assert_eq!((undo.items.len(), undo.unread.len()), (1, 0));
+    let mut back = op(&n, undo.items, When::Now);
+    run(&mut back, &mut [&mut n], secs(6));
+    assert_eq!(back.outcome(id), Some(&Outcome::ChangedMeanwhile));
+    assert_eq!(n.active(id), theirs);
+    assert_eq!(n.sent("PATCH"), 1, "ours, and no second one");
+}
+
+#[test]
+fn one_receiver_twice_in_a_take_is_refused() {
+    let a = node_at("192.0.2.10:3212", 1);
+    let device = |version: &str| {
+        json!({"controls": [{
+            "type": format!("urn:x-nmos:control:sr-ctrl/{version}"),
+            "href": format!("http://{}/x-nmos/connection/{version}/", a.addr),
+        }]})
+        .to_string()
+    };
+    let by = |version: &str| Entry {
+        control: control_of(&device(version), a.addr.ip(), &all).unwrap(),
+        side: Side::Receiver,
+        item: connect(a.receivers[0]),
+    };
+    let made = Take::new(
+        vec![by("v1.1"), by("v1.2")],
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    );
+    assert_eq!(made.err(), Some(TakeFault::Duplicate(a.receivers[0])));
+}
+
+#[test]
+fn a_scheduled_change_is_not_sent_once_its_time_has_passed() {
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let now = secs(10);
+    let lead = secs(2);
+    let when = When::At {
+        tai: tai(now + lead),
+        due: now + lead,
+    };
+    let mut o = op(&n, vec![connect(ids[0]), connect(ids[1])], when);
+    // The first reads are slow: their answers come when the time has
+    // passed.
+    let mut calls = Vec::new();
+    while let Some(call) = o.poll(now) {
+        calls.push(call);
+    }
+    let late = now + lead;
+    for call in calls {
+        let reply = n.answer(&call, tai(late));
+        o.answer(late, call.id, reply);
+    }
+    run(&mut o, &mut [&mut n], late);
+    for id in &ids[..2] {
+        let out = o.outcome(*id).unwrap();
+        assert_eq!(*out, Outcome::TooLate);
+        assert_eq!(out.to_string(), "not sent: its time had passed");
+    }
+    assert_eq!((n.sent("PATCH"), n.sent("POST")), (0, 0));
+    assert!(o.undo().is_empty());
+}
+
+/// `count` devices of one Receiver each, played by numbers: a call to
+/// one takes `takes(n)` (`None`: it says nothing, and the call times
+/// out after its 5 s).
+struct Hall {
+    count: usize,
+    /// When each took its request, and when it plays it.
+    on: BTreeMap<usize, Duration>,
+    /// The most devices that had a call out at one time.
+    most: usize,
+    /// When each was first called.
+    first: BTreeMap<usize, Duration>,
+    /// When the Sender's file was asked for.
+    files: Vec<Duration>,
+}
+
+/// A file is asked for twice in half a second by nobody.
+fn not_too_often(files: &[Duration]) {
+    for two in files.windows(2) {
+        assert!(two[1] - two[0] >= Duration::from_millis(500), "{two:?}");
+    }
+}
+
+impl Hall {
+    fn addr(n: usize) -> SocketAddr {
+        format!("10.0.{}.{}:80", n / 250, n % 250 + 1)
+            .parse()
+            .unwrap()
+    }
+
+    fn entries(count: usize) -> Vec<Entry> {
+        (0..count)
+            .map(|n| {
+                let mut id = [1; 16];
+                id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+                let device = json!({"controls": [{
+                    "type": "urn:x-nmos:control:sr-ctrl/v1.1",
+                    "href": format!("http://{}/x-nmos/connection/v1.1/", Hall::addr(n)),
+                }]});
+                Entry {
+                    control: control_of(&device.to_string(), Hall::addr(n).ip(), &all).unwrap(),
+                    side: Side::Receiver,
+                    item: connect(Uuid::new_v4(id)),
+                }
+            })
+            .collect()
+    }
+
+    fn shows(on: bool) -> Vec<u8> {
+        json!({
+            "sender_id": on.then(|| sender().to_string()), "master_enable": on,
+            "transport_file": {"data": on.then_some(SDP), "type": on.then_some("application/sdp")},
+            "transport_params": [{"multicast_ip": on.then_some("239.69.1.2"),
+                "source_ip": on.then_some("192.0.2.99"), "interface_ip": "192.0.2.10",
+                "destination_port": 5004, "rtp_enabled": true}],
+            "activation": {"mode": null, "requested_time": null, "activation_time": null},
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    /// Runs a Take from `now` until it is over; gives when it was.
+    fn run(
+        &mut self,
+        take: &mut Take,
+        mut now: Duration,
+        due: Option<Duration>,
+        takes: &dyn Fn(usize) -> Option<Duration>,
+    ) -> Duration {
+        let numbers: BTreeMap<SocketAddr, usize> =
+            (0..self.count).map(|n| (Hall::addr(n), n)).collect();
+        let mut out: Vec<(Duration, Call, bool)> = Vec::new();
+        for _ in 0..100_000 {
+            while let Some(call) = take.poll(now) {
+                let after = match numbers.get(&call.addr) {
+                    None => {
+                        self.files.push(now);
+                        Some(Duration::from_millis(5))
+                    }
+                    Some(n) => {
+                        self.first.entry(*n).or_insert(now);
+                        if call.method == "PATCH" && takes(*n).is_some() {
+                            assert!(due.is_none_or(|due| now < due), "sent late");
+                            self.on.insert(*n, due.unwrap_or(now));
+                        }
+                        takes(*n)
+                    }
+                };
+                let ends = now + after.unwrap_or(call.timeout);
+                out.push((ends, call, after.is_some()));
+            }
+            let devices: BTreeSet<_> = out.iter().map(|(_, c, _)| c.addr).collect();
+            self.most = self.most.max(devices.len());
+            if take.is_done() {
+                not_too_often(&self.files);
+                return now;
+            }
+            let next = out
+                .iter()
+                .map(|(at, ..)| *at)
+                .chain(take.wake_at(now))
+                .min();
+            let next = next.expect("not over, and nothing is awaited");
+            let ended = out.iter().position(|(at, ..)| *at <= next);
+            assert!(next > now || ended.is_some(), "it would spin");
+            now = next;
+            let Some(at) = ended else { continue };
+            let (_, call, answered) = out.remove(at);
+            let reply = if !answered {
+                Reply::Failed(Failure::Timeout)
+            } else if call.addr == host_addr() {
+                host_answer(&call)
+            } else {
+                let on = self
+                    .on
+                    .get(&numbers[&call.addr])
+                    .is_some_and(|at| *at <= now);
+                Reply::Answer {
+                    status: 200,
+                    body: Hall::shows(on),
+                }
+            };
+            take.answer(now, call.id, reply);
+        }
+        panic!("the Take never ended");
+    }
+
+    fn new(count: usize) -> Hall {
+        Hall {
+            count,
+            on: BTreeMap::new(),
+            most: 0,
+            first: BTreeMap::new(),
+            files: Vec::new(),
+        }
+    }
+}
+
+#[test]
+fn forty_dead_devices_at_the_front_hold_up_nobody() {
+    let start = secs(10);
+    let due = start + secs(2);
+    let when = When::At { tai: tai(due), due };
+    let dead = |n: usize| (n >= 40).then_some(Duration::from_millis(20));
+    let mut hall = Hall::new(300);
+    let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
+    let mut take = make();
+    hall.run(&mut take, start, Some(due), &dead);
+    let report = take.report();
+    assert_eq!((report.done.len(), report.not_done.len()), (260, 40));
+    // And of the dead it says that they did not answer, not that they
+    // were late.
+    for line in &report.not_done {
+        assert_eq!(
+            line.outcome,
+            Outcome::NoAnswer {
+                stage: Stage::Before,
+                failure: Failure::Timeout
+            }
+        );
+    }
+
+    // Known not to answer: they go last, and cost the others nothing.
+    let mut hall = Hall::new(300);
+    let gone: BTreeSet<IpAddr> = (0..40).map(|n| Hall::addr(n).ip()).collect();
+    let mut take = make().silent_last(&|ip| gone.contains(&ip));
+    hall.run(&mut take, start, Some(due), &dead);
+    assert_eq!(take.report().done.len(), 260);
+    let healthy = (40..300).map(|n| hall.first[&n]).max().unwrap();
+    let silent = (0..40).map(|n| hall.first[&n]).min().unwrap();
+    assert!(healthy <= silent, "{healthy:?} {silent:?}");
+    // The report is in the order given all the same.
+    assert_eq!(take.report().not_done[0].addr, Hall::addr(0));
+}
+
+#[test]
+fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
+    // Sixteen places every half second: a lead time of four and a half is
+    // enough, and there is no wait for the first time-outs (5 s).
+    let start = secs(10);
+    let due = start + Duration::from_millis(4_500);
+    let when = When::At { tai: tai(due), due };
+    let dead = |n: usize| (n >= 100).then_some(Duration::from_millis(20));
+    let known = |s: &Silent, now| {
+        let is = |n: &usize| s.contains(now, Hall::addr(*n).ip());
+        (0..300).filter(is).count()
+    };
+    let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
+    let mut hall = Hall::new(300);
+    let mut take = make();
+    hall.run(&mut take, start, Some(due), &dead);
+    assert_eq!(take.report().done.len(), 200);
+    // The next one knows them: they cost the others nothing.
+    let mut silent = Silent::new();
+    silent.learn(start, &take);
+    assert_eq!(known(&silent, start), 100);
+    let due = start + secs(1);
+    let when = When::At { tai: tai(due), due };
+    let mut hall = Hall::new(300);
+    let mut take = Take::new(Hall::entries(300), when, None, &Config::default(), &still)
+        .unwrap()
+        .silent_last(&|ip| silent.contains(start, ip));
+    hall.run(&mut take, start, Some(due), &dead);
+    assert_eq!(take.report().done.len(), 200);
+    // Most of the hundred were not asked before the time came: what is
+    // known of them stays.
+    silent.learn(start, &take);
+    assert_eq!(known(&silent, start), 100);
+    // Ten are back, and are no longer put last after that.
+    let back = |n: usize| (!(10..100).contains(&n)).then_some(Duration::from_millis(20));
+    let mut hall = Hall::new(300);
+    let mut take = Take::new(
+        Hall::entries(300),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    )
+    .unwrap()
+    .silent_last(&|ip| silent.contains(start, ip));
+    hall.run(&mut take, start, None, &back);
+    silent.learn(start, &take);
+    assert_eq!((take.report().done.len(), known(&silent, start)), (210, 90));
+    // One is heard elsewhere; and none is held to be dead for ever.
+    silent.heard(Hall::addr(50).ip());
+    assert_eq!(known(&silent, start + secs(299)), 89);
+    assert_eq!(known(&silent, start + secs(300)), 0);
+}
+
+/// One device of many Receivers, each answer of which takes `takes`; the
+/// Sender's device takes `file`; `None`: it says nothing. Gives how many
+/// are active in the end, when it was, the oldest question that a change
+/// went out on, and how often a file was asked for at most.
+fn slow_device(
+    count: usize,
+    senders: u8,
+    bulk: bool,
+    takes: Option<Duration>,
+    file: Duration,
+) -> (usize, Duration, Duration, usize) {
+    let control = node().control();
+    let ids: Vec<Uuid> = (0..count)
+        .map(|n| {
+            let mut id = [3; 16];
+            id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            Uuid::new_v4(id)
+        })
+        .collect();
+    let mut o = Operation::new(
+        control,
+        Side::Receiver,
+        ids.iter()
+            .zip((0..senders).cycle())
+            .map(|(id, k)| Item::connect(*id, saw_at(100 + k), SDP))
+            .collect(),
+        When::Now,
+        CallId(0),
+        Config::default(),
+        &|id| (100..100 + senders).map(saw_at).find(|s| s.sender == id),
+    )
+    .unwrap();
+    let start = secs(1);
+    let mut now = start;
+    let mut on: BTreeMap<String, Value> = BTreeMap::new();
+    let mut asked: BTreeMap<String, Duration> = BTreeMap::new();
+    let mut oldest = Duration::ZERO;
+    let mut files: BTreeMap<SocketAddr, Vec<Duration>> = BTreeMap::new();
+    let own = control_addr();
+    let mut out: Vec<(Duration, Call)> = Vec::new();
+    while !o.is_done() && now < start + secs(600) {
+        while let Some(call) = o.poll(now) {
+            let of = |t: &str| t.split('/').nth_back(1).unwrap().to_owned();
+            let mut change = |id: &str| {
+                oldest = oldest.max(now - asked[id]);
+            };
+            match call.method {
+                "PATCH" => change(&of(&call.target)),
+                "POST" => {
+                    let items: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                    for i in items.as_array().unwrap() {
+                        change(i["id"].as_str().unwrap());
+                    }
+                }
+                _ if call.addr == own => {
+                    asked.insert(of(&call.target), now);
+                }
+                _ => files.entry(call.addr).or_default().push(now),
+            }
+            let time = if call.addr != own {
+                file
+            } else {
+                takes.unwrap_or(call.timeout)
+            };
+            out.push((now + time, call));
+        }
+        if o.is_done() {
+            break;
+        }
+        let wake = o.wake_at(now);
+        assert!(wake.is_none_or(|at| at > now), "it would spin at {now:?}");
+        let next = out.iter().map(|(at, _)| *at).chain(wake).min();
+        now = next.expect("not over, and nothing is awaited");
+        let Some(at) = out.iter().position(|(at, _)| *at <= now) else {
+            continue;
+        };
+        let (_, call) = out.remove(at);
+        let id = call.target.split('/').nth_back(1).unwrap().to_owned();
+        let yes = |body| Reply::Answer { status: 200, body };
+        let reply = match call.method {
+            _ if call.addr != own => yes(SDP.as_bytes().to_vec()),
+            _ if takes.is_none() => Reply::Failed(Failure::Timeout),
+            "POST" if !bulk => Reply::Answer {
+                status: 404,
+                body: Vec::new(),
+            },
+            "POST" => {
+                let items: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                let each = items.as_array().unwrap().iter().map(|i| {
+                    on.insert(
+                        i["id"].as_str().unwrap().to_owned(),
+                        i["params"]["sender_id"].clone(),
+                    );
+                    json!({"id": i["id"], "code": 200})
+                });
+                yes(Value::from_iter(each).to_string().into_bytes())
+            }
+            "PATCH" => {
+                let body: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                on.insert(id, body["sender_id"].clone());
+                yes(Vec::new())
+            }
+            _ => {
+                let shows = Hall::shows(on.contains_key(&id));
+                let mut shows: Value = serde_json::from_slice(&shows).unwrap();
+                shows["sender_id"] = on.get(&id).cloned().unwrap_or(Value::Null);
+                yes(shows.to_string().into_bytes())
+            }
+        };
+        o.answer(now, call.id, reply);
+    }
+    let active = o.outcomes().filter(|(_, o)| o.is_shown()).count();
+    files.values().for_each(|f| not_too_often(f));
+    (
+        active,
+        now - start,
+        oldest,
+        files.values().map(Vec::len).max().unwrap_or(0),
+    )
+}
+
+fn control_addr() -> SocketAddr {
+    node().addr
+}
+
+#[test]
+fn a_slow_device_of_many_receivers_is_done_all_the_same() {
+    // The review of 5058ad3: 40 Receivers at 1.3 s an answer got no
+    // change in 45 s; the reads took every place, and grew old.
+    let ms = Duration::from_millis;
+    for (bulk, senders) in [(true, 1), (false, 1), (true, 40), (false, 40)] {
+        for (takes, file) in [
+            (1_300, 2),
+            (1_300, 5),
+            (1_300, 1_300),
+            (900, 1_600),
+            (3_000, 700),
+            (5, 1_300),
+            (5, 2),
+            (300, 2),
+        ] {
+            let (active, took, oldest, files) =
+                slow_device(40, senders, bulk, Some(ms(takes)), ms(file));
+            println!(
+                "bulk {bulk}, {senders} senders, {takes} ms, file {file} ms: {active} in {took:?}, oldest \
+                 {oldest:?}, {files} reads of the file"
+            );
+            // About once for each round of reads, and no more.
+            assert!(files <= 45, "{files}");
+            assert_eq!(active, 40, "{bulk} {takes} {file}");
+            assert!(took <= secs(45) || takes > 1_300, "{took:?}");
+            // As old as it must be, and no older.
+            assert!(oldest <= ms(1_000).max(ms(takes + 250)), "{oldest:?}");
+        }
+    }
+}
+
+#[test]
+fn a_dead_device_is_found_dead_once_and_its_senders_are_left_alone() {
+    // The review of c85c15f: 110,001 reads of the Sender's file in 70 s;
+    // and each Receiver of the device waited for in turn.
+    for count in [1, 8, 40] {
+        let (active, took, _, files) = slow_device(count, 1, true, None, Duration::from_millis(2));
+        assert_eq!((active, took, files), (0, secs(5), 1), "{count}");
+    }
+}
+
+#[test]
+fn a_file_that_many_devices_need_is_read_for_all_of_them() {
+    // 300 devices, one Sender: `Hall::run` sees that nobody asks twice in
+    // half a second.
+    let quick = |_: usize| Some(Duration::from_millis(20));
+    let mut hall = Hall::new(300);
+    let mut take = Take::new(
+        Hall::entries(300),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    )
+    .unwrap();
+    let end = hall.run(&mut take, secs(1), None, &quick);
+    assert!(take.report().all_done());
+    println!(
+        "300 devices in {:?}, {} reads",
+        end - secs(1),
+        hall.files.len()
+    );
+    assert!(hall.files.len() <= 4, "{:?}", hall.files);
+}
+
+#[test]
+fn sixteen_devices_have_a_place_and_the_silent_wait_beside() {
+    // Every one of 200 answers: never more than 16 at a time (and the
+    // Sender's).
+    let quick = |_: usize| Some(Duration::from_millis(20));
+    let mut hall = Hall::new(200);
+    let make = |count| {
+        Take::new(
+            Hall::entries(count),
+            When::Now,
+            None,
+            &Config::default(),
+            &still,
+        )
+        .unwrap()
+    };
+    let mut take = make(200);
+    hall.run(&mut take, secs(1), None, &quick);
+    assert!(take.report().all_done());
+    assert!(hall.most <= 17, "{}", hall.most);
+
+    // None answers: 16 at once, 16 more each half second. Some time out
+    // before the 256 that may wait beside are there.
+    let mut hall = Hall::new(400);
+    let mut take = make(400);
+    hall.run(&mut take, secs(1), None, &|_| None);
+    assert_eq!(take.report().not_done.len(), 400);
+    assert!((160..=177).contains(&hall.most), "{}", hall.most);
+    let at = |ms: u64| {
+        let by = secs(1) + Duration::from_millis(ms);
+        hall.first.values().filter(|t| **t <= by).count()
+    };
+    // (The Senders' files come after 5 ms: the last that was heard.)
+    assert_eq!([at(0), at(499), at(510), at(1_015)], [16, 16, 32, 48]);
+    assert_eq!(at(2_100), 80);
+
+    // A slow one, three quarters of a second for each answer, gives its
+    // place up, takes one again, and is done.
+    let mut hall = Hall::new(100);
+    let mut take = make(100);
+    hall.run(&mut take, secs(1), None, &|n| {
+        Some(Duration::from_millis(if n < 30 { 750 } else { 20 }))
+    });
+    assert!(take.report().all_done(), "{}", take.report());
+}
+
+#[test]
+fn a_device_whose_answer_has_begun_keeps_its_place() {
+    let mut take = Take::new(
+        Hall::entries(17),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    )
+    .unwrap();
+    let mut calls = Vec::new();
+    while let Some(call) = take.poll(secs(1)) {
+        calls.push(call);
+    }
+    let last = |calls: &[Call]| calls.iter().any(|c| c.addr == Hall::addr(16));
+    assert!(!last(&calls));
+    // Its first byte came after 400 ms: a quarter of a second later it
+    // still has its place, and so have all the others that began.
+    let at = |ms| secs(1) + Duration::from_millis(ms);
+    for call in &calls {
+        take.heard(at(400), call.id);
+    }
+    assert!(take.poll(at(650)).is_none());
+    assert_eq!(take.wake_at(at(650)), Some(at(900)));
+    assert_eq!(take.poll(at(900)).unwrap().addr, Hall::addr(16));
+}
+
+#[test]
+fn a_pending_change_is_named_in_undo_and_can_be_cancelled() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let now = secs(10);
+    let lead = secs(2);
+    let when = When::At {
+        tai: tai(now + lead),
+        due: now + lead,
+    };
+    let mut o = op(&n, vec![connect(id)], when);
+    while let Some(call) = o.poll(now) {
+        let reply = n.answer(&call, tai(now));
+        o.answer(now, call.id, reply);
+    }
+    assert_eq!(o.outcome(id), Some(&Outcome::Accepted));
+    let undo = o.undo();
+    assert!(undo.items.is_empty() && undo.unread.is_empty());
+    assert_eq!(undo.pending.len(), 1);
+    // The person cancels before the time.
+    let mut cancel = op(&n, undo.pending, When::Cancel);
+    run(&mut cancel, &mut [&mut n], now + secs(1));
+    let out = cancel.outcome(id).unwrap();
+    assert_eq!(*out, Outcome::Cancelled);
+    assert_eq!(out.to_string(), "cancelled; nothing will switch");
+    assert!(out.is_shown());
+    assert_eq!(
+        n.bodies.last().unwrap().1,
+        json!({"activation": {"mode": null, "requested_time": null}})
+    );
+    // The time comes and nothing switches; the first operation says so.
+    run(&mut o, &mut [&mut n], now + secs(1));
+    assert_eq!(n.active(id)["sender_id"], Value::Null);
+    assert!(matches!(
+        o.outcome(id),
+        Some(Outcome::AcceptedNotShown { .. })
+    ));
+    assert!(cancel.undo().is_empty());
+}
+
+#[test]
+fn a_device_whose_clock_is_behind_is_not_confirmed_and_may_still_switch() {
+    let mut n = node();
+    n.behind = secs(30);
+    let id = n.receivers[0];
+    let now = secs(100);
+    let lead = secs(2);
+    let when = When::At {
+        tai: tai(now + lead),
+        due: now + lead,
+    };
+    let mut o = op(&n, vec![connect(id)], when);
+    let end = run(&mut o, &mut [&mut n], now);
+    let out = o.outcome(id).unwrap();
+    assert!(matches!(out, Outcome::NotConfirmed { .. }), "{out:?}");
+    assert_eq!(out.to_string(), "not confirmed; it may still switch");
+    assert!(out.is_final() && !out.is_shown());
+    assert_eq!(end, now + lead + Duration::from_millis(250) + secs(3));
+    // It can be cancelled, and is not put back blind.
+    let undo = o.undo();
+    assert!(undo.items.is_empty() && undo.unread.is_empty());
+    assert_eq!(undo.pending.len(), 1);
+    // Left alone, it does switch, half a minute late.
+    let at = n.clock(tai(now + secs(40)));
+    n.api.poll(at, &mut n.face);
+    assert_eq!(n.active(id)["sender_id"], json!(sender().to_string()));
+}
+
+#[test]
+fn an_honest_slow_device_is_read_again_for_two_seconds() {
+    // 200 at once, and `/active` shows it 300 ms later.
+    let mut n = node();
+    n.slow = Some(Duration::from_millis(300));
+    let id = n.receivers[0];
+    let now = secs(10);
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let end = run(&mut o, &mut [&mut n], now);
+    assert_eq!(o.outcome(id), Some(&Outcome::Active { answered: true }));
+    assert_eq!(end, now + Duration::from_millis(500));
+    // One that needs three seconds is said as it is after two.
+    let mut n = node();
+    n.slow = Some(secs(3));
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let end = run(&mut o, &mut [&mut n], now);
+    assert!(matches!(
+        o.outcome(id),
+        Some(Outcome::AcceptedNotShown { .. })
+    ));
+    assert_eq!(end, now + secs(2));
+}
+
+#[test]
+fn an_answer_that_is_no_active_of_is05_sends_nothing() {
+    for made_up in [
+        json!({}),
+        json!({"master_enable": true}),
+        json!({"master_enable": "yes", "transport_params": [], "activation": {}, "sender_id": null}),
+        json!({"master_enable": true, "transport_params": {}, "activation": {}, "sender_id": null}),
+        json!({"master_enable": true, "transport_params": [], "activation": {}}),
+    ] {
+        let mut n = node();
+        let id = n.receivers[0];
+        n.active_answer = Some(made_up.clone());
+        let mut o = op(&n, vec![connect(id)], When::Now);
+        run(&mut o, &mut [&mut n], secs(1));
+        assert_eq!(
+            o.outcome(id),
+            Some(&Outcome::NoAnswer {
+                stage: Stage::Before,
+                failure: Failure::Unreadable
+            }),
+            "{made_up}"
+        );
+        assert_eq!((n.sent("PATCH"), n.sent("POST")), (0, 0), "{made_up}");
+    }
+}
+
+#[test]
+fn no_link_is_called_that_the_peer_filter_does_not_admit() {
+    let from = ip("192.0.2.5");
+    let local = |addr: IpAddr| addr == ip("192.0.2.10");
+    let device = |host: &str| {
+        json!({"controls": [{
+            "type": "urn:x-nmos:control:sr-ctrl/v1.1",
+            "href": format!("http://{host}/x-nmos/connection/v1.1/"),
+        }]})
+        .to_string()
+    };
+    assert!(control_of(&device("192.0.2.10:3212"), from, &local).is_ok());
+    assert_eq!(
+        control_of(&device("198.51.100.7"), from, &local),
+        Err(ControlFault::Link(LinkFault::NotAdmitted))
+    );
+    // An IPv4 address written as IPv6 is the same host to the filter.
+    assert!(control_of(&device("[::ffff:192.0.2.10]:3212"), from, &local).is_ok());
+    let s = |href: &str| json!({"id": "x", "manifest_href": href}).to_string();
+    assert!(manifest_link(&s("http://192.0.2.10/a.sdp"), from, &local).is_ok());
+    assert_eq!(
+        manifest_link(&s("http://198.51.100.7/a.sdp"), from, &local),
+        Err(ManifestFault::Link(LinkFault::NotAdmitted))
+    );
+    assert_eq!(
+        LinkFault::NotAdmitted.to_string(),
+        "link refused: not an address that is allowed here"
+    );
+    // What a person saw of a Sender whose file is elsewhere has no file.
+    let text = json!({
+        "id": sender().to_string(),
+        "device_id": Uuid::new_v4([7; 16]).to_string(),
+        "manifest_href": "http://198.51.100.7/a.sdp",
+    });
+    let seen = Shown::read(sender(), &text.to_string(), "Mic 1", None, from, &local).unwrap();
+    assert_eq!(seen.manifest, None);
+}
+
+/// Runs a click on one Receiver whose `/active` then reads `shows` in
+/// place of its own legs, and gives what is said of it.
+fn said_when_shown(sdp: &str, legs: Value) -> Outcome {
+    said_with_file(sdp, legs, sdp)
+}
+
+/// The same, with the file the device shows.
+fn said_with_file(sdp: &str, legs: Value, file: &str) -> Outcome {
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut item = Item::connect(id, saw(), sdp);
+    item = item.held(&n.active(id).to_string());
+    host(Some(sdp));
+    let mut o = op(&n, vec![item], When::Now);
+    let patch = to_request(&mut o, &mut n, secs(1));
+    o.answer(
+        secs(1),
+        patch.id,
+        Reply::Answer {
+            status: 200,
+            body: Vec::new(),
+        },
+    );
+    n.active_answer = Some(json!({
+        "sender_id": sender().to_string(), "master_enable": true,
+        "transport_file": {"data": file, "type": "application/sdp"},
+        "transport_params": legs,
+        "activation": {"mode": "activate_immediate", "requested_time": null, "activation_time": "1:0"},
+    }));
+    run(&mut o, &mut [&mut n], secs(1));
+    o.outcome(id).unwrap().clone()
+}
+
+fn what(out: &Outcome) -> Vec<&str> {
+    match out {
+        Outcome::AcceptedNotShown { differences, .. } => {
+            differences.iter().map(|d| d.what.as_str()).collect()
+        }
+        _ => panic!("{out:?}"),
+    }
+}
+
+#[test]
+fn a_leg_that_is_off_or_still_plays_something_else_is_not_active() {
+    let leg = |group: &str, source: Value, on: bool| {
+        json!({"multicast_ip": group, "source_ip": source, "interface_ip": "192.0.2.10",
+               "destination_port": 5004, "rtp_enabled": on})
+    };
+    let good = || leg("239.69.1.2", json!("192.0.2.99"), true);
+    let active = Outcome::Active { answered: true };
+    assert_eq!(said_when_shown(SDP, json!([good()])), active);
+    // The right group, and the leg is switched off: nothing is heard.
+    let out = said_when_shown(SDP, json!([leg("239.69.1.2", json!("192.0.2.99"), false)]));
+    assert_eq!(what(&out), ["transport_params[0].rtp_enabled"]);
+    // A stream of one path: the second leg still plays the old one.
+    let old = |on| leg("239.69.9.9", json!("192.0.2.77"), on);
+    let out = said_when_shown(SDP, json!([good(), old(true)]));
+    assert_eq!(what(&out), ["transport_params[1].rtp_enabled"]);
+    // Off, as IS-05 asks of it: what it holds does not matter.
+    assert_eq!(said_when_shown(SDP, json!([good(), old(false)])), active);
+
+    // A stream with no source filter: the old one's must not stay. The
+    // address the stream's own origin gives is no other stream.
+    let any = SDP.replace("a=source-filter: incl IN IP4 239.69.1.2 192.0.2.99\r\n", "");
+    let from = |source| json!([leg("239.69.1.2", source, true)]);
+    assert_eq!(said_when_shown(&any, from(Value::Null)), active);
+    assert_eq!(said_when_shown(&any, from(json!("192.0.2.99"))), active);
+    let out = said_when_shown(&any, from(json!("192.0.2.77")));
+    assert_eq!(what(&out), ["transport_params[0].source_ip"]);
+
+    // A stream to one host: no group may stay joined.
+    let unicast = any.replace("239.69.1.2/32", "192.0.2.10");
+    let legs = |group: Value| {
+        json!([{"multicast_ip": group, "source_ip": null, "interface_ip": "192.0.2.10",
+                "destination_port": 5004, "rtp_enabled": true}])
+    };
+    assert_eq!(said_when_shown(&unicast, legs(Value::Null)), active);
+    let out = said_when_shown(&unicast, legs(json!("239.69.9.9")));
+    assert_eq!(what(&out), ["transport_params[0].multicast_ip"]);
+}
+
+/// A change of only some of a Receiver's values, and `/active` as it
+/// reads afterwards: what undo makes of it.
+fn undo_after(patch: Value, before: &Value, after: &Value) -> connect::Undo {
+    let mut n = node();
+    let id = n.receivers[0];
+    let Value::Object(patch) = patch else {
+        panic!("a patch is an object")
+    };
+    n.active_answer = Some(before.clone());
+    let mut o = op(&n, vec![Item::raw(id, patch)], When::Now);
+    let request = to_request(&mut o, &mut n, secs(1));
+    o.answer(
+        secs(1),
+        request.id,
+        Reply::Answer {
+            status: 200,
+            body: Vec::new(),
+        },
+    );
+    n.active_answer = Some(after.clone());
+    run(&mut o, &mut [&mut n], secs(1));
+    o.undo()
+}
+
+#[test]
+fn undo_puts_back_only_what_this_operation_changed() {
+    let shows = |sender: Value, on: bool, group: &str, port: u16| {
+        json!({
+            "sender_id": sender, "master_enable": on,
+            "transport_file": {"data": null, "type": null},
+            "transport_params": [{"multicast_ip": group, "source_ip": null,
+                "interface_ip": "192.0.2.10", "destination_port": port, "rtp_enabled": true}],
+            "activation": {"mode": null, "requested_time": null, "activation_time": null},
+        })
+    };
+    let a = json!(Uuid::new_v4([0xaa; 16]).to_string());
+    let before = shows(a.clone(), true, "239.1.1.1", 5004);
+    let id = node().receivers[0];
+    let counts = |u: &connect::Undo| (u.items.len(), u.left.clone());
+
+    // Only a group was asked for.
+    let group = json!({"transport_params": [{"multicast_ip": "239.2.2.2"}]});
+    let ours = shows(a.clone(), true, "239.2.2.2", 5004);
+    assert_eq!(
+        counts(&undo_after(group.clone(), &before, &ours)),
+        (1, vec![])
+    );
+    for theirs in [
+        // Another controller set another group; or ours and then the
+        // port; or took the Receiver off; or gave it to its own Sender.
+        shows(a.clone(), true, "239.3.3.3", 5004),
+        shows(a.clone(), true, "239.2.2.2", 6000),
+        shows(Value::Null, true, "239.2.2.2", 5004),
+        shows(
+            json!(Uuid::new_v4([0xbb; 16]).to_string()),
+            true,
+            "239.2.2.2",
+            5004,
+        ),
+        shows(a.clone(), false, "239.2.2.2", 5004),
+    ] {
+        let undo = undo_after(group.clone(), &before, &theirs);
+        assert_eq!(counts(&undo), (0, vec![id]), "{theirs}");
+    }
+
+    // Only the enable was asked for, and somebody moved the group.
+    let off = json!({"master_enable": false});
+    let ours = shows(a.clone(), false, "239.1.1.1", 5004);
+    assert_eq!(
+        counts(&undo_after(off.clone(), &before, &ours)),
+        (1, vec![])
+    );
+    let theirs = shows(a, false, "239.3.3.3", 5004);
+    assert_eq!(counts(&undo_after(off, &before, &theirs)), (0, vec![id]));
+}
+
+#[test]
+fn a_scheduled_change_whose_answer_was_lost_can_be_cancelled_too() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let now = secs(10);
+    let when = When::At {
+        tai: tai(now + secs(5)),
+        due: now + secs(5),
+    };
+    let mut o = op(&n, vec![connect(id)], when);
+    let patch = to_request(&mut o, &mut n, now);
+    // On its way: it may have reached the device.
+    assert_eq!(o.undo().pending.len(), 1);
+    n.answer(&patch, tai(now));
+    o.answer(now, patch.id, Reply::Failed(Failure::Timeout));
+    assert_eq!(o.outcome(id), Some(&Outcome::Waiting));
+    let undo = o.undo();
+    assert_eq!((undo.items.len(), undo.pending.len()), (0, 1));
+    let mut cancel = op(&n, undo.pending, When::Cancel);
+    run(&mut cancel, &mut [&mut n], now + secs(1));
+    assert_eq!(cancel.outcome(id), Some(&Outcome::Cancelled));
+    n.api.poll(tai(now + secs(9)), &mut n.face);
+    assert_eq!(n.active(id)["sender_id"], Value::Null, "nothing switched");
+
+    // Lost, and the device's clock is behind: it may still switch, and
+    // "no answer; the device does not show it" would hide that.
+    let mut n = node();
+    n.behind = secs(30);
+    let mut o = op(&n, vec![connect(id)], when);
+    let patch = to_request(&mut o, &mut n, now);
+    n.answer(&patch, tai(now));
+    o.answer(now, patch.id, Reply::Failed(Failure::Timeout));
+    run(&mut o, &mut [&mut n], now);
+    let out = o.outcome(id).unwrap();
+    assert!(matches!(out, Outcome::NotConfirmed { .. }), "{out:?}");
+    assert_eq!(o.undo().pending.len(), 1);
+
+    // Never reached it: there is nothing that waits.
+    let mut n = node();
+    let mut o = op(&n, vec![connect(id)], when);
+    let patch = to_request(&mut o, &mut n, now);
+    o.answer(now, patch.id, Reply::Failed(Failure::NoConnection));
+    run(&mut o, &mut [&mut n], now);
+    assert!(matches!(
+        o.outcome(id),
+        Some(Outcome::NoAnswer {
+            stage: Stage::Request,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_cancel_stops_only_the_change_it_is_for() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let now = secs(10);
+    let at = |s: u64| When::At {
+        tai: tai(now + secs(s)),
+        due: now + secs(s),
+    };
+    let start = |n: &mut Node, when| {
+        let mut o = op(n, vec![connect(id)], when);
+        while let Some(call) = o.poll(now) {
+            let reply = n.answer(&call, tai(now));
+            o.answer(now, call.id, reply);
+        }
+        assert_eq!(o.outcome(id), Some(&Outcome::Accepted));
+        o
+    };
+    let ours = start(&mut n, at(5));
+    let pending = ours.undo().pending;
+    // Another controller cancels ours and schedules its own.
+    let mut c = op(&n, pending.clone(), When::Cancel);
+    run(&mut c, &mut [&mut n], now);
+    let theirs = start(&mut n, at(7));
+    let sent = n.sent("PATCH");
+    let mut c = op(&n, pending.clone(), When::Cancel);
+    run(&mut c, &mut [&mut n], now + secs(1));
+    assert_eq!(c.outcome(id), Some(&Outcome::ChangedMeanwhile));
+    assert_eq!(n.sent("PATCH"), sent, "theirs is left alone");
+    drop(theirs);
+
+    // It switched before the cancel: that is not "cancelled".
+    let mut n = node();
+    let ours = start(&mut n, at(5));
+    n.api.poll(tai(now + secs(5)), &mut n.face);
+    let mut c = op(&n, ours.undo().pending, When::Cancel);
+    run(&mut c, &mut [&mut n], now + secs(6));
+    let out = c.outcome(id).unwrap();
+    assert_eq!(*out, Outcome::AlreadySwitched);
+    assert_eq!(out.to_string(), "too late to cancel: it has switched");
+    assert!(out.is_final() && !out.is_shown());
+    assert_eq!(n.sent("PATCH"), 1, "nothing to cancel was sent");
+
+    // A cancel is nothing else, and nothing else is a cancel: with
+    // "now" it would activate whatever is staged.
+    let make = |item: Item, when| {
+        Operation::new(
+            n.control(),
+            Side::Receiver,
+            vec![item],
+            when,
+            CallId(0),
+            Config::default(),
+            &still,
+        )
+        .err()
+    };
+    let cancel = pending[0].clone();
+    assert_eq!(
+        make(cancel, When::Now),
+        Some(OperationFault::NotACancel(id))
+    );
+    assert_eq!(
+        make(Item::receiver(id, &disconnect_patch()), When::Cancel),
+        Some(OperationFault::NotACancel(id))
+    );
+}
+
+/// A Sender numbered `n` as a person saw it: its file is on a device of
+/// its own, `192.0.2.<n>`.
+fn saw_at(n: u8) -> Shown {
+    let id = Uuid::new_v4([n; 16]);
+    let text = json!({"id": id, "device_id": Uuid::new_v4([7; 16]),
+                      "manifest_href": format!("http://192.0.2.{n}/a.sdp")});
+    Shown::read(
+        id,
+        &text.to_string(),
+        "Mic",
+        Some("Stagebox"),
+        ip("192.0.2.5"),
+        &all,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_silent_sender_holds_up_nobody_and_no_check_grows_old() {
+    // The review of 7624010, point 1: four Receivers whose Senders'
+    // devices say nothing, and one whose Sender answers.
+    let mut n = node();
+    let ids = n.receivers.clone();
+    let mut items: Vec<Item> = (0..4)
+        .map(|k| Item::connect(ids[k], saw_at(100 + k as u8), SDP))
+        .collect();
+    items.push(Item::connect(ids[4], saw_at(120), SDP));
+    let is = |id: Uuid| {
+        [100, 101, 102, 103, 120]
+            .map(saw_at)
+            .into_iter()
+            .find(|s| s.sender == id)
+    };
+    let mut o = Operation::new(
+        n.control(),
+        Side::Receiver,
+        items,
+        When::Now,
+        CallId(0),
+        Config::default(),
+        &is,
+    )
+    .unwrap();
+    let start = secs(10);
+    let mut now = start;
+    let mut silent = Vec::new();
+    let mut sent_at = None;
+    while sent_at.is_none() {
+        while let Some(call) = o.poll(now) {
+            if call.addr == n.addr {
+                if call.method == "PATCH" {
+                    sent_at = Some(now);
+                }
+                let reply = n.answer(&call, tai(now));
+                o.answer(now, call.id, reply);
+            } else if call.addr.ip() == ip("192.0.2.120") {
+                let body = SDP.as_bytes().to_vec();
+                o.answer(now, call.id, Reply::Answer { status: 200, body });
+            } else {
+                silent.push(call.id);
+            }
+        }
+        now = o.wake_at(now).unwrap_or(now + Duration::from_millis(10));
+    }
+    assert_eq!(silent.len(), 4);
+    assert_eq!(sent_at, Some(start + Duration::from_millis(250)));
+    assert_eq!(
+        n.active(ids[4])["sender_id"],
+        json!(saw_at(120).sender.to_string())
+    );
+
+    // One silent device answers after four seconds, when another
+    // controller has long taken its Receiver: that is seen, and left.
+    let late = start + secs(4);
+    let theirs = n.other_connects(ids[0], tai(late));
+    let reads = |n: &Node| {
+        let end = format!("{}/active", ids[0]);
+        n.log.iter().filter(|(_, t)| t.ends_with(&end)).count()
+    };
+    assert_eq!(reads(&n), 1);
+    let body = SDP.as_bytes().to_vec();
+    o.answer(late, silent[0], Reply::Answer { status: 200, body });
+    while let Some(call) = o.poll(late) {
+        let reply = n.answer(&call, tai(late));
+        o.answer(late, call.id, reply);
+    }
+    assert_eq!(reads(&n), 2, "read again right before");
+    assert_eq!(o.outcome(ids[0]), Some(&Outcome::ChangedMeanwhile));
+    assert_eq!(n.active(ids[0]), theirs);
+    assert!(!o.undo().items.iter().any(|i| i.id == ids[0]));
+}
+
+#[test]
+fn undo_puts_back_what_was_there_right_before_our_change() {
+    // The Sender's file comes three seconds late. Until then a third
+    // party changed the Receiver and changed it back; what counts is
+    // the last read, right before the request.
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    let mut file = None;
+    while let Some(call) = o.poll(secs(1)) {
+        if call.addr == host_addr() {
+            file = Some(call);
+            continue;
+        }
+        let reply = n.answer(&call, tai(secs(1)));
+        o.answer(secs(1), call.id, reply);
+    }
+    let at = secs(4);
+    let file = file.unwrap();
+    o.answer(at, file.id, host_answer(&file));
+    let mut order = Vec::new();
+    while let Some(call) = o.poll(at) {
+        order.push(call.method);
+        let reply = n.answer(&call, tai(at));
+        o.answer(at, call.id, reply);
+    }
+    assert_eq!(order[..2], ["GET", "PATCH"]);
+
+    // A Sender's device that takes two seconds for each file, and a
+    // Receiver's that takes two for each read: no read is ever a second
+    // old, and still each is asked a few times at most.
+    let mut o = op(&n, vec![connect(n.receivers[1])], When::Now);
+    let mut now = secs(10);
+    let mut calls = 0;
+    while !o.is_done() && calls < 100 {
+        let Some(call) = o.poll(now) else {
+            // (It may have given up just now.)
+            now = o.wake_at(now).unwrap_or(now);
+            continue;
+        };
+        calls += 1;
+        let slow = call.method == "GET" && o.outcome(n.receivers[1]) == Some(&Outcome::Waiting);
+        if slow {
+            now += secs(2);
+        }
+        let reply = if call.addr == host_addr() {
+            host_answer(&call)
+        } else {
+            n.answer(&call, tai(now))
+        };
+        o.answer(now, call.id, reply);
+    }
+    assert!(calls <= 14, "{calls}");
+    // It is slow, not silent: its change goes out, on reads as young as
+    // it gives.
+    let out = o.outcome(n.receivers[1]);
+    assert_eq!(out, Some(&Outcome::Active { answered: true }));
+    assert_eq!(n.sent("PATCH"), 2, "one each");
+}
+
+#[test]
+fn many_receivers_of_silent_senders_wait_for_one_time_out() {
+    // 256 Receivers of 40 Senders on two silent devices: not 256 or 40
+    // time-outs one after another.
+    let n = node();
+    let mut items = Vec::new();
+    let of = |k: u8| {
+        let id = Uuid::new_v4([k + 1; 16]);
+        let text = json!({"id": id, "device_id": Uuid::new_v4([7; 16]),
+            "manifest_href": format!("http://192.0.2.{}/{k}.sdp", 100 + k % 2)});
+        Shown::read(id, &text.to_string(), "Mic", None, ip("192.0.2.5"), &all).unwrap()
+    };
+    for k in 0..=255u8 {
+        items.push(Item::connect(Uuid::new_v4([k; 16]), of(k % 40), SDP));
+    }
+    let is = |id: Uuid| (0..40).map(of).find(|s| s.sender == id);
+    let mut o = Operation::new(
+        n.control(),
+        Side::Receiver,
+        // (Version and variant bits make some IDs equal: one each.)
+        items
+            .into_iter()
+            .map(|i| (i.id, i))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect(),
+        When::Now,
+        CallId(0),
+        Config::default(),
+        &is,
+    )
+    .unwrap();
+    let mut now = secs(1);
+    let mut rounds = 0;
+    while !o.is_done() {
+        let mut files = Vec::new();
+        while let Some(call) = o.poll(now) {
+            if call.addr == n.addr {
+                let body = n.active(n.receivers[0]).to_string().into_bytes();
+                o.answer(now, call.id, Reply::Answer { status: 200, body });
+            } else {
+                files.push(call.id);
+            }
+        }
+        assert!(files.len() <= 8);
+        now += secs(5);
+        rounds += 1;
+        for id in files {
+            o.answer(now, id, Reply::Failed(Failure::Timeout));
+        }
+    }
+    assert_eq!(rounds, 1);
+}
+
+#[test]
+fn a_stream_names_its_sender_or_says_that_it_has_none() {
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut without = connect_patch(sender(), SDP);
+    let make = |item: Item| {
+        Operation::new(
+            n.control(),
+            Side::Receiver,
+            vec![item],
+            When::Now,
+            CallId(0),
+            Config::default(),
+            &still,
+        )
+    };
+    let refused = Some(OperationFault::StreamWithoutSender(id));
+    without.sender_id = None;
+    assert_eq!(make(Item::receiver(id, &without)).err(), refused);
+    without.sender_id = Some(None);
+    assert_eq!(make(Item::receiver(id, &without)).err(), refused);
+    let Value::Object(raw) = json!({"transport_file": {"data": SDP, "type": "application/sdp"}})
+    else {
+        unreachable!()
+    };
+    assert_eq!(make(Item::raw(id, raw)).err(), refused);
+    // A person gave the file itself.
+    let mut o = make(Item::connect_pasted_sdp(id, SDP)).unwrap();
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(o.outcome(id), Some(&Outcome::Active { answered: true }));
+    assert_eq!(n.active(id)["sender_id"], Value::Null);
+}
+
+#[test]
+fn cancelled_is_not_said_while_the_device_plays_what_was_asked() {
+    // It switched, and shows no activation of its own any more.
+    let now = secs(10);
+    let when = When::At {
+        tai: tai(now + secs(2)),
+        due: now + secs(2),
+    };
+    for (theirs, said) in [
+        (false, Outcome::AlreadySwitched),
+        (true, Outcome::NothingWaits),
+    ] {
+        let mut n = node();
+        let id = n.receivers[0];
+        let mut o = op(&n, vec![connect(id)], when);
+        while let Some(call) = o.poll(now) {
+            let reply = n.answer(&call, tai(now));
+            o.answer(now, call.id, reply);
+        }
+        let pending = o.undo().pending;
+        n.api.poll(tai(now + secs(3)), &mut n.face);
+        if theirs {
+            // And another controller has changed it since.
+            n.other_connects(id, tai(now + secs(4)));
+        }
+        let mut shows = n.active(id);
+        shows["activation"] =
+            json!({"mode": null, "requested_time": null, "activation_time": null});
+        n.active_answer = Some(shows);
+        let mut c = op(&n, pending, When::Cancel);
+        run(&mut c, &mut [&mut n], now + secs(5));
+        let out = c.outcome(id).unwrap();
+        assert_eq!(*out, said);
+        assert!(!out.is_shown() && out.is_final());
+    }
+    assert_eq!(
+        Outcome::NothingWaits.to_string(),
+        "nothing waits there; not known whether it switched"
+    );
+}
+
+/// A stream of two paths with one session-level filter for each group.
+const TWO: &str = "v=0\r\no=- 1 1 IN IP4 192.0.2.99\r\ns=Mic 1\r\nt=0 0\r\n\
+a=source-filter: incl IN IP4 239.1.1.1 192.0.2.1\r\n\
+a=source-filter: incl IN IP4 239.2.2.2 192.0.2.2 192.0.2.3\r\n\
+m=audio 5004 RTP/AVP 97\r\nc=IN IP4 239.1.1.1/32\r\na=rtpmap:97 L24/48000/2\r\n\
+m=audio 5006 RTP/AVP 97\r\nc=IN IP4 239.2.2.2/32\r\na=rtpmap:97 L24/48000/2\r\n";
+
+#[test]
+fn honest_devices_are_believed() {
+    let legs = sdp_legs(TWO);
+    assert_eq!(legs[0].sources, [ip("192.0.2.1")]);
+    assert_eq!(legs[1].sources, [ip("192.0.2.2"), ip("192.0.2.3")]);
+    assert_eq!(
+        legs[1].to_string(),
+        "239.2.2.2:5006 from 192.0.2.2 or 192.0.2.3"
+    );
+    let leg = |group: &str, port: u16, source: &str| {
+        json!({"multicast_ip": group, "source_ip": source, "interface_ip": "192.0.2.10",
+               "destination_port": port, "rtp_enabled": true})
+    };
+    let active = Outcome::Active { answered: true };
+    let one = || leg("239.1.1.1", 5004, "192.0.2.1");
+    let two = |source: &str| leg("239.2.2.2", 5006, source);
+    // Both paths, and either source of the second.
+    assert_eq!(
+        said_when_shown(TWO, json!([one(), two("192.0.2.2")])),
+        active
+    );
+    assert_eq!(
+        said_when_shown(TWO, json!([one(), two("192.0.2.3")])),
+        active
+    );
+    // One leg only: either path.
+    assert_eq!(said_when_shown(TWO, json!([one()])), active);
+    assert_eq!(said_when_shown(TWO, json!([two("192.0.2.3")])), active);
+    // The first's source on the second's group, a stranger, the paths
+    // crossed: no.
+    for wrong in [
+        json!([one(), two("192.0.2.1")]),
+        json!([two("192.0.2.77")]),
+        json!([two("192.0.2.2"), one()]),
+    ] {
+        assert!(!said_when_shown(TWO, wrong.clone()).is_shown(), "{wrong}");
+    }
+    // A device that shows only the path it plays in its file; and one
+    // whose file has a path that is not the stream's.
+    let own = |sdp: String| said_with_file(TWO, json!([two("192.0.2.2")]), &sdp);
+    let second = TWO.replace(
+        "m=audio 5004 RTP/AVP 97\r\nc=IN IP4 239.1.1.1/32\r\na=rtpmap:97 L24/48000/2\r\n",
+        "",
+    );
+    assert_eq!(own(second.clone()), active);
+    let out = own(second.replace("239.2.2.2", "239.9.9.9"));
+    assert_eq!(what(&out), ["transport_file"]);
+}
+
+#[test]
+fn the_same_group_from_another_device_is_another_stream() {
+    // No source filter: only the origin tells them apart.
+    let filter = "a=source-filter: incl IN IP4 239.69.1.2 192.0.2.99\r\n";
+    let held = SDP.replace(filter, "");
+    let theirs = held.replace("o=- 1 1 IN IP4 192.0.2.99", "o=- 1 1 IN IP4 192.0.2.66");
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut o = op(&n, vec![Item::connect(id, saw(), &held)], When::Now);
+    host(Some(&theirs));
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(
+        o.outcome(id).unwrap().to_string(),
+        "Changed meanwhile: the stream was 239.69.1.2:5004, is now 239.69.1.2:5004 of another device (192.0.2.66)"
+    );
+    assert_eq!(n.sent("PATCH"), 0);
+    // A newer version of the same device's file is the same stream.
+    let newer = held.replace("o=- 1 1 ", "o=- 1 2 ");
+    host(Some(&newer));
+    let mut o = op(&n, vec![Item::connect(id, saw(), &held)], When::Now);
+    run(&mut o, &mut [&mut n], secs(1));
+    assert_eq!(o.outcome(id), Some(&Outcome::Active { answered: true }));
+}
+
+#[test]
+fn undo_looks_at_what_nobody_asked_for_and_at_the_old_sender() {
+    // Another controller changed an address of FEC, the interface or an
+    // extension between our request and our last read.
+    let shows = |on: bool, more: Value| {
+        let mut leg = json!({"multicast_ip": on.then_some("239.69.1.2"),
+            "source_ip": on.then_some("192.0.2.99"), "interface_ip": "192.0.2.10",
+            "destination_port": 5004, "rtp_enabled": true, "rtcp_destination_port": 5005,
+            "fec_destination_ip": null, "fec_mode": "1D", "ext_x": 1});
+        for (k, v) in more.as_object().unwrap() {
+            leg[k] = v.clone();
+        }
+        json!({"sender_id": on.then(|| sender().to_string()), "master_enable": on,
+            "transport_file": {"data": on.then_some(SDP), "type": on.then_some("application/sdp")},
+            "transport_params": [leg],
+            "activation": {"mode": null, "requested_time": null, "activation_time": null}})
+    };
+    let undo = |after: Value| {
+        let mut n = node();
+        let id = n.receivers[0];
+        n.active_answer = Some(shows(false, json!({})));
+        let mut o = op(&n, vec![connect(id)], When::Now);
+        let request = to_request(&mut o, &mut n, secs(1));
+        let body = Vec::new();
+        o.answer(secs(1), request.id, Reply::Answer { status: 200, body });
+        n.active_answer = Some(after);
+        run(&mut o, &mut [&mut n], secs(1));
+        assert!(o.outcome(id).unwrap().is_shown());
+        let u = o.undo();
+        (u.items.len(), u.left.len())
+    };
+    assert_eq!(undo(shows(true, json!({}))), (1, 0));
+    // What follows from the group by itself is the device's own.
+    assert_eq!(
+        undo(shows(true, json!({"fec_destination_ip": "239.69.1.2"}))),
+        (1, 0)
+    );
+    for theirs in [
+        json!({"fec_destination_ip": "239.5.5.5"}),
+        json!({"fec_mode": "2D"}),
+        json!({"rtcp_destination_port": 6000}),
+        json!({"interface_ip": "192.0.2.11"}),
+        json!({"ext_x": 2}),
+    ] {
+        assert_eq!(undo(shows(true, theirs.clone())), (0, 1), "{theirs}");
+    }
+
+    // What was there before is another Sender's stream, and that Sender
+    // is gone, or sends another stream now.
+    let mut n = node();
+    let id = n.receivers[0];
+    n.other_connects(id, tai(secs(1)));
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(2));
+    let items = o.undo().items;
+    assert_eq!(items.len(), 1);
+    let ours = n.active(id);
+    let back = |n: &mut Node, item: Item, is: &dyn Fn(Uuid) -> Option<Shown>| {
+        let mut b = Operation::new(
+            n.control(),
+            Side::Receiver,
+            vec![item],
+            When::Now,
+            CallId(0),
+            Config::default(),
+            is,
+        )
+        .unwrap();
+        run(&mut b, &mut [n], secs(5));
+        b.outcome(id).unwrap().clone()
+    };
+    let out = back(&mut n, items[0].clone(), &|_| None);
+    assert_eq!(out, Outcome::OldSenderGone);
+    assert_eq!(n.active(id), ours);
+    let theirs = |id: Uuid| {
+        let text = json!({"id": id, "device_id": Uuid::new_v4([9; 16]),
+                          "manifest_href": format!("http://{}/sdp/mic1", host_addr())});
+        Shown::read(id, &text.to_string(), "Other", None, ip("192.0.2.5"), &all)
+    };
+    host(Some(SDP));
+    let out = back(&mut n, items[0].clone(), &theirs);
+    assert!(matches!(out, Outcome::StreamChanged { .. }), "{out:?}");
+    assert_eq!(n.active(id), ours);
+    // It is as it was; or it is gone, and the person says so.
+    host(Some(OTHER_SDP));
+    let active = Outcome::Active { answered: true };
+    assert_eq!(back(&mut n, items[0].clone(), &theirs), active);
+    let mut o = op(&n, vec![connect(id)], When::Now);
+    run(&mut o, &mut [&mut n], secs(9));
+    let item = o.undo().items.remove(0).though_gone();
+    assert_eq!(back(&mut n, item, &|_| None), active);
+    assert_eq!(
+        n.active(id)["transport_params"][0]["multicast_ip"],
+        json!("239.69.9.9")
+    );
+}
+
+/// A small generator of numbers, the same for one seed.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn one_in(&mut self, n: u64) -> bool {
+        self.below(n) == 0
+    }
+}
+
+/// Whether a Receiver's `/active` is the stream we asked for, whole.
+fn is_ours(active: &Value) -> bool {
+    active["sender_id"] == json!(sender().to_string())
+        && active["master_enable"] == json!(true)
+        && active["transport_params"][0]["multicast_ip"] == json!("239.69.1.2")
+        && active["transport_params"][0]["source_ip"] == json!("192.0.2.99")
+}
+
+fn but_activation(mut v: Value) -> Value {
+    v.as_object_mut().unwrap().remove("activation");
+    v
+}
+
+/// Scripted devices and a second controller act at random around a
+/// Take and its undo. Whatever happens:
+///
+/// 1. "active" is only ever said when the device shows, at that moment,
+///    the stream that was asked for;
+/// 2. a Take never sends anything other than what was held, and nothing
+///    for a Receiver that was not as the person held it, nor anything
+///    when the Sender's file names another stream;
+/// 3. undo never changes a Receiver that does not show what we set.
+///
+/// `NMOS_SEED=n` runs one seed and prints its steps.
+#[test]
+fn active_is_what_the_device_shows_and_undo_touches_only_what_we_set() {
+    let one = std::env::var("NMOS_SEED")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    // `NMOS_SEEDS=n`: that many, by hand.
+    let many = std::env::var("NMOS_SEEDS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    let seeds: Vec<u64> = one.map_or((1..=many.unwrap_or(300)).collect(), |s| vec![s]);
+    let say = one.is_some();
+    for seed in seeds {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut n = node();
+        let ids = n.receivers.clone();
+        host(Some(SDP));
+        HOST.with_borrow_mut(|h| h.silent = false);
+        // The device's character.
+        for id in &ids {
+            match rng.below(12) {
+                0 => {
+                    n.face.refuse.insert(*id, NmosError::bad_request("no"));
+                }
+                1 => {
+                    n.face.ignore.insert(*id);
+                }
+                2 => {
+                    n.face.half.insert(*id);
+                }
+                _ => {}
+            }
+        }
+        if rng.one_in(4) {
+            n.slow = Some(Duration::from_millis(100 * rng.below(30)));
+        }
+        if rng.one_in(6) {
+            n.behind = secs(rng.below(20));
+        }
+        n.no_bulk = rng.one_in(4);
+        // What the person holds, and decides.
+        let mut now = secs(100);
+        let held: Vec<Value> = ids.iter().map(|id| n.active(*id)).collect();
+        let picked: Vec<usize> = (0..ids.len()).filter(|_| !rng.one_in(3)).collect();
+        // Before the Take: another controller, or another stream.
+        let mut not_as_held = BTreeSet::new();
+        for (i, id) in ids.iter().enumerate() {
+            if rng.one_in(6)
+                && but_activation(n.other_connects(*id, n.clock(tai(now))))
+                    != but_activation(held[i].clone())
+            {
+                not_as_held.insert(i);
+            }
+        }
+        let stream_changed = rng.one_in(8);
+        if stream_changed {
+            host(if rng.one_in(2) { Some(OTHER_SDP) } else { None });
+        }
+        let scheduled = rng.one_in(3);
+        let when = if scheduled {
+            When::At {
+                tai: tai(now + secs(2)),
+                due: now + secs(2),
+            }
+        } else {
+            When::Now
+        };
+        let entries: Vec<Entry> = picked
+            .iter()
+            .map(|i| Entry {
+                control: n.control(),
+                side: Side::Receiver,
+                item: Item::connect(ids[*i], saw(), SDP).held(&held[*i].to_string()),
+            })
+            .collect();
+        if say {
+            println!(
+                "seed {seed}: picked {picked:?}, not as held {not_as_held:?}, stream changed \
+                 {stream_changed}, {when:?}, slow {:?}, behind {:?}, no bulk {}",
+                n.slow, n.behind, n.no_bulk
+            );
+        }
+        let mut take = Take::new(entries, when, Some(secs(1)), &Config::default(), &still).unwrap();
+        n.log.clear();
+        n.bodies.clear();
+        let mut said_active = BTreeSet::new();
+        // The Take, with the world going on around it.
+        for _ in 0..10_000 {
+            while let Some(call) = take.poll(now) {
+                if rng.one_in(10) {
+                    let other = ids[rng.below(5) as usize];
+                    if say {
+                        println!("  {now:?} another controller takes {other}");
+                    }
+                    n.other_connects(other, n.clock(tai(now)));
+                }
+                let reply = match rng.below(12) {
+                    // Never reached it.
+                    0 => Reply::Failed(Failure::NoConnection),
+                    // Reached it; the answer is lost.
+                    1 => {
+                        n.answer(&call, tai(now));
+                        Reply::Failed(Failure::Timeout)
+                    }
+                    _ => n.answer(&call, tai(now)),
+                };
+                if say {
+                    let status = match &reply {
+                        Reply::Answer { status, .. } => status.to_string(),
+                        Reply::Failed(f) => format!("{f:?}"),
+                    };
+                    println!("  {now:?} {} {} -> {status}", call.method, call.target);
+                }
+                take.answer(now, call.id, reply);
+                // 1. Said active: the device shows it, now.
+                for op in take.operations() {
+                    for (id, outcome) in op.outcomes() {
+                        if matches!(outcome, Outcome::Active { .. }) && said_active.insert(id) {
+                            assert!(
+                                is_ours(&n.active(id)),
+                                "seed {seed}: {id} is said active and the device shows {}",
+                                n.active(id)
+                            );
+                        }
+                    }
+                }
+            }
+            if take.is_done() {
+                break;
+            }
+            now = take.wake_at(now).expect("not done, and nothing is due");
+            let at = n.clock(tai(now));
+            n.api.poll(at, &mut n.face);
+        }
+        assert!(take.is_done(), "seed {seed}: the Take never ended");
+        if say {
+            println!("{}", take.report());
+        }
+        // 2. Only what was held was ever sent.
+        let patch = serde_json::to_value(connect_patch(sender(), SDP)).unwrap();
+        for (target, body) in &n.bodies {
+            let sent: Vec<(String, Value)> = match body {
+                Value::Array(a) => a
+                    .iter()
+                    .map(|e| (e["id"].as_str().unwrap().to_owned(), e["params"].clone()))
+                    .collect(),
+                one => {
+                    let id = target.rsplit('/').nth(1).unwrap().to_owned();
+                    vec![(id, one.clone())]
+                }
+            };
+            for (id, mut params) in sent {
+                let at = ids
+                    .iter()
+                    .position(|i| i.to_string() == id)
+                    .unwrap_or_else(|| panic!("seed {seed}: sent for {id}, which is none of ours"));
+                assert!(picked.contains(&at), "seed {seed}: {id} was not picked");
+                assert!(
+                    !not_as_held.contains(&at),
+                    "seed {seed}: sent for {id}, which was not as the person held it"
+                );
+                assert!(
+                    !stream_changed,
+                    "seed {seed}: sent though the Sender's file names another stream"
+                );
+                let activation = params
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("activation")
+                    .unwrap();
+                assert_eq!(
+                    activation["mode"],
+                    json!(if scheduled {
+                        "activate_scheduled_absolute"
+                    } else {
+                        "activate_immediate"
+                    }),
+                    "seed {seed}"
+                );
+                let mut want = patch.clone();
+                want.as_object_mut().unwrap().remove("activation");
+                assert_eq!(params, want, "seed {seed}: not what was held");
+            }
+        }
+        // The world goes on; then the person asks to undo.
+        now += secs(60);
+        let at = n.clock(tai(now));
+        n.api.poll(at, &mut n.face);
+        n.slow = None;
+        n.stale = None;
+        n.face.refuse.clear();
+        n.face.ignore.clear();
+        n.face.half.clear();
+        for id in &ids {
+            if rng.one_in(5) {
+                n.other_connects(*id, n.clock(tai(now)));
+            }
+        }
+        let undo = take.undo();
+        // Another's Sender is in no list here: half the time the person
+        // says to connect it all the same.
+        let though_gone = rng.one_in(2);
+        let mut entries: Vec<Entry> = undo
+            .entries
+            .iter()
+            .cloned()
+            .map(|e| Entry {
+                item: if though_gone {
+                    e.item.though_gone()
+                } else {
+                    e.item
+                },
+                ..e
+            })
+            .collect();
+        for (_, side, id) in &undo.unread {
+            // Read, shown to the person, and then held to that.
+            let seen = n.active(*id).to_string();
+            if rng.one_in(4) {
+                n.other_connects(*id, n.clock(tai(now)));
+            }
+            entries.extend(take.undo_as_read(*side, *id, &seen));
+        }
+        let pre: Vec<Value> = ids.iter().map(|id| n.active(*id)).collect();
+        n.bodies.clear();
+        let mut back = Take::new(entries, When::Now, None, &Config::default(), &|_| None).unwrap();
+        run(&mut back, &mut [&mut n], now);
+        if !undo.pending.is_empty() {
+            let mut cancel = Take::new(
+                undo.pending,
+                When::Cancel,
+                None,
+                &Config::default(),
+                &|_| None,
+            )
+            .unwrap();
+            run(&mut cancel, &mut [&mut n], now);
+        }
+        // 3. What did not show our Sender is as it was.
+        for (i, id) in ids.iter().enumerate() {
+            let ours = pre[i]["sender_id"] == json!(sender().to_string());
+            if !ours {
+                assert_eq!(
+                    but_activation(n.active(*id)),
+                    but_activation(pre[i].clone()),
+                    "seed {seed}: undo changed {id}, which did not show what we set"
+                );
+            }
+        }
+        if say {
+            println!("undo: {}", back.report());
+        }
+    }
+}

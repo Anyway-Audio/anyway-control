@@ -158,6 +158,8 @@ pub enum Fine {
     FormatMismatch,
     NoOutputDevice,
     NoOutputs,
+    /// On, and not run: the device's limit is reached.
+    Held,
 }
 
 impl Fine {
@@ -173,6 +175,7 @@ impl Fine {
             Fine::FormatMismatch => n::FORMAT_MISMATCH,
             Fine::NoOutputDevice => n::NO_OUTPUT_DEVICE,
             Fine::NoOutputs => n::NO_OUTPUTS,
+            Fine::Held => n::HELD,
         }
     }
 }
@@ -219,6 +222,8 @@ pub enum SendFine {
     Unsupported,
     Conflict,
     NameConflict,
+    /// On, and not sent: the device's limit is reached.
+    Held,
 }
 
 impl SendFine {
@@ -238,6 +243,7 @@ impl SendFine {
             SendFine::Unsupported => n::UNSUPPORTED,
             SendFine::Conflict => n::CONFLICT,
             SendFine::NameConflict => n::NAME_CONFLICT,
+            SendFine::Held => n::HELD,
         }
     }
 }

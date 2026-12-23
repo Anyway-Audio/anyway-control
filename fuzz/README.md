@@ -57,6 +57,9 @@ Each must never panic, overflow, hang or allocate without bound.
 | `registry_query` | the NMOS registry's Query API given a query string, whole: basic queries, paging, downgrade, ancestry, RQL | the status is 200, 400, 409 or 501; a `Link` header holds nothing that ends its URL |
 | `registry_rql` | an RQL expression, in a query and in a subscription | the status |
 | `registration` | any bytes as the body of `POST /resource`, at v1.0 to v1.3 | the status; an error answer is at most 8 KiB; the resource bound holds |
+| `ncp_message` | IS-12 messages to a device model with a Receiver and a Sender monitor, from one session of each access | each is answered once, first, with a message IS-12 knows; the answer is bounded; a session that may only read changes nothing |
+| `channel_mapping` | IS-08 requests: any text as an activation's body, any path | the status; a refused request changes nothing; a map made meets every constraint; pending activations stay bounded |
+| `channel_map_device` | another maker's IS-08 answers: `/io`, `/map/active`, a refusal | what is kept is bounded and cleaned; a click on any column ends |
 
 The DNS wire format itself is `anyway-dns`'s, a crate of the Anyway Stream
 repository, fuzzed there (`dns_wire`, `dns_message`). Pairing, key changes
@@ -69,5 +72,5 @@ tungstenite's; `web_connection` runs it as this crate configures it.
 `corpus/<target>/` holds seeds with documentation addresses and made-up
 names; no capture of a real network is used. Those of the first nine
 targets are written by the crates' own writers; to make them again:
-`cargo +nightly run --example make_seeds -- corpus`. Those of the four
+`cargo +nightly run --example make_seeds -- corpus`. Those of the seven
 NMOS targets are written by hand.

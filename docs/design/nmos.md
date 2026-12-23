@@ -32,7 +32,7 @@ its documentation and its results are read, never its test code.
 | BCP-002-01 and BCP-002-02 tags | `anyway-control-nmos` (`bcp002`) | built |
 | IS-09 read side | `anyway-control-nmos` (`is09`) | built, not yet used by Route |
 | The NMOS listener, registry calls, DNS-SD glue | Anyway Route's program (`anyway-route-cli`, `nmos.rs`) | built, but in a platform, not shared |
-| A registry, a Query API, a controller, BCP-004-01, IS-08, IS-12, TLS, authorization | nowhere | not built |
+| A registry, a Query API, a controller, BCP-004-01, IS-08, TLS, authorization | nowhere | not built |
 
 Results on record before this work (Route, `nmos-testing` at commit `017b7d8`):
 IS-04-01 49 pass, 0 fail; IS-04-03 17 pass, 0 fail; IS-05-01 57 pass, 4 fail
@@ -307,6 +307,9 @@ is a second view of it, never a second state.
   Sender's Source (and each sound-device output group). `/io`, `/inputs`,
   `/outputs` with `caps`, `/map/active`, `/map/activations` (immediate and
   scheduled, on the same activation machine as IS-05).
+- Built on 2026-12-22, with a controller's side and IS-09's server:
+  [the design and plan](plans/nmos-is08-is09.md), which goes before this
+  section where they differ (what the Inputs and Outputs are).
 - Model and handler in `anyway-control-nmos` (`is08`), the map itself read and
   written through a trait the platform implements, as `api::Face` does for
   IS-05. The Device lists `urn:x-nmos:control:cm-ctrl/v1.0`.
@@ -433,8 +436,8 @@ kept. In particular:
   made stricter (below).
 - Receivers as fixed stereo output pairs, a connection made over IS-05 pinned
   to its address, a controller may set a send's group and port, IS-09 read
-  only (its PTP domain reported, never applied; sends held only when the system
-  ID changed), `/target` answers 501, the NMOS listener separate from the
+  only (its PTP domain reported, never applied; another system ID reported, and
+  no send held for it), `/target` answers 501, the NMOS listener separate from the
   page's.
 - `nmos-testing` and third-party registries and controllers are run as black
   boxes; NMOS suites are gates for 1.0, not for a beta.

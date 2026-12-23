@@ -36,6 +36,7 @@ use serde_json::Value;
 use crate::api::Cors;
 use crate::id::Uuid;
 use crate::is05::NmosError;
+use crate::is09::Global;
 use crate::json_memory;
 use crate::tai::TaiTime;
 
@@ -103,6 +104,9 @@ pub struct Config {
     /// takes, so that the caller reads the heartbeats that are waiting
     /// between two calls.
     pub max_removed_per_poll: usize,
+    /// The global resource of an IS-09 System API served beside the
+    /// registry, if one is.
+    pub system: Option<Global>,
 }
 
 impl Config {
@@ -128,6 +132,7 @@ impl Config {
             max_pending_bytes: 1024 * 1024,
             max_subscription_params: 16,
             max_removed_per_poll: 4096,
+            system: None,
         }
     }
 }

@@ -30,7 +30,7 @@ anyway-control-discovery = { path = "../crates/anyway-control-discovery" }
 # which have no other public way in.
 anyway-control-net = { path = "../crates/anyway-control-net", features = ["web", "fuzzing"] }
 serde_json = "1"
-anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["registry"] }
+anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["is12", "registry"] }
 anyway-control-nmos-net = { path = "../crates/anyway-control-nmos-net" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "rt", "time", "macros", "test-util"] }
 
@@ -123,6 +123,27 @@ bench = false
 [[bin]]
 name = "registration"
 path = "fuzz_targets/registration.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ncp_message"
+path = "fuzz_targets/ncp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "channel_mapping"
+path = "fuzz_targets/channel_mapping.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "channel_map_device"
+path = "fuzz_targets/channel_map_device.rs"
 test = false
 doc = false
 bench = false

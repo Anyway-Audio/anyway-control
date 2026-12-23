@@ -9,12 +9,17 @@ the Apache License 2.0 (each folder's `LICENSE`), with each repository's
 | `is-04-v1.3.3` | <https://github.com/AMWA-TV/is-04> | `v1.3.3` |
 | `is-05-v1.1.2` | <https://github.com/AMWA-TV/is-05> | `v1.1.2` |
 | `is-05-v1.2.0` | <https://github.com/AMWA-TV/is-05> | `v1.2.0` |
+| `is-08-v1.0.1` | <https://github.com/AMWA-TV/is-08> | `v1.0.1` |
 | `is-09-v1.0.0` | <https://github.com/AMWA-TV/is-09> | `v1.0.0` |
 | `bcp-004-01-v1.0.0` | <https://github.com/AMWA-TV/bcp-004-01> | `v1.0.0` |
+| `is-12-v1.0.1` | <https://github.com/AMWA-TV/is-12> | `v1.0.1` |
 
 `schemas/` holds the repository's `APIs/schemas/` unchanged. The IS-04
 schemas are not here: they are part of the crate, in its `schemas/` folder
 (the registry compiles them in), and the tests read them from there.
+
+The IS-08 examples were in sub-folders; here they are side by side, each as
+published. Its `action` schemas have a slip (`"action:"`), kept as it is.
 
 `examples/` holds a selection of the repository's `examples/` (IS-05: all of
 them), **changed** as follows, and in no other way:

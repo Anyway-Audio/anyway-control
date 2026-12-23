@@ -45,6 +45,12 @@
 //! the session it shuts the stream down, which sends a close with code
 //! 1000 (or one of the codes above), then shuts the underlying stream down.
 //!
+//! A ping costs its receiver an answer, and a flood of them costs every
+//! session of the server. So frames that carry nothing (pings, pongs, empty
+//! messages) are counted: a connection has [`IDLE_FRAMES`] of them to begin
+//! with and [`IDLE_FRAMES_PER_SECOND`] more each second, of which it keeps
+//! up to [`IDLE_FRAMES_KEPT`]; past them it is closed with 1008.
+//!
 //! Memory: as built by [`WsStream::from_raw`] (or with `config`), one
 //! connection holds at most tungstenite's
 //! read buffer ([`READ_BUFFER_BYTES`], growing to one frame of at most
@@ -64,6 +70,7 @@ use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::error::{Error as WsError, ProtocolError};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::frame::{CloseFrame, Utf8Bytes};
@@ -103,6 +110,49 @@ pub const BAD_DATA_CLOSE_CODE: u16 = 1007;
 
 /// Bytes tungstenite reads from the socket at a time, per connection.
 pub const READ_BUFFER_BYTES: usize = 4 * 1024;
+
+/// The pings, pongs and empty messages a WebSocket may send at once when it
+/// is new.
+pub const IDLE_FRAMES: u32 = 60;
+/// How many more of them it may send each second.
+pub const IDLE_FRAMES_PER_SECOND: u32 = 10;
+/// How many it may have kept, so that what waited while the receiver stood
+/// still (a sleeping machine) closes nobody: a minute of them.
+pub const IDLE_FRAMES_KEPT: u32 = 600;
+
+/// The frames with nothing in them that a WebSocket may still send.
+#[derive(Debug)]
+struct Idle {
+    /// In millionths of a frame.
+    left: u64,
+    at: Instant,
+}
+
+const MILLIONTHS: u64 = 1_000_000;
+
+impl Idle {
+    fn new(frames: u32) -> Idle {
+        Idle {
+            left: u64::from(frames) * MILLIONTHS,
+            at: Instant::now(),
+        }
+    }
+
+    /// Takes one; false: there is none left.
+    fn take(&mut self) -> bool {
+        let now = Instant::now();
+        let passed = now.saturating_duration_since(self.at).as_micros();
+        self.at = now;
+        // A frame a second is one millionth a microsecond.
+        let more = u64::try_from(passed).unwrap_or(u64::MAX);
+        let more = more.saturating_mul(u64::from(IDLE_FRAMES_PER_SECOND));
+        let kept = u64::from(IDLE_FRAMES_KEPT) * MILLIONTHS;
+        self.left = self.left.saturating_add(more).min(kept);
+        let left = self.left.checked_sub(MILLIONTHS);
+        self.left = left.unwrap_or(self.left);
+        left.is_some()
+    }
+}
 
 /// Messages and control frames one `poll_read` takes before it lets the
 /// server's other connections have a turn (it wakes itself to go on).
@@ -165,6 +215,7 @@ pub struct WsStream<S> {
     /// Raised by the device or controller when the session ended for
     /// malformed OCP.1 data: the close frame is then 1007.
     bad_data: BadData,
+    idle: Idle,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> WsStream<S> {
@@ -204,6 +255,14 @@ impl<S> WsStream<S> {
             close_sent: false,
             close_flushed: false,
             bad_data: BadData::default(),
+            idle: Idle::new(IDLE_FRAMES),
+        }
+    }
+
+    /// A frame with nothing in it came.
+    fn idle_frame(&mut self) {
+        if !self.idle.take() {
+            self.end_with(CloseCode::Policy, "too many pings or empty messages");
         }
     }
 
@@ -274,9 +333,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for WsStream<S> {
                 Poll::Ready(Some(m)) => m,
             };
             match message {
+                Ok(Message::Binary(bytes)) if bytes.is_empty() => this.idle_frame(),
                 Ok(Message::Binary(bytes)) => this.pending = bytes,
                 // tungstenite queues the pong itself.
-                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
+                Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => this.idle_frame(),
                 // tungstenite queues the reply; it is sent on shutdown.
                 Ok(Message::Close(_)) => this.ended = true,
                 Ok(Message::Text(_)) => {

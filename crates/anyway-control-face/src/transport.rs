@@ -253,6 +253,7 @@ pub fn status_for(fine: Option<Fine>) -> OcaMediaStreamEndpointStatus {
         Fine::Receiving => (EpState::Running, 0),
         Fine::Conflict => (EpState::ErrorHalt, error_halt::NAME_CONFLICT),
         Fine::FormatMismatch => (EpState::ErrorHalt, error_halt::FORMAT),
+        Fine::Held => (EpState::ErrorHalt, error_halt::HELD),
     };
     OcaMediaStreamEndpointStatus { state, error_code }
 }
@@ -267,6 +268,7 @@ pub fn send_status_for(fine: Option<SendFine>) -> OcaMediaStreamEndpointStatus {
         Some(SendFine::Unsupported) => (EpState::ErrorHalt, error_halt::SEND_FORMAT),
         Some(SendFine::Conflict) => (EpState::ErrorHalt, error_halt::SEND_CONFLICT),
         Some(SendFine::NameConflict) => (EpState::ErrorHalt, error_halt::SEND_NAME),
+        Some(SendFine::Held) => (EpState::ErrorHalt, error_halt::HELD),
         _ => (EpState::Ready, 0),
     };
     OcaMediaStreamEndpointStatus { state, error_code }

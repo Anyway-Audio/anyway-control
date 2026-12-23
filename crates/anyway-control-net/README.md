@@ -191,7 +191,11 @@ a fifth session from it is refused unless one of its own sessions sends no
 keep-alive and has been silent for 30 s (`Limits::min_idle_evict_ms`),
 which the newcomer then replaces. The addresses of one IPv6 /64 hold
 together at most three quarters of the sessions, 12 of 16
-(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. Loopback is
+(`Limits::max_sessions_per_ipv6_subnet`), under the same rule. That share
+grows with `Limits::max_sessions`; a site whose controllers are all in one
+IPv6 /64, a common LAN, gets three quarters of the table and no more unless
+it sets that limit (`Some(usize::MAX)` for none) or makes the table a third
+larger. Loopback is
 not counted. `access_policy` and `network_access` are this with today's
 two levels, so nothing changes for a server that sets neither. The device's
 authorizer then decides each command from the grant
@@ -1040,6 +1044,7 @@ AES70-3 (its text is not in hand):
 - a controller connection's stream is shut down in a task of its own, given up to 5 s, unless it failed; at most 256 such shutdowns run at once in the whole process, across every tokio runtime in it, and a stream closed past that is dropped without a shutdown; a shutdown task on a runtime that is not being driven holds its place until that runtime runs it to its end or is dropped
 - a stream that gives Interrupted 1024 times in a row, with no byte read or written between, is taken as failed (the device ends its session; the controller closes with CloseReason::Transport) and dropped without a shutdown; a controller-side shutdown stops retrying Interrupted after 1024
 - over WebSocket the payloads of the binary messages, in order, are one byte stream of OCP.1 PDUs: a message may hold several PDUs or part of one, and an empty message adds nothing; ws::WsStream sends the device's bytes as binary messages of at most 64 KiB, cut wherever that falls
+- over WebSocket each side takes 60 pings, pongs and empty messages from a new connection and 10 more each second, keeping up to 600, and closes one that sends more with 1008
 - the WebSocket subprotocol of OCP.1 is AES70-OCP.1 (ws::SUBPROTOCOL): the web listener echoes it when the client offers it, accepts a client that offers no subprotocol, and refuses with 400 one that offers others but not it
 - the WebSocket client (controller::connect_ws, mirror_ws) offers the subprotocol AES70-OCP.1 and refuses a server that does not echo it, sends no Origin, and sends Host as the URL's host and port (no port for 80): the device's web listener refuses a Host that is not on the local network with 403
 - the peer filter is checked as a connection is accepted, before anything is read from it or written to it, and a refused connection is dropped at once; PeerFilter::LocalSubnets (the default) accepts loopback peers, link-local peers on a connection to a link-local address of the same family, and peers in an interface prefix that also holds the connection's local address; the interfaces are read again at most once a second, and prefixes shorter than /8 (IPv4) or /16 (IPv6) are ignored

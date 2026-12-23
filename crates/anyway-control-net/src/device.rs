@@ -884,7 +884,11 @@ impl Connection {
                 self.interrupted(cx, device)
             }
             Poll::Ready(Err(_)) => self.fail(device),
-            Poll::Pending => false,
+            Poll::Pending => {
+                // Nothing waiting, as of this read: what silence is judged by.
+                device.read_empty(self.session, now);
+                false
+            }
         }
     }
 
@@ -1536,10 +1540,14 @@ impl State {
             }
         }
 
-        // The time now: a job, or a machine that slept, may have taken long
-        // since the turn's start.
-        let now = millis_since(self.start);
+        // Each connection is read at the time of its own read: a job, or a
+        // machine that slept, or an earlier connection's slow command, may
+        // have taken long since the turn's start. What it sends is stamped
+        // with that time, and silence is judged by reads of its own socket
+        // that found nothing (`Device::read_empty`), never by a clock that
+        // moved on while others were served.
         for c in &mut self.connections {
+            let now = millis_since(self.start);
             progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
             // At once: a controller removed by this one's command does
             // nothing more, whatever it has sent already.
@@ -1563,8 +1571,10 @@ impl State {
             }
             if self.timer.as_mut().poll(cx).is_ready() {
                 progressed = true;
-                // The time now, not the turn's start: the deadline has
-                // passed by this clock.
+                // Silence closes a session only when a read of its own
+                // connection, begun after its deadline, found nothing
+                // (`Device::read_empty`, above): one that is due and not yet
+                // shown is judged by the next turn, which reads first.
                 self.device.handle_timeout(millis_since(self.start));
             }
         }

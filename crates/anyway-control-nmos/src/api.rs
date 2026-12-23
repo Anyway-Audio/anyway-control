@@ -37,9 +37,9 @@ use crate::is04::{
     SenderSubscription, Source,
 };
 use crate::is05::{
-    parse_bulk, ActivationMode, ActivationResponse, ApiVersion, BulkItem, Connection, NmosError,
-    Pending, ReceiverLeg, ReceiverPatch, ReceiverStaged, Response, SenderPatch, SenderStaged,
-    Staging, TransportFile,
+    parse_bulk, ActivationMode, ActivationResponse, ApiVersion, BulkItem, Connection, IpOrAuto,
+    NmosError, Pending, ReceiverLeg, ReceiverPatch, ReceiverStaged, Response, SenderPatch,
+    SenderStaged, Staging, TransportFile,
 };
 use crate::tai::TaiTime;
 
@@ -400,6 +400,7 @@ pub struct Api {
     receivers: BTreeMap<Uuid, Side<ReceiverStaged>>,
     cors: Cors,
     host_names: Vec<String>,
+    other_apis: Vec<&'static str>,
     changed: Vec<Registration>,
 }
 
@@ -414,6 +415,18 @@ pub struct Activated {
     pub result: Result<TaiTime, NmosError>,
 }
 
+/// What a Sender's IS-04 subscription names as its Receiver. IS-04
+/// "Behaviour: Nodes": null, but for an active Sender that sends unicast to an
+/// NMOS Receiver; anyone may listen to a multicast one. IS-05's `/active`
+/// shows the `receiver_id` it was given either way.
+fn subscribed(active: &SenderStaged) -> Option<Uuid> {
+    let to = active.transport_params.first()?.destination_ip;
+    let unicast = matches!(to, Some(IpOrAuto::Ip(ip)) if !ip.is_multicast());
+    active
+        .receiver_id
+        .filter(|_| unicast && active.master_enable)
+}
+
 impl Api {
     /// A handler for these resources and CORS policy, with no Connection
     /// API resources yet (add them with [`add_sender`](Self::add_sender)
@@ -425,6 +438,7 @@ impl Api {
             receivers: BTreeMap::new(),
             cors,
             host_names: Vec::new(),
+            other_apis: Vec::new(),
             changed: Vec::new(),
         }
     }
@@ -444,6 +458,13 @@ impl Api {
     /// `localhost` (see [`guard::host_allowed`]). None by default.
     pub fn set_host_names(&mut self, names: Vec<String>) {
         self.host_names = names;
+    }
+
+    /// The further APIs the program serves on the same listener with a
+    /// handler of their own (`channelmapping/`), so that `/x-nmos/` lists
+    /// them. None by default.
+    pub fn set_other_apis(&mut self, apis: Vec<&'static str>) {
+        self.other_apis = apis;
     }
 
     /// Replaces the CORS policy.
@@ -500,6 +521,17 @@ impl Api {
         Ok(())
     }
 
+    /// Stops serving a Sender on the Connection API; the others keep all
+    /// they have. False if it was not served.
+    pub fn remove_sender(&mut self, id: Uuid) -> bool {
+        self.senders.remove(&id).is_some()
+    }
+
+    /// The same for a Receiver.
+    pub fn remove_receiver(&mut self, id: Uuid) -> bool {
+        self.receivers.remove(&id).is_some()
+    }
+
     /// A Sender's staging.
     pub fn sender(&self, id: Uuid) -> Option<&Connection<SenderStaged>> {
         self.senders.get(&id).map(|s| &s.connection)
@@ -538,7 +570,7 @@ impl Api {
     pub fn set_sender_active(&mut self, id: Uuid, params: SenderStaged, now: TaiTime) {
         if let Some(s) = self.senders.get_mut(&id) {
             let sub = SenderSubscription {
-                receiver_id: params.receiver_id,
+                receiver_id: subscribed(&params),
                 active: params.master_enable,
             };
             let differs = s.active.params != params;
@@ -631,35 +663,12 @@ impl Api {
         now: TaiTime,
         face: &mut impl Face,
     ) -> HttpResponse {
-        let path = req.target.split(['?', '#']).next().unwrap_or("");
-        // Before anything is done: the Host, the Origin and the
-        // Content-Type (see `guard`).
-        let checked = guard::Checked {
-            method: req.method,
-            host: req.host,
-            origin: req.origin,
-            content_type: req.content_type,
-        };
-        let mut r = match guard::check_source(&checked, &self.cors, &self.host_names) {
-            Err(e) => HttpResponse::error(&e),
-            Ok(()) => match segments(path) {
-                Some(seg) => self.route(req, &seg, now, face),
-                None => HttpResponse::error(&NmosError::not_found("no such path")),
-            },
-        };
-        if req.method == "HEAD" {
-            r.send_body = false;
-        }
-        if let Some(origin) = req.origin {
-            if let Some(allow) = self.cors.allows(origin, req.method) {
-                r.headers.push(("Access-Control-Allow-Origin", allow));
-                r.headers.push((
-                    "Access-Control-Expose-Headers",
-                    "Location, Content-Length".into(),
-                ));
-                r.headers.push(("Vary", "Origin".into()));
-            }
-        }
+        let (cors, names) = (self.cors.clone(), std::mem::take(&mut self.host_names));
+        let r = guarded(req, &cors, &names, |path| match segments(path) {
+            Some(seg) => self.route(req, &seg, now, face),
+            None => HttpResponse::error(&NmosError::not_found("no such path")),
+        });
+        self.host_names = names;
         r
     }
 
@@ -674,7 +683,11 @@ impl Api {
         // Which methods the path has, and the answer to a GET.
         let (allow, get): (&[&str], Option<HttpResponse>) = match seg {
             [] => (READ, Some(list(&["x-nmos/"]))),
-            ["x-nmos"] => (READ, Some(list(&["connection/", "node/"]))),
+            ["x-nmos"] => {
+                let mut all = vec!["connection/", "node/"];
+                all.extend(&self.other_apis);
+                (READ, Some(list(&all)))
+            }
             ["x-nmos", "node"] => (READ, Some(list(&["v1.3/"]))),
             ["x-nmos", "node", v, rest @ ..] if *v == is04::API_VERSION => {
                 return self.node_api(req, rest)
@@ -935,7 +948,7 @@ impl Api {
     ) -> Result<TaiTime, NmosError> {
         let Applied { params: active, at } = face.activate_sender(id, params, p.activation_time)?;
         let sub = SenderSubscription {
-            receiver_id: active.receiver_id,
+            receiver_id: subscribed(&active),
             active: active.master_enable,
         };
         if let Some(s) = self.senders.get_mut(&id) {
@@ -1018,6 +1031,42 @@ impl Api {
     }
 }
 
+/// What every handler here does around its own answer: the checks of
+/// [`guard`] first (the Host, the Origin and the Content-Type), then
+/// `answer` for the path (no query), then `HEAD` and the CORS headers.
+pub(crate) fn guarded(
+    req: &Request<'_>,
+    cors: &Cors,
+    host_names: &[String],
+    answer: impl FnOnce(&str) -> HttpResponse,
+) -> HttpResponse {
+    let path = req.target.split(['?', '#']).next().unwrap_or("");
+    let checked = guard::Checked {
+        method: req.method,
+        host: req.host,
+        origin: req.origin,
+        content_type: req.content_type,
+    };
+    let mut r = match guard::check_source(&checked, cors, host_names) {
+        Err(e) => HttpResponse::error(&e),
+        Ok(()) => answer(path),
+    };
+    if req.method == "HEAD" {
+        r.send_body = false;
+    }
+    if let Some(origin) = req.origin {
+        if let Some(allow) = cors.allows(origin, req.method) {
+            r.headers.push(("Access-Control-Allow-Origin", allow));
+            r.headers.push((
+                "Access-Control-Expose-Headers",
+                "Location, Content-Length".into(),
+            ));
+            r.headers.push(("Vary", "Origin".into()));
+        }
+    }
+    r
+}
+
 enum Body<'a> {
     Bytes(&'a [u8]),
     Value(Value),
@@ -1051,7 +1100,7 @@ fn to_value<T: Serialize>(v: &T) -> Result<Value, NmosError> {
 
 /// The path's segments, with one trailing slash ignored; `None` for an
 /// empty segment (`//`) or a path that does not start with `/`.
-fn segments(path: &str) -> Option<Vec<&str>> {
+pub(crate) fn segments(path: &str) -> Option<Vec<&str>> {
     let rest = path.strip_prefix('/')?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     if rest.is_empty() {
@@ -1064,7 +1113,7 @@ fn segments(path: &str) -> Option<Vec<&str>> {
     Some(seg)
 }
 
-fn list(items: &[&str]) -> HttpResponse {
+pub(crate) fn list(items: &[&str]) -> HttpResponse {
     HttpResponse::json(200, items)
 }
 
@@ -1074,7 +1123,7 @@ fn id_list<'a>(ids: impl Iterator<Item = &'a Uuid>) -> HttpResponse {
 }
 
 /// 415 unless the body is said to be JSON (see [`guard`]).
-fn body_type(req: &Request<'_>) -> Result<(), NmosError> {
+pub(crate) fn body_type(req: &Request<'_>) -> Result<(), NmosError> {
     guard::check_body_type(&guard::Checked {
         method: req.method,
         host: req.host,
@@ -1083,7 +1132,7 @@ fn body_type(req: &Request<'_>) -> Result<(), NmosError> {
     })
 }
 
-fn method_not_allowed(allow: &[&str]) -> HttpResponse {
+pub(crate) fn method_not_allowed(allow: &[&str]) -> HttpResponse {
     let mut r = HttpResponse::error(&NmosError::new(405, "method not allowed on this path"));
     r.headers.push(("Allow", allow.join(", ")));
     r

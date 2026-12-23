@@ -14,6 +14,7 @@
 
 use std::net::Ipv4Addr;
 
+use anyway_control_nmos::is09;
 use anyway_control_nmos::registry::VERSIONS;
 use anyway_dns::driver::{InterfaceChoice, Mdns, MdnsConfig, Registration};
 use anyway_dns::responder::ServiceSpec;
@@ -40,6 +41,17 @@ pub fn txt(priority: u32) -> Vec<String> {
     ]
 }
 
+/// The TXT records of the System API's advertisement (IS-09 "Discovery:
+/// Operation"): v1.0 only.
+pub fn system_txt(priority: u32) -> Vec<String> {
+    vec![
+        "api_proto=http".into(),
+        format!("api_ver={}", is09::API_VERSION),
+        "api_auth=false".into(),
+        format!("pri={priority}"),
+    ]
+}
+
 /// The running advertisements; dropping it withdraws them.
 pub struct Advertised {
     // Dropped in this order: each service's goodbye is sent while the
@@ -50,21 +62,25 @@ pub struct Advertised {
 
 /// Advertises the registry at `port` on the interface that holds
 /// `interface` only (loopback when it is a loopback address), under the
-/// instance name given.
+/// instance name given; and, if `system`, the IS-09 System API served
+/// beside it (`_nmos-system._tcp`).
 pub fn start(
     interface: Ipv4Addr,
     port: u16,
     instance: &str,
     priority: u32,
+    system: bool,
 ) -> Result<Advertised, String> {
     let mut config = MdnsConfig::default();
     config.interfaces = InterfaceChoice::Addresses(vec![interface]);
     let mdns = Mdns::start(config).map_err(|e| e.to_string())?;
     let mut services = Vec::new();
-    for kind in [REGISTER_TYPE, LEGACY_REGISTER_TYPE, QUERY_TYPE] {
+    let registry = [REGISTER_TYPE, LEGACY_REGISTER_TYPE, QUERY_TYPE].map(|k| (k, txt(priority)));
+    let system = system.then(|| (is09::SERVICE_TYPE, system_txt(priority)));
+    for (kind, records) in registry.into_iter().chain(system) {
         let service = ServiceType::new(kind, "local").map_err(|e| e.to_string())?;
         let mut spec = ServiceSpec::new(instance, service, port);
-        spec.txt = Txt::new(txt(priority)).map_err(|e| e.to_string())?;
+        spec.txt = Txt::new(records).map_err(|e| e.to_string())?;
         services.push(mdns.register(spec).map_err(|e| e.to_string())?);
     }
     Ok(Advertised {
@@ -87,6 +103,10 @@ mod tests {
                 "api_auth=false",
                 "pri=100"
             ]
+        );
+        assert_eq!(
+            system_txt(5),
+            vec!["api_proto=http", "api_ver=v1.0", "api_auth=false", "pri=5"]
         );
     }
 }

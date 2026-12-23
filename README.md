@@ -16,7 +16,7 @@ Alliance or the Audio Engineering Society.
 
 ## Status
 
-Beta releases, at `0.1.0-beta.10`. Any release may break the
+Beta releases, at `0.1.0-beta.11`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
 nine published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
 `-net`, `-discovery`, `-web`, `-face`, the device core's AES70 face, and
@@ -40,15 +40,15 @@ What the first beta promises, and what it does not (in full:
 ## Install
 
 The crates are beta releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-beta.10`:
+picked by a plain requirement. These commands install `0.1.0-beta.11`:
 
-    cargo add anyway-control-model@=0.1.0-beta.10 anyway-control-ocp1@=0.1.0-beta.10
-    cargo add anyway-control-device@=0.1.0-beta.10 anyway-control-client@=0.1.0-beta.10
-    cargo add anyway-control-net@=0.1.0-beta.10 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-beta.10 --features net
-    cargo add anyway-control-web@=0.1.0-beta.10
-    cargo add anyway-control-face@=0.1.0-beta.10 --features std,engine
-    cargo add anyway-control-nmos@=0.1.0-beta.10
+    cargo add anyway-control-model@=0.1.0-beta.11 anyway-control-ocp1@=0.1.0-beta.11
+    cargo add anyway-control-device@=0.1.0-beta.11 anyway-control-client@=0.1.0-beta.11
+    cargo add anyway-control-net@=0.1.0-beta.11 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-beta.11 --features net
+    cargo add anyway-control-web@=0.1.0-beta.11
+    cargo add anyway-control-face@=0.1.0-beta.11 --features std,engine
+    cargo add anyway-control-nmos@=0.1.0-beta.11
 
 ## Quick start
 
@@ -89,9 +89,7 @@ two-channel amplifier you can control with it. See the
 
 Copyright (C) 2026 Chase Fiore. Licensed under the
 [GNU Affero General Public License, version 3 or later](LICENSE)
-(AGPL-3.0-or-later) from `0.1.0-alpha.7` on; releases already
-published keep the licence they were published under. Commercial licences are
-offered for products that cannot meet the AGPL ([COMMERCIAL.md](COMMERCIAL.md)).
+(AGPL-3.0-or-later). Commercial licences are offered for products that cannot meet the AGPL ([COMMERCIAL.md](COMMERCIAL.md)).
 The full statement is in [docs/licence.md](docs/licence.md); the names are
 covered by [TRADEMARKS.md](TRADEMARKS.md).
 
