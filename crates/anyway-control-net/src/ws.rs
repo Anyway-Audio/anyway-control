@@ -63,12 +63,13 @@
 //! what the server holds for every session.
 
 use crate::bad_data::BadData;
+use anyway_http::goodbye::Goodbye;
 use futures_core::Stream;
 use futures_sink::Sink;
 use std::future::Future as _;
 use std::io;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::task::{ready, Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::error::{Error as WsError, ProtocolError};
@@ -237,6 +238,11 @@ pub struct WsStream<S> {
     /// tungstenite has written the close; the underlying stream is being
     /// shut down.
     close_flushed: bool,
+    /// How it is: with what the peer still sends read and dropped until it
+    /// closes too, since a socket closed with bytes unread is reset, and
+    /// Windows then takes the reason from a peer that has not read it.
+    /// None when that is over.
+    goodbye: Option<Goodbye>,
     /// Raised by the device or controller when the session ended for
     /// malformed OCP.1 data: the close frame is then 1007.
     bad_data: BadData,
@@ -282,6 +288,7 @@ impl<S> WsStream<S> {
             close: None,
             close_sent: false,
             close_flushed: false,
+            goodbye: Some(Goodbye::default()),
             bad_data: BadData::default(),
             idle: Idle::new(IDLE_FRAMES),
             #[cfg(all(feature = "secure", feature = "web"))]
@@ -471,6 +478,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for WsStream<S> {
                 Poll::Ready(_) => this.close_flushed = true,
             }
         }
-        Pin::new(this.ws.get_mut()).poll_shutdown(cx)
+        if let Some(goodbye) = &mut this.goodbye {
+            ready!(goodbye.poll(this.ws.get_mut(), cx));
+            this.goodbye = None;
+        }
+        Poll::Ready(Ok(()))
     }
 }

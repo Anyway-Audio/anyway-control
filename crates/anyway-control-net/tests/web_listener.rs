@@ -984,3 +984,117 @@ async fn a_file_held_is_not_sent_again() {
     assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
     assert_eq!(header(&missing, "ETag"), None);
 }
+
+/// How `n` WebSockets end that send each of `what` as soon as they are
+/// open, `gap` apart: how many are told `code`, and what the others see.
+/// `reads`: all the time, as a browser does; else only after the last.
+async fn ends(
+    web: SocketAddr,
+    n: usize,
+    what: &[Message],
+    gap: u64,
+    reads: bool,
+    code: u16,
+) -> (usize, std::collections::BTreeMap<String, usize>) {
+    use futures_util::SinkExt;
+    let mut told = 0;
+    let mut others = std::collections::BTreeMap::new();
+    for _ in 0..n {
+        let ws = websocket(web, &format!("http://{web}")).await;
+        let (mut tx, mut rx) = ws.split();
+        let (done, sent) = tokio::sync::oneshot::channel::<()>();
+        let what = what.to_vec();
+        let sending = tokio::spawn(async move {
+            for m in what {
+                if tx.send(m).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(gap)).await;
+            }
+            let _ = done.send(());
+            tx
+        });
+        if !reads {
+            let _ = sent.await;
+        }
+        loop {
+            match soon("end", rx.next()).await {
+                Some(Ok(Message::Close(Some(f)))) if u16::from(f.code) == code => told += 1,
+                Some(Ok(Message::Binary(_))) => continue,
+                other => *others.entry(format!("{other:?}")).or_insert(0) += 1,
+            }
+            break;
+        }
+        let _ = sending.await;
+    }
+    (told, others)
+}
+
+/// A connection closed with bytes unread is reset, and Windows then takes
+/// from the page what it had not read yet: the reason. Of a page that sent
+/// all before it read, no such reason arrived there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_that_still_sends_reads_why_it_is_closed() {
+    let mut limits = anyway_control_device::Limits::default();
+    limits.max_sessions = 1;
+    limits.min_idle_evict_ms = 3_600_000;
+    let (handle, _, tcp, web) = amp(limits).await;
+    let binary = |n: usize, b: u8| Message::Binary(vec![b; n].into());
+    let none = std::collections::BTreeMap::new();
+    for reads in [false, true] {
+        for gap in [0, 10] {
+            // No seat, and the page's first commands on their way.
+            let held = TcpStream::connect(tcp).await.unwrap();
+            until_sessions(&handle, 1).await;
+            let small = vec![binary(200, 0x3b); 5];
+            let got = ends(web, 10, &small, gap, reads, 1013).await;
+            assert_eq!(got, (10, none.clone()), "no seat, {reads} {gap}");
+            drop(held);
+            until_sessions(&handle, 0).await;
+            for (what, all, code) in [
+                ("too long", vec![binary(200_000, 0x3b); 3], 1009),
+                ("not OCP.1", vec![binary(60_000, 0xff); 5], 1007),
+            ] {
+                let got = ends(web, 10, &all, gap, reads, code).await;
+                assert_eq!(got, (10, none.clone()), "{what}, {reads} {gap}");
+            }
+        }
+    }
+}
+
+/// The same on any system: what the page sends after its session has ended
+/// is taken, not answered with a reset, and its place is free meanwhile.
+#[tokio::test]
+async fn a_session_that_ended_is_not_reset_and_holds_no_place() {
+    let mut limits = anyway_control_device::Limits::default();
+    limits.max_sessions = 1;
+    let (handle, _, tcp, web) = amp(limits).await;
+    use futures_util::SinkExt;
+    let mut ws = websocket(web, &format!("http://{web}")).await;
+    ws.send(Message::Binary(vec![0; 70_000].into()))
+        .await
+        .unwrap();
+    until_sessions(&handle, 0).await;
+    let since = std::time::Instant::now();
+    let held = TcpStream::connect(tcp).await.unwrap();
+    until_sessions(&handle, 1).await;
+    let raw = ws.get_mut();
+    for _ in 0..10 {
+        raw.write_all(&[0; 1000]).await.expect("no reset");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(since.elapsed() < Duration::from_secs(1), "a slow machine");
+    match soon("close", ws.next()).await {
+        Some(Ok(Message::Close(Some(f)))) => assert_eq!(u16::from(f.code), 1009),
+        other => panic!("{other:?}"),
+    }
+    // One that never closes is let go after a second.
+    let mut raw = ws.into_inner();
+    soon("the end", async {
+        while raw.write_all(&[0; 10]).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    drop(held);
+}

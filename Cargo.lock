@@ -157,6 +157,7 @@ dependencies = [
  "anyway-control-client",
  "anyway-control-device",
  "anyway-control-discovery",
+ "anyway-http",
  "anyway-trust",
  "futures-core",
  "futures-sink",
@@ -250,9 +251,8 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d4e01fe89ed4df68e31b8530c5c1a3520c1ba13057d92ce8b9d72960debded"
+version = "0.1.0-beta.13"
+source = "git+https://github.com/Anyway-Audio/anyway-base?rev=a50d7528c18aa22325e6ca327e75622075f7fb46#a50d7528c18aa22325e6ca327e75622075f7fb46"
 dependencies = [
  "base64ct",
  "httparse",

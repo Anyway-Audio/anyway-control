@@ -25,3 +25,8 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Until the Base release with `anyway_http::goodbye`: then this goes, and the
+# three crates that use it ask for that version.
+[patch.crates-io]
+anyway-http = { git = "https://github.com/Anyway-Audio/anyway-base", rev = "a50d7528c18aa22325e6ca327e75622075f7fb46" }

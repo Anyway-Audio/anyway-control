@@ -22,12 +22,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant};
 
+use anyway_http::goodbye::{Goodbye, Goodbyes};
 pub use anyway_http::head::UncheckedRequest;
 use anyway_http::head::{encode, reason, Response};
 pub use anyway_http::io::Pieces;
 use anyway_http::io::{write_all, WRITE_TIMEOUT};
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
@@ -315,6 +316,9 @@ struct Shared {
     queues: Mutex<Queues>,
     closed: AtomicBool,
     seats: Mutex<HashMap<IpAddr, usize>>,
+    /// The connections of sessions that have ended, until their peers
+    /// close: as many as there are places, beside them.
+    goodbyes: Goodbyes,
     notes: Mutex<Notes>,
     start: Instant,
     options: Options,
@@ -376,37 +380,11 @@ fn text_frame(text: &str) -> Vec<u8> {
     frame
 }
 
-/// Ends a connection so that what was written last arrives: says that no more
-/// comes, then waits for the peer to close, within [`LINGER`] and
-/// [`LINGER_BYTES`]. Holds nothing of what it reads.
-async fn goodbye<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) {
-    let _ = tokio::time::timeout(LINGER, async {
-        if stream.shutdown().await.is_err() {
-            return;
-        }
-        let mut sink = [0; 1024];
-        let mut left = LINGER_BYTES;
-        while left > 0 {
-            match stream.read(&mut sink).await {
-                Ok(0) | Err(_) => return,
-                Ok(n) => left = left.saturating_sub(n),
-            }
-        }
-    })
-    .await;
-}
-
 /// How far over [`Options::max_message_bytes`] a message is still read, to
 /// be answered with an error.
 const OVER_BYTES: usize = 1024;
 /// How long the reason of a close may take to write.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-/// How long a session that has ended waits for its peer to close, and the
-/// most it reads (and drops) of what the peer still sends: with bytes unread
-/// the system resets the connection, and on Windows the peer then loses what
-/// it had not read yet, the reason.
-const LINGER: Duration = Duration::from_secs(1);
-const LINGER_BYTES: usize = 1024 * 1024;
 /// How often what the program told is looked at for its age.
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
 /// How long after one note of an address ([`Host::note`]) the next of the
@@ -661,6 +639,7 @@ impl Ncp {
             queues: Mutex::default(),
             closed: AtomicBool::new(false),
             seats: Mutex::new(HashMap::new()),
+            goodbyes: Goodbyes::new(options.max_sessions),
             notes: Mutex::default(),
             start: Instant::now(),
             options,
@@ -730,7 +709,7 @@ impl Ncp {
         let taken = shared
             .check(request, access)
             .and_then(|a| shared.seat(peer).map(|s| (a, s)).ok_or(503));
-        let (access, _seat) = match taken {
+        let (access, seat) = match taken {
             Ok(t) => t,
             Err(status) => {
                 if status == 503 && !shared.closed.load(Ordering::SeqCst) {
@@ -760,7 +739,12 @@ impl Ncp {
             Some(websocket_config(&shared.options)),
         )
         .await;
-        shared.serve(ws, peer, access).await;
+        let ended = shared.serve(ws, peer, access).await;
+        // Its place is free before its peer is waited for.
+        drop(seat);
+        if let Some(stream) = ended {
+            shared.goodbyes.say(stream, Goodbye::default()).await;
+        }
     }
 }
 
@@ -780,12 +764,14 @@ impl Shared {
         }
     }
 
+    /// Serves a session until it ends. The connection, if its peer was told
+    /// that it ends.
     async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut ws: WebSocketStream<S>,
         peer: IpAddr,
         access: Access,
-    ) {
+    ) -> Option<S> {
         let signal = Arc::new(Signal::default());
         let session = {
             let mut device = lock(&self.device);
@@ -936,9 +922,7 @@ impl Shared {
         if let Some(what) = end.and_then(|e| e.why.note(e.bytes)) {
             self.note(peer, About::Limit, &what);
         }
-        if said {
-            goodbye(stream).await;
-        }
+        said.then_some(stream)
     }
 }
 

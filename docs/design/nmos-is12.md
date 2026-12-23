@@ -161,9 +161,11 @@ frame, unless it was ended in the middle of a message it did not read; a
 refused one is answered 503. The program is told of both (`Host::note`).
 After the reason, and after the answer to a controller's own close, the
 connection's sending side ends and what the controller still sends is read
-and dropped until it closes, at most 1 s and 1 MiB, in its own place of the
-table: a connection closed with bytes unread is reset, and on Windows the
-controller then loses the reason.
+and dropped until it closes, at most 1 s and 1 MiB (`anyway_http::goodbye`):
+a connection closed with bytes unread is reset, and on Windows the
+controller then loses the reason. Its place in the table is free before that.
+As many connections as there are places may wait so; for one more, the one
+that has waited longest is dropped.
 
 An unreadable message, or one command with no usable handle, is an `Error`
 message and nothing of the message is done. The connection stays open.

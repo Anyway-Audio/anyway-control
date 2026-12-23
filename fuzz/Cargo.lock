@@ -86,6 +86,7 @@ version = "0.1.0-beta.11"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
+ "anyway-http",
  "anyway-trust",
  "futures-core",
  "futures-sink",
@@ -126,6 +127,17 @@ name = "anyway-control-ocp1"
 version = "0.1.0-beta.11"
 dependencies = [
  "anyway-control-model",
+]
+
+[[package]]
+name = "anyway-http"
+version = "0.1.0-beta.13"
+source = "git+https://github.com/Anyway-Audio/anyway-base?rev=a50d7528c18aa22325e6ca327e75622075f7fb46#a50d7528c18aa22325e6ca327e75622075f7fb46"
+dependencies = [
+ "httparse",
+ "if-addrs",
+ "socket2",
+ "tokio",
 ]
 
 [[package]]

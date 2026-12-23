@@ -187,3 +187,7 @@ bench = false
 [[example]]
 name = "make_seeds"
 path = "examples/make_seeds.rs"
+
+# As in the repository's own Cargo.toml, and as long.
+[patch.crates-io]
+anyway-http = { git = "https://github.com/Anyway-Audio/anyway-base", rev = "a50d7528c18aa22325e6ca327e75622075f7fb46" }
