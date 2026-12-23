@@ -735,6 +735,9 @@ pub struct Mirror {
     instance_before: Option<Box<str>>,
     /// What its owner uses: never left out for fullness, read first.
     pinned: Vec<(Kind, Uuid)>,
+    /// The memory of what is pinned and held: a running sum, since a
+    /// Grain may name pinned resources a hundred thousand times.
+    pinned_memory: usize,
     /// Pinned resources to read by ID, the one being read, and when
     /// the next may be asked for after one failed.
     pin_queue: VecDeque<(Kind, Uuid)>,
@@ -1047,6 +1050,7 @@ impl Mirror {
             instance: None,
             instance_before: None,
             pinned: Vec::new(),
+            pinned_memory: 0,
             pin_queue: VecDeque::new(),
             pin_call: None,
             pin_sync: false,
@@ -1183,6 +1187,12 @@ impl Mirror {
         self.pinned = pinned.iter().copied().take(MAX_PINNED).collect();
         self.pinned.sort_unstable();
         self.pinned.dedup();
+        self.pinned_memory = self
+            .pinned
+            .iter()
+            .filter_map(|(kind, id)| self.store[kind.index()].get(id))
+            .map(Entry::cost)
+            .sum();
         let pinned = &self.pinned;
         self.pin_queue.retain(|p| pinned.binary_search(p).is_ok());
         // Before the first whole sync, and while stale, the sync to come
@@ -1367,16 +1377,6 @@ impl Mirror {
         // What the owner uses itself is not left out for fullness, up
         // to a bound of its own for all of it together.
         let pinned = self.pinned.binary_search(&(kind, id)).is_ok();
-        let pinned_held: usize = if pinned {
-            self.pinned
-                .iter()
-                .filter(|p| **p != (kind, id))
-                .filter_map(|(k, p)| self.store[k.index()].get(p))
-                .map(Entry::cost)
-                .sum()
-        } else {
-            0
-        };
         let held = self.store[i].get_mut(&id);
         let label = clean_label(head.label.as_deref().unwrap_or(""), self.config.label_chars);
         let old = held.as_ref().map_or(0, |e| e.text.len());
@@ -1389,7 +1389,7 @@ impl Mirror {
         let room = (old > 0 && new_cost <= old_cost)
             || (self.memory - old_cost + new_cost <= self.config.max_bytes
                 && (old > 0 || self.count < self.config.max_resources));
-        let over = pinned && pinned_held + new_cost > self.config.pinned_bytes;
+        let over = pinned && self.pinned_memory - old_cost + new_cost > self.config.pinned_bytes;
         let fits = same || (!too_large && (room || (pinned && !over)));
         if !fits {
             // What was held of it stays, marked as seen (it is still
@@ -1430,6 +1430,9 @@ impl Mirror {
                     e.text = raw.into();
                     self.bytes = self.bytes - old + raw.len();
                     self.memory = self.memory - old_cost + new_cost;
+                    if pinned {
+                        self.pinned_memory = self.pinned_memory - old_cost + new_cost;
+                    }
                 }
                 if !same || was_outdated {
                     self.note(kind, id, Change::Changed);
@@ -1438,6 +1441,9 @@ impl Mirror {
             None => {
                 self.bytes += raw.len();
                 self.memory += new_cost;
+                if pinned {
+                    self.pinned_memory += new_cost;
+                }
                 self.count += 1;
                 self.confirmed[i] += 1;
                 let entry = Entry {
@@ -1461,6 +1467,9 @@ impl Mirror {
             }
             self.bytes -= e.text.len();
             self.memory -= e.cost();
+            if self.pinned.binary_search(&(kind, id)).is_ok() {
+                self.pinned_memory -= e.cost();
+            }
             self.count -= 1;
             if e.seen == self.generation[i] {
                 self.confirmed[i] -= 1;

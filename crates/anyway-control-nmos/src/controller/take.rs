@@ -35,6 +35,7 @@
 
 use core::fmt;
 use core::time::Duration;
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 
 use super::connect::{
@@ -65,8 +66,9 @@ pub const DEVICES_AT_ONCE: usize = 16;
 /// How long a device may say nothing before it gives up its place.
 pub const SILENT_AFTER: Duration = Duration::from_millis(500);
 
-/// The most silent devices that wait beside those that have a place.
-pub const BESIDE: usize = 64;
+/// The most silent devices that wait beside those that have a place. They
+/// hold nothing but their questions.
+pub const BESIDE: usize = 256;
 
 /// What the changes of a Take share of texts from devices: each may keep
 /// its part of this of its `/active`, and carry as large a transport
@@ -204,7 +206,7 @@ impl Take {
         config.sdp_bytes = config.sdp_bytes.min(part);
         let mut groups: Vec<(Control, Side, Vec<Item>)> = Vec::new();
         let mut order = Vec::with_capacity(entries.len());
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for e in entries {
             if !ids.insert((e.side, e.item.id)) {
                 return Err(TakeFault::Duplicate(e.item.id));
@@ -422,6 +424,58 @@ impl Take {
                     item,
                 })
             })
+    }
+}
+
+/// The devices that did not answer in the Takes so far, for as long as
+/// whoever makes them keeps this (a page's session): the next Take puts
+/// them last.
+///
+/// ```text
+/// let take = Take::new(..)?.silent_last(&|ip| silent.contains(ip));
+/// ... it runs ...
+/// silent.learn(&take);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Silent(BTreeSet<IpAddr>);
+
+impl Silent {
+    /// None yet.
+    pub fn new() -> Silent {
+        Silent::default()
+    }
+
+    /// Whether the device there did not answer when it was last asked.
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        self.0.contains(&ip)
+    }
+
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Takes in how the devices of a Take did. One that answered anything
+    /// is no longer silent; one that was not asked stays as it was. At
+    /// most [`MAX_DEVICES`] are kept.
+    pub fn learn(&mut self, take: &Take) {
+        for op in &take.operations {
+            let ip = op.control().addr.ip();
+            match op.device_answers() {
+                Some(true) => {
+                    self.0.remove(&ip);
+                }
+                Some(false) if self.0.len() < MAX_DEVICES => {
+                    self.0.insert(ip);
+                }
+                _ => {}
+            }
+        }
     }
 }
 

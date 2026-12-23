@@ -22,7 +22,7 @@ use anyway_control_nmos::controller::connect::{
     When,
 };
 use anyway_control_nmos::controller::link::{self, LinkFault, Scheme};
-use anyway_control_nmos::controller::take::{Entry, Take, TakeFault};
+use anyway_control_nmos::controller::take::{Entry, Silent, Take, TakeFault};
 use anyway_control_nmos::is05::{
     Connection, Constraints, FecMode, NmosError, ReceiverAuto, ReceiverLeg, ReceiverStaged,
     Response, SenderStaged, TransportFile,
@@ -1170,7 +1170,8 @@ fn a_device_is_untrusted() {
     let mut o = op(&n, ids.iter().map(|id| connect(*id)).collect(), When::Now);
     let out: Vec<Call> = std::iter::from_fn(|| o.poll(now)).collect();
     let own = out.iter().filter(|c| c.addr == n.addr).count();
-    assert_eq!((own, out.len()), (4, 5), "and one to the Sender's");
+    // (Of its four places one is the request's.)
+    assert_eq!((own, out.len()), (3, 4), "and one to the Sender's");
     assert_eq!(o.wake_at(now), None, "it waits for an answer");
     let reply = n.answer(&out[0], tai(now));
     o.answer(now, out[0].id, reply);
@@ -2116,7 +2117,174 @@ fn forty_dead_devices_at_the_front_hold_up_nobody() {
 }
 
 #[test]
-fn sixteen_devices_have_a_place_and_sixty_four_may_wait_beside() {
+fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
+    // Sixteen places every half second: a lead time of four and a half is
+    // enough, and there is no wait for the first time-outs (5 s).
+    let start = secs(10);
+    let due = start + Duration::from_millis(4_500);
+    let when = When::At { tai: tai(due), due };
+    let dead = |n: usize| (n >= 100).then_some(Duration::from_millis(20));
+    let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
+    let mut hall = Hall::new(300);
+    let mut take = make();
+    hall.run(&mut take, start, Some(due), &dead);
+    assert_eq!(take.report().done.len(), 200);
+    // The next one knows them: they cost the others nothing.
+    let mut silent = Silent::new();
+    silent.learn(&take);
+    assert_eq!(silent.len(), 100);
+    let due = start + secs(1);
+    let when = When::At { tai: tai(due), due };
+    let mut hall = Hall::new(300);
+    let mut take = Take::new(Hall::entries(300), when, None, &Config::default(), &still)
+        .unwrap()
+        .silent_last(&|ip| silent.contains(ip));
+    hall.run(&mut take, start, Some(due), &dead);
+    assert_eq!(take.report().done.len(), 200);
+    // Most of the hundred were not asked before the time came: what is
+    // known of them stays.
+    silent.learn(&take);
+    assert_eq!(silent.len(), 100);
+    // Ten are back, and are no longer put last after that.
+    let back = |n: usize| (!(10..100).contains(&n)).then_some(Duration::from_millis(20));
+    let mut hall = Hall::new(300);
+    let mut take = Take::new(
+        Hall::entries(300),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    )
+    .unwrap()
+    .silent_last(&|ip| silent.contains(ip));
+    hall.run(&mut take, start, None, &back);
+    silent.learn(&take);
+    assert_eq!((take.report().done.len(), silent.len()), (210, 90));
+}
+
+/// One device of many Receivers, each answer of which takes `takes`; the
+/// Sender's device takes `file`. Gives how many are active in the end,
+/// when it was, and the oldest question that a change went out on.
+fn slow_device(
+    count: usize,
+    bulk: bool,
+    takes: Duration,
+    file: Duration,
+) -> (usize, Duration, Duration) {
+    let control = node().control();
+    let ids: Vec<Uuid> = (0..count)
+        .map(|n| {
+            let mut id = [3; 16];
+            id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            Uuid::new_v4(id)
+        })
+        .collect();
+    let mut o = Operation::new(
+        control,
+        Side::Receiver,
+        ids.iter().map(|id| connect(*id)).collect(),
+        When::Now,
+        CallId(0),
+        Config::default(),
+        &still,
+    )
+    .unwrap();
+    let start = secs(1);
+    let mut now = start;
+    let mut on: BTreeSet<String> = BTreeSet::new();
+    let mut asked: BTreeMap<String, Duration> = BTreeMap::new();
+    let mut oldest = Duration::ZERO;
+    let mut out: Vec<(Duration, Call)> = Vec::new();
+    while !o.is_done() && now < start + secs(600) {
+        while let Some(call) = o.poll(now) {
+            let of = |t: &str| t.split('/').nth_back(1).unwrap().to_owned();
+            let mut change = |id: &str| {
+                oldest = oldest.max(now - asked[id]);
+            };
+            match call.method {
+                "PATCH" => change(&of(&call.target)),
+                "POST" => {
+                    let items: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                    for i in items.as_array().unwrap() {
+                        change(i["id"].as_str().unwrap());
+                    }
+                }
+                _ if call.addr != host_addr() => {
+                    asked.insert(of(&call.target), now);
+                }
+                _ => {}
+            }
+            let time = if call.addr == host_addr() {
+                file
+            } else {
+                takes
+            };
+            out.push((now + time, call));
+        }
+        if o.is_done() {
+            break;
+        }
+        let next = out.iter().map(|(at, _)| *at).chain(o.wake_at(now)).min();
+        now = next.expect("not over, and nothing is awaited");
+        let Some(at) = out.iter().position(|(at, _)| *at <= now) else {
+            continue;
+        };
+        let (_, call) = out.remove(at);
+        let id = call.target.split('/').nth_back(1).unwrap().to_owned();
+        let yes = |body| Reply::Answer { status: 200, body };
+        let reply = match call.method {
+            _ if call.addr == host_addr() => host_answer(&call),
+            "POST" if !bulk => Reply::Answer {
+                status: 404,
+                body: Vec::new(),
+            },
+            "POST" => {
+                let items: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                let each = items.as_array().unwrap().iter().map(|i| {
+                    on.insert(i["id"].as_str().unwrap().to_owned());
+                    json!({"id": i["id"], "code": 200})
+                });
+                yes(Value::from_iter(each).to_string().into_bytes())
+            }
+            "PATCH" => {
+                on.insert(id);
+                yes(Vec::new())
+            }
+            _ => yes(Hall::shows(on.contains(&id))),
+        };
+        o.answer(now, call.id, reply);
+    }
+    let active = o.outcomes().filter(|(_, o)| o.is_shown()).count();
+    (active, now - start, oldest)
+}
+
+#[test]
+fn a_slow_device_of_many_receivers_is_done_all_the_same() {
+    // The review of 5058ad3: 40 Receivers at 1.3 s an answer got no
+    // change in 45 s; the reads took every place, and grew old.
+    let ms = Duration::from_millis;
+    for bulk in [true, false] {
+        for (takes, file) in [
+            (1_300, 5),
+            (1_300, 1_300),
+            (900, 1_600),
+            (3_000, 700),
+            (5, 1_300),
+        ] {
+            let (active, took, oldest) = slow_device(40, bulk, ms(takes), ms(file));
+            println!(
+                "bulk {bulk}, {takes} ms, file {file} ms: {active} in {took:?}, oldest {oldest:?}"
+            );
+            assert_eq!(active, 40, "{bulk} {takes} {file}");
+            assert!(took <= secs(45) || takes > 1_300, "{took:?}");
+            // As old as it must be, and no older.
+            assert!(oldest <= ms(1_000).max(ms(takes + 250)), "{oldest:?}");
+        }
+    }
+}
+
+#[test]
+fn sixteen_devices_have_a_place_and_the_silent_wait_beside() {
     // Every one of 200 answers: never more than 16 at a time (and the
     // Sender's).
     let quick = |_: usize| Some(Duration::from_millis(20));
@@ -2136,20 +2304,20 @@ fn sixteen_devices_have_a_place_and_sixty_four_may_wait_beside() {
     assert!(take.report().all_done());
     assert!(hall.most <= 17, "{}", hall.most);
 
-    // None answers: 16 at once, 16 more each half second, and when 64
-    // wait beside, no more until some have ended.
-    let mut hall = Hall::new(200);
-    let mut take = make(200);
+    // None answers: 16 at once, 16 more each half second. Some time out
+    // before the 256 that may wait beside are there.
+    let mut hall = Hall::new(400);
+    let mut take = make(400);
     hall.run(&mut take, secs(1), None, &|_| None);
-    assert_eq!(take.report().not_done.len(), 200);
-    assert!((80..=81).contains(&hall.most), "{}", hall.most);
+    assert_eq!(take.report().not_done.len(), 400);
+    assert!((160..=177).contains(&hall.most), "{}", hall.most);
     let at = |ms: u64| {
         let by = secs(1) + Duration::from_millis(ms);
         hall.first.values().filter(|t| **t <= by).count()
     };
     // (The Senders' files come after 5 ms: the last that was heard.)
     assert_eq!([at(0), at(499), at(510), at(1_015)], [16, 16, 32, 48]);
-    assert_eq!([at(2_100), at(4_900)], [80, 80]);
+    assert_eq!(at(2_100), 80);
 
     // A slow one, three quarters of a second for each answer, gives its
     // place up, takes one again, and is done.
@@ -2741,9 +2909,8 @@ fn undo_puts_back_what_was_there_right_before_our_change() {
     assert_eq!(order[..2], ["GET", "PATCH"]);
 
     // A Sender's device that takes two seconds for each file, and a
-    // Receiver's that takes none: the file is never young enough when
-    // the other is read before it, and still each is asked a few times
-    // at most.
+    // Receiver's that takes two for each read: no read is ever a second
+    // old, and still each is asked a few times at most.
     let mut o = op(&n, vec![connect(n.receivers[1])], When::Now);
     let mut now = secs(10);
     let mut calls = 0;
@@ -2766,14 +2933,11 @@ fn undo_puts_back_what_was_there_right_before_our_change() {
         o.answer(now, call.id, reply);
     }
     assert!(calls <= 14, "{calls}");
-    assert!(matches!(
-        o.outcome(n.receivers[1]),
-        Some(Outcome::NoAnswer {
-            failure: Failure::Timeout,
-            ..
-        })
-    ));
-    assert_eq!(n.sent("PATCH"), 1, "the first one's");
+    // It is slow, not silent: its change goes out, on reads as young as
+    // it gives.
+    let out = o.outcome(n.receivers[1]);
+    assert_eq!(out, Some(&Outcome::Active { answered: true }));
+    assert_eq!(n.sent("PATCH"), 2, "one each");
 }
 
 #[test]

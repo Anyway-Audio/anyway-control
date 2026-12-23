@@ -46,16 +46,20 @@
 //! of bytes for each item.
 //!
 //! Each change goes out when its own reads are in: a silent device, or a
-//! silent Sender's, holds up nobody else. A read that is older than
-//! [`Config::fresh_for`] when the change could go out is made again
-//! first.
+//! silent Sender's, holds up nobody else. A read that was asked for
+//! longer than [`Config::fresh_for`] ago when the change could go out is
+//! made again first.
 //!
 //! **The limit of this.** IS-05 has no request that says "only if it is
 //! still as I read it". Another controller's change that a device takes
 //! after our last read of `/active` and before our `PATCH` reaches it is
 //! overwritten, is not noticed, and an undo puts back what was there
-//! before theirs. That time is at most [`Config::fresh_for`] and the way
-//! of the request; it cannot be closed from here.
+//! before theirs. That time is at most [`Config::fresh_for`], counted
+//! from the moment `/active` was asked for, and the way of the request. A
+//! device that takes longer than that to answer has no read so young: for
+//! it the time is as long as its answer took, and up to
+//! [`Config::gather`] more. (The Sender's file may be older by the time
+//! that both devices took.) It cannot be closed from here.
 
 use core::fmt;
 use core::time::Duration;
@@ -93,13 +97,18 @@ pub struct Config {
     pub sdp_bytes: usize,
     /// The most Receivers or Senders in one [`Operation`].
     pub max_items: usize,
-    /// The most calls to one device at a time.
+    /// The most reads of one device at a time, and the most requests to
+    /// change (which have places of their own, so that they do not wait
+    /// behind the reads of a slow device). While changes are still to be
+    /// sent, one read fewer.
     pub parallel: usize,
     /// The most Senders' transport files read at a time.
     pub sender_reads: usize,
     /// How old the reads of `/active` and of the Sender's transport file
-    /// may be when a change goes out (default 1 s): older ones are made
-    /// again first.
+    /// may be when a change goes out (default 1 s), counted from when they
+    /// were asked for: older ones are made again first. For a device that
+    /// takes longer than this to answer, see the module's "The limit of
+    /// this".
     pub fresh_for: Duration,
     /// How long a change that is ready waits for others of its device,
     /// to go in one request (default 250 ms).
@@ -1451,9 +1460,38 @@ struct Slot {
     manifest: Manifest,
     /// When `/active`, and the Sender's transport file, were last read,
     /// and how often they had to be read again.
-    active_at: Duration,
-    manifest_at: Duration,
+    active_read: Check,
+    manifest_read: Check,
     again: u8,
+}
+
+/// One read before a request: when it was asked, and how long the answer
+/// took. What it says may be as old as the question.
+#[derive(Clone, Copy, Debug, Default)]
+struct Check {
+    asked: Duration,
+    took: Duration,
+}
+
+impl Check {
+    fn ask(&mut self, now: Duration) {
+        self.asked = now;
+    }
+
+    fn answered(&mut self, now: Duration) {
+        self.took = now.saturating_sub(self.asked);
+    }
+
+    fn came(&self) -> Duration {
+        self.asked + self.took
+    }
+
+    /// Until when it is good: [`Config::fresh_for`] from when it was
+    /// asked. A device that takes longer than that to answer gives none
+    /// so young: for it as long as `took`, and [`Config::gather`].
+    fn good_until(&self, took: Duration, config: &Config) -> Duration {
+        self.asked + config.fresh_for.max(took + config.gather)
+    }
 }
 
 /// How often the reads before a request are made again because they had
@@ -1476,9 +1514,22 @@ impl Slot {
         let in_ =
             self.phase == Phase::Ready && matches!(self.manifest, Manifest::None | Manifest::Same);
         in_.then(|| match self.manifest {
-            Manifest::Same => self.active_at.max(self.manifest_at),
-            _ => self.active_at,
+            Manifest::Same => self.active_read.came().max(self.manifest_read.came()),
+            _ => self.active_read.came(),
         })
+    }
+
+    /// Until when its reads are good: of `/active`, and of the Sender's
+    /// file if that is read.
+    fn good_until(&self, config: &Config) -> (Duration, Option<Duration>) {
+        let (active, file) = (&self.active_read, &self.manifest_read);
+        // `/active` is the last to be read again, so that nothing makes
+        // it older than its own answer; the file then waits for it.
+        let read = self.manifest == Manifest::Same;
+        (
+            active.good_until(active.took, config),
+            read.then(|| file.good_until(file.took + active.took, config)),
+        )
     }
 
     /// Whether a read before its request is still to come.
@@ -1618,10 +1669,17 @@ pub struct Operation {
     next_call: u64,
     /// Calls out to the device, and to Senders' devices.
     in_flight: usize,
+    /// Requests to change that are out.
+    requests: usize,
     sender_calls: usize,
     no_bulk: bool,
     /// Whether it has asked for anything yet.
     started: bool,
+    /// Whether the device itself answered: `None` until a call to it has
+    /// ended, and `Some(true)` from its first answer on.
+    device_answers: Option<bool>,
+    /// How long the device's last read before a request took.
+    device_took: Duration,
     /// Since when nothing has been heard of its calls.
     quiet_since: Duration,
     list_age: Option<Duration>,
@@ -1718,8 +1776,8 @@ impl Operation {
                 back: None,
                 changed: None,
                 manifest,
-                active_at: Duration::ZERO,
-                manifest_at: Duration::ZERO,
+                active_read: Check::default(),
+                manifest_read: Check::default(),
                 again: 0,
             };
             if gone {
@@ -1745,9 +1803,12 @@ impl Operation {
             slots,
             next_call: first_call.0,
             in_flight: 0,
+            requests: 0,
             sender_calls: 0,
             no_bulk: false,
             started: false,
+            device_answers: None,
+            device_took: Duration::ZERO,
             quiet_since: Duration::ZERO,
             list_age: None,
         };
@@ -1857,13 +1918,18 @@ impl Operation {
     /// call to the answer of its request, and in every read after that,
     /// but not while it waits for its time.
     pub(super) fn is_busy(&self) -> bool {
-        self.in_flight + self.sender_calls > 0
+        self.in_flight + self.requests + self.sender_calls > 0
             || (self.started && self.slots.iter().any(Slot::unsent))
+    }
+
+    /// Whether the device answered any call to it; `None`: none has ended.
+    pub fn device_answers(&self) -> Option<bool> {
+        self.device_answers
     }
 
     /// While calls are out: since when nothing has been heard of any.
     pub(super) fn quiet_since(&self) -> Option<Duration> {
-        (self.in_flight + self.sender_calls > 0).then_some(self.quiet_since)
+        (self.in_flight + self.requests + self.sender_calls > 0).then_some(self.quiet_since)
     }
 
     /// An answer to one of its calls has begun: the caller may say so,
@@ -1915,7 +1981,48 @@ impl Operation {
         if !self.slots.iter().any(Slot::is_reading) {
             return Some(now);
         }
-        Some((since + self.config.gather).max(now))
+        // No longer than the first of them is good.
+        let first = self
+            .slots
+            .iter()
+            .filter(|s| s.ready_since().is_some())
+            .map(|s| {
+                let (active, file) = s.good_until(&self.config);
+                file.map_or(active, |f| f.min(active))
+            })
+            .min()?;
+        Some((since + self.config.gather).min(first).max(now))
+    }
+
+    /// From when an item's `/active` may be asked for before its request:
+    /// so that it does not come long before the Sender's file, and grow
+    /// old while that is awaited.
+    fn active_from(&self, slot: &Slot) -> Option<Duration> {
+        if slot.phase != Phase::Before(None) || slot.changed.is_some() {
+            return None;
+        }
+        let file = &slot.manifest_read;
+        Some(match slot.manifest {
+            // Its device answered before in this time.
+            Manifest::Out(_) => (file.asked + file.took).saturating_sub(self.device_took),
+            // Asked for before that: `took` tells how long it will be.
+            Manifest::Needed if !file.took.is_zero() => Duration::MAX,
+            _ => Duration::ZERO,
+        })
+    }
+
+    /// Whether one more read of the device may start. While something is
+    /// still to be sent one place fewer: it is the request's.
+    fn may_read(&self) -> bool {
+        let places = self.config.parallel.max(1);
+        let unsent = self.slots.iter().any(Slot::unsent);
+        self.in_flight < if unsent { (places - 1).max(1) } else { places }
+    }
+
+    /// Whether one more request may go out. (There are never more than
+    /// the reads bring in.)
+    fn may_send(&self) -> bool {
+        self.requests < self.config.parallel.max(1)
     }
 
     /// The Senders' files that are to be read, if one more may be.
@@ -1930,13 +2037,12 @@ impl Operation {
 
     /// Reads before a request that have grown old are to be made again.
     fn refresh(&mut self, now: Duration) {
-        let old = |at: Duration| now.saturating_sub(at) > self.config.fresh_for;
         for slot in &mut self.slots {
             if slot.ready_since().is_none() {
                 continue;
             }
-            let active = old(slot.active_at);
-            let file = slot.manifest == Manifest::Same && old(slot.manifest_at);
+            let (active, file) = slot.good_until(&self.config);
+            let (active, file) = (now > active, file.is_some_and(|until| now > until));
             if !active && !file {
                 continue;
             }
@@ -1975,18 +2081,29 @@ impl Operation {
             }
         }
         self.refresh(now);
-        let room = self.in_flight < self.config.parallel.max(1);
+        let room = self.may_read();
         // 1. The requests that are ready: one bulk request for several,
         // a `PATCH` for one (or for each, on a device without bulk).
-        // Before any other read: their own must not grow old.
-        if room && self.sends_at(now).is_some_and(|at| at <= now) {
+        // They have places of their own: behind the reads of a slow device
+        // they would wait until their own reads were old again.
+        if self.may_send() && self.sends_at(now).is_some_and(|at| at <= now) {
             return Some(self.send());
         }
-        // 2. What each item's `/active` is, before anything is sent.
+        // 2. What each item's `/active` is, before anything is sent. Of
+        // the next in line first the Sender's file, if that will be old
+        // by the time `/active` is in.
+        let by = now + self.device_took;
+        let next = self.config.parallel.max(1);
+        let in_line = |s: &&mut Slot| s.phase == Phase::Before(None) && s.changed.is_none();
+        for slot in self.slots.iter_mut().filter(in_line).take(next) {
+            if slot.good_until(&self.config).1.is_some_and(|u| by > u) {
+                slot.manifest = Manifest::Needed;
+            }
+        }
         if let Some(i) = self
             .slots
             .iter()
-            .position(|s| room && s.phase == Phase::Before(None) && s.changed.is_none())
+            .position(|s| room && self.active_from(s).is_some_and(|at| at <= now))
         {
             // (Of a cancel: what waits there.)
             let view = match self.when {
@@ -1994,7 +2111,9 @@ impl Operation {
                 _ => View::Active,
             };
             let (id, call) = self.get(i, view);
-            self.slots[i].phase = Phase::Before(Some(id));
+            let slot = &mut self.slots[i];
+            slot.phase = Phase::Before(Some(id));
+            slot.active_read.ask(now);
             return Some(call);
         }
         // 3. The Sender's transport file, once more: is it still the
@@ -2012,6 +2131,7 @@ impl Operation {
                             && link(s).as_ref() == Some(&l)
                         {
                             s.manifest = Manifest::Out(id);
+                            s.manifest_read.ask(now);
                         }
                     }
                     return Some(manifest_call(&l, id, &self.config));
@@ -2064,7 +2184,7 @@ impl Operation {
             .filter(|i| self.slots[*i].ready_since().is_some())
             .collect();
         let call = self.call_id();
-        self.in_flight += 1;
+        self.requests += 1;
         let (method, target, body, limit) = if ready.len() >= 2 && !self.no_bulk {
             let body: Vec<String> = ready
                 .iter()
@@ -2120,18 +2240,25 @@ impl Operation {
             }
             _ => None,
         };
-        if self.in_flight >= self.config.parallel.max(1) {
-            return None;
+        let sends = self.may_send().then(|| self.sends_at(now)).flatten();
+        if !self.may_read() {
+            return sends.into_iter().chain(due).min();
         }
         if self.slots.iter().any(|s| {
-            (s.phase == Phase::Before(None) && s.changed.is_none())
-                || matches!(
-                    s.phase,
-                    Phase::Pending { call: None, .. } | Phase::Switched { call: None, .. }
-                )
+            matches!(
+                s.phase,
+                Phase::Pending { call: None, .. } | Phase::Switched { call: None, .. }
+            )
         }) {
             return Some(now);
         }
+        let reads = self
+            .slots
+            .iter()
+            .filter_map(|s| self.active_from(s))
+            .filter(|at| *at < Duration::MAX)
+            .map(|at| at.max(now))
+            .min();
         self.slots
             .iter()
             .filter_map(|s| match s.phase {
@@ -2142,7 +2269,8 @@ impl Operation {
                 } => Some(not_before.max(now)),
                 _ => None,
             })
-            .chain(self.sends_at(now))
+            .chain(reads)
+            .chain(sends)
             .chain(due)
             .min()
     }
@@ -2284,6 +2412,14 @@ impl Operation {
     /// not make, or made and has had answered, is ignored.
     pub fn answer(&mut self, now: Duration, id: CallId, reply: Reply) {
         self.heard(now);
+        let of_a_sender = self.slots.iter().any(|s| s.manifest == Manifest::Out(id));
+        if !of_a_sender {
+            let answered = !matches!(
+                reply,
+                Reply::Failed(Failure::NoConnection | Failure::Timeout)
+            );
+            self.device_answers = Some(answered || self.device_answers == Some(true));
+        }
         let limit = self.config.resource_bytes;
         // A read before.
         if let Some(i) = self
@@ -2310,7 +2446,8 @@ impl Operation {
             };
             let slot = &mut self.slots[i];
             slot.phase = Phase::Ready;
-            slot.active_at = now;
+            slot.active_read.answered(now);
+            self.device_took = slot.active_read.took;
             match read {
                 Ok(t) => {
                     let changed = match &slot.item.held {
@@ -2372,7 +2509,7 @@ impl Operation {
                     continue;
                 }
                 slot.manifest = Manifest::Same;
-                slot.manifest_at = now;
+                slot.manifest_read.answered(now);
                 if let Some(outcome) = Self::file_changed(slot, &reply, self.config.sdp_bytes) {
                     Self::stop(slot, outcome);
                 }
@@ -2386,12 +2523,12 @@ impl Operation {
             .filter(|i| [out(true), out(false)].contains(&self.slots[*i].phase))
             .collect();
         if sent.iter().any(|i| self.slots[*i].phase == out(true)) {
-            self.in_flight -= 1;
+            self.requests -= 1;
             self.bulk_answered(now, &sent, reply);
             return;
         }
         if sent.len() == 1 {
-            self.in_flight -= 1;
+            self.requests -= 1;
             let i = sent[0];
             match reply {
                 Reply::Answer {
