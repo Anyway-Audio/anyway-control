@@ -52,8 +52,11 @@ mod state;
 pub use book::{Book, DeviceLock, Mode, Role, Settings, Terms};
 #[cfg(feature = "device")]
 pub use folder::Folder;
+#[cfg(all(feature = "device", feature = "fuzzing", feature = "web"))]
+#[doc(hidden)]
+pub use handshake::fuzz_ws;
 #[cfg(feature = "device")]
-pub(crate) use handshake::Handshakes;
+pub(crate) use handshake::{Handshakes, Way};
 #[cfg(feature = "device")]
 pub use state::{ChangeError, Event, Keeper, Memory, Opened, Security};
 

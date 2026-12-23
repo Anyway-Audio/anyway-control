@@ -79,10 +79,13 @@ pub use tokio_tungstenite;
 /// The WebSocket subprotocol of OCP.1 (PROVISIONAL: see the module).
 pub const SUBPROTOCOL: &str = "AES70-OCP.1";
 
-/// Reserved: the WebSocket subprotocol of OCP.1 over TLS inside the
-/// WebSocket, for a page that pairs. Not built yet: the web listener
-/// refuses an upgrade that offers it without [`SUBPROTOCOL`] with 400 and
-/// the body "secure page sessions are not built yet". (PROVISIONAL name.)
+/// The WebSocket subprotocol of the secure transport (feature `secure`)
+/// inside a WebSocket, for a page: its binary messages carry the bytes of
+/// a TLS 1.3 connection, as a secure listener's TCP connection does, cut
+/// anywhere. A web listener takes it when its server has a
+/// `secure::Security`, also where [`SUBPROTOCOL`] is offered beside it: a
+/// controller that can be secure is. Without one the upgrade is refused
+/// with 400, unless [`SUBPROTOCOL`] is offered too. (PROVISIONAL name.)
 pub const SECURE_SUBPROTOCOL: &str = "x-anyway-ocp1-tls";
 
 /// The largest WebSocket message, in and out: 64 KiB. A larger one coming
@@ -326,6 +329,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for WsStream<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self;
+        #[cfg(all(feature = "secure", feature = "web"))]
+        if this.bad_data.is_no_seat() {
+            this.refuse();
+        }
         if !this.close_sent {
             match Pin::new(&mut this.ws).poll_ready(cx) {
                 Poll::Pending => return Poll::Pending,

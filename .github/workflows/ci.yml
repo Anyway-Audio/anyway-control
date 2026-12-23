@@ -385,7 +385,7 @@ jobs:
           SECONDS_EACH: ${{ github.event_name == 'pull_request' && '10' || '60' }}
         run: |
           failed=""
-          for target in ocp1_pdu ocp1_value device_session controller_session web_head web_connection stored_data discovery json http_head registry_query registry_rql registration ncp_message channel_mapping channel_map_device; do
+          for target in ocp1_pdu ocp1_value device_session controller_session web_head web_connection secure_web stored_data discovery json http_head registry_query registry_rql registration ncp_message channel_mapping channel_map_device; do
             mkdir -p "$RUNNER_TEMP/corpus/$target"
             status=0
             cargo +nightly-2026-12-01 fuzz run "$target" "$RUNNER_TEMP/corpus/$target" "corpus/$target" -- -max_total_time="$SECONDS_EACH" > "$RUNNER_TEMP/fuzz-$target.log" 2>&1 || status=$?

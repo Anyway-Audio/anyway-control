@@ -17,7 +17,7 @@ use anyway_control_device::model::{
 };
 use anyway_control_device::{
     Authorizer, AuthzRequest, Decision as Verdict, Device, Grant, Handle, Need, Principal,
-    PrincipalKind, Refusal, Role, SessionId,
+    PrincipalKind, Refusal, Role, SessionId, Via,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -998,6 +998,11 @@ impl Security {
         grant.principal = principal;
         grant.role = role;
         grant.assigned = assigned;
+        // Whatever the host's policy called it: the pairing asks by it, and
+        // no session under TLS is told anything in clear (over UDP).
+        if facts.channel.is_some() && grant.via == Via::WebSocket {
+            grant.via = Via::WebSocketTls;
+        }
         Some(grant)
     }
 

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! The connections of a secure listener that are not sessions yet, in the
-//! server's task and under bounds.
+//! The connections with a secure session to be that are not sessions yet, in
+//! the server's task and under bounds: those of its secure listeners, and
+//! the WebSockets of a page that asked for one
+//! ([`SECURE_SUBPROTOCOL`](crate::ws::SECURE_SUBPROTOCOL)). They share every
+//! place and every turn, so that a second way in is no second budget for a
+//! flood.
 //!
 //! A connection first waits until its whole first message (the ClientHello)
 //! is there, which costs the device next to nothing, then runs its TLS
@@ -19,12 +23,16 @@
 
 use super::trust::Channel;
 use super::{channel, Security};
+use crate::bad_data::BadData;
+use crate::device::{Bound, ByteStream};
 use std::cmp::Reverse;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
+#[cfg(feature = "web")]
+use tokio::io::AsyncRead;
 use tokio::io::ReadBuf;
 use tokio::net::TcpStream;
 use tokio::time::{sleep_until, Instant, Sleep};
@@ -52,11 +60,25 @@ const MAX_FIRST_RECORD: usize = 4096;
 /// signature, and the sessions open are served between them.
 const BEGUN_PER_TURN: usize = 1;
 
-type Done = Option<(TlsStream<TcpStream>, Channel)>;
+type Done = Option<(Secured, Channel)>;
+
+/// A connection whose handshake is done.
+pub(crate) type Secured = TlsStream<Box<dyn ByteStream>>;
+
+/// How a connection came.
+pub(crate) struct Way {
+    /// The listener.
+    pub(crate) bound: Bound,
+    /// The `Origin` of the page that opened it, for a WebSocket with one.
+    pub(crate) origin: Option<String>,
+    /// Tells a WebSocket how to close.
+    pub(crate) close: Option<BadData>,
+}
 
 /// A connection in one of the two steps.
 struct Slot<T> {
     peer: SocketAddr,
+    way: Way,
     /// Holds one of the places of the addresses known.
     known: bool,
     /// Ends the step, or looks again.
@@ -64,8 +86,69 @@ struct Slot<T> {
     step: T,
 }
 
+/// A connection that waits for its first message.
+enum Stream {
+    /// Looked at, and left with the system.
+    Tcp(TcpStream),
+    /// Read, as a WebSocket's frames cannot be looked at; given to the
+    /// handshake again. Never more than one first record.
+    #[cfg(feature = "web")]
+    Ws(Box<dyn ByteStream>, Vec<u8>),
+}
+
+/// Reads of a WebSocket in one turn, at most: a message can be a byte long.
+#[cfg(feature = "web")]
+const READS_PER_TURN: usize = 16;
+
+impl Stream {
+    /// What is there of the first message; an error when it is closed.
+    fn poll_first(&mut self, cx: &mut Context<'_>) -> Poll<Option<First>> {
+        let mut buffer = [0; 5 + MAX_FIRST_RECORD];
+        match self {
+            Stream::Tcp(stream) => {
+                let mut seen = ReadBuf::new(&mut buffer);
+                stream.poll_peek(cx, &mut seen).map(|n| match n {
+                    Ok(1..) => Some(first(seen.filled())),
+                    // Closed, or failed.
+                    _ => None,
+                })
+            }
+            #[cfg(feature = "web")]
+            Stream::Ws(ws, had) => {
+                for _ in 0..READS_PER_TURN {
+                    // A part is always shorter than the longest record.
+                    let room = buffer.len().saturating_sub(had.len());
+                    let mut read = ReadBuf::new(&mut buffer[..room]);
+                    match Pin::new(&mut *ws).poll_read(cx, &mut read) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Ok(())) if !read.filled().is_empty() => {
+                            had.extend_from_slice(read.filled());
+                        }
+                        Poll::Ready(_) => return Poll::Ready(None),
+                    }
+                    match first(had) {
+                        First::Part => {}
+                        is => return Poll::Ready(Some(is)),
+                    }
+                }
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        }
+    }
+
+    /// The stream with all that came, for the handshake.
+    fn whole(self) -> Box<dyn ByteStream> {
+        match self {
+            Stream::Tcp(stream) => Box::new(stream),
+            #[cfg(feature = "web")]
+            Stream::Ws(ws, had) => Box::new(crate::web::Replay::new(had, ws)),
+        }
+    }
+}
+
 struct Waiting {
-    stream: TcpStream,
+    stream: Stream,
     until: Instant,
     /// The whole first message is there: only its turn is missing.
     ready: bool,
@@ -138,7 +221,7 @@ fn first(bytes: &[u8]) -> First {
     }
 }
 
-/// The connections of one listener not yet sessions, oldest first.
+/// The connections of one server not yet sessions, oldest first.
 #[derive(Default)]
 pub(crate) struct Handshakes {
     waiting: Vec<Slot<Waiting>>,
@@ -146,13 +229,48 @@ pub(crate) struct Handshakes {
 }
 
 impl Handshakes {
-    /// Takes a connection just accepted.
-    pub(crate) fn offer(&mut self, stream: TcpStream, peer: SocketAddr, security: &Security) {
+    /// Takes a connection just accepted by a secure listener.
+    pub(crate) fn offer(
+        &mut self,
+        stream: TcpStream,
+        peer: SocketAddr,
+        bound: Bound,
+        security: &Security,
+    ) {
+        let way = Way {
+            bound,
+            origin: None,
+            close: None,
+        };
+        self.place(Stream::Tcp(stream), peer, way, security);
+    }
+
+    /// Takes a WebSocket that asked for a secure session.
+    #[cfg(feature = "web")]
+    pub(crate) fn offer_ws(
+        &mut self,
+        ws: Box<dyn ByteStream>,
+        close: BadData,
+        peer: SocketAddr,
+        bound: Bound,
+        origin: Option<&str>,
+        security: &Security,
+    ) {
+        let way = Way {
+            bound,
+            origin: origin.map(String::from),
+            close: Some(close),
+        };
+        self.place(Stream::Ws(ws, Vec::new()), peer, way, security);
+    }
+
+    fn place(&mut self, stream: Stream, peer: SocketAddr, way: Way, security: &Security) {
         let known = security.keeps_a_place(peer.ip());
         make_room(&mut self.waiting, WAITING, peer.ip(), known, |w| !w.ready);
         let until = Instant::now() + FIRST_MESSAGE;
         self.waiting.push(Slot {
             peer,
+            way,
             known,
             timer: Box::pin(sleep_until(until)),
             step: Waiting {
@@ -169,32 +287,26 @@ impl Handshakes {
         &mut self,
         cx: &mut Context<'_>,
         security: &Security,
-        mut done: impl FnMut(TlsStream<TcpStream>, SocketAddr, Channel),
+        mut done: impl FnMut(Secured, SocketAddr, Way, Channel),
     ) -> bool {
         let waited = self.waiting.len();
-        let mut buffer = [0; 5 + MAX_FIRST_RECORD];
         self.waiting.retain_mut(|slot| {
             if slot.step.ready {
                 return true;
             }
-            let mut seen = ReadBuf::new(&mut buffer);
-            match slot.step.stream.poll_peek(cx, &mut seen) {
+            match slot.step.stream.poll_first(cx) {
                 Poll::Pending => {}
-                Poll::Ready(Ok(1..)) => match first(seen.filled()) {
-                    First::Whole => {
-                        slot.step.ready = true;
-                        return true;
-                    }
-                    // The stream says nothing when more of it comes, as
-                    // what is there was not taken.
-                    First::Part => {
-                        let again = (Instant::now() + LOOK).min(slot.step.until);
-                        slot.timer.as_mut().reset(again);
-                    }
-                    First::Wrong => return false,
-                },
-                // Closed, or failed.
-                Poll::Ready(_) => return false,
+                Poll::Ready(Some(First::Whole)) => {
+                    slot.step.ready = true;
+                    return true;
+                }
+                // The stream says nothing when more of it comes, as what
+                // is there was not taken.
+                Poll::Ready(Some(First::Part)) => {
+                    let again = (Instant::now() + LOOK).min(slot.step.until);
+                    slot.timer.as_mut().reset(again);
+                }
+                Poll::Ready(Some(First::Wrong) | None) => return false,
             }
             let _ = slot.timer.as_mut().poll(cx);
             Instant::now() < slot.step.until
@@ -211,36 +323,77 @@ impl Handshakes {
                 break;
             };
             let Slot {
-                peer, known, step, ..
+                peer,
+                way,
+                known,
+                step,
+                ..
             } = self.waiting.remove(i);
             make_room(&mut self.running, RUNNING, peer.ip(), known, |_| false);
             self.running.push(Slot {
                 peer,
+                way,
                 known,
                 timer: Box::pin(sleep_until(Instant::now() + HANDSHAKE)),
-                step: handshake(step.stream, security),
+                step: handshake(step.stream.whole(), security),
             });
             // Another turn, for the next.
             progressed = true;
         }
         // After the first step, so that a new one registers its wakers now.
-        self.running.retain_mut(|slot| {
+        let mut i = 0;
+        while let Some(slot) = self.running.get_mut(i) {
             let ended = match slot.step.as_mut().poll(cx) {
                 Poll::Ready(ended) => ended,
-                Poll::Pending if slot.timer.as_mut().poll(cx).is_pending() => return true,
+                Poll::Pending if slot.timer.as_mut().poll(cx).is_pending() => {
+                    i += 1;
+                    continue;
+                }
                 Poll::Pending => None,
             };
             progressed = true;
+            let Slot { peer, way, .. } = self.running.remove(i);
             if let Some((stream, channel)) = ended {
-                done(stream, slot.peer, channel);
+                done(stream, peer, way, channel);
             }
-            false
-        });
+        }
         progressed
     }
 }
 
-fn handshake(stream: TcpStream, security: &Security) -> Running {
+/// For the fuzz target (feature `fuzzing`; no stability promise): `stream`,
+/// whose WebSocket handshake is done, as the web listener hands it to the
+/// secure transport, polled until it is a session or gone. Whether it was
+/// one.
+#[cfg(all(feature = "fuzzing", feature = "web"))]
+#[doc(hidden)]
+pub async fn fuzz_ws<S>(stream: S, security: &Security) -> bool
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let here = SocketAddr::from(([127, 0, 0, 1], 1));
+    let bound = Bound {
+        kind: crate::device::ListenerKind::WebSocket,
+        addr: here,
+        private: true,
+    };
+    let ws = crate::ws::WsStream::from_raw(stream);
+    let close = ws.bad_data();
+    let mut all = Handshakes::default();
+    all.offer_ws(Box::new(ws), close, here, bound, None, security);
+    let mut sessions = 0;
+    std::future::poll_fn(|cx| {
+        while all.poll(cx, security, |_, _, _, _| sessions += 1) {}
+        match all.waiting.is_empty() && all.running.is_empty() {
+            true => Poll::Ready(()),
+            false => Poll::Pending,
+        }
+    })
+    .await;
+    sessions > 0
+}
+
+fn handshake(stream: Box<dyn ByteStream>, security: &Security) -> Running {
     let (config, own) = security.tls();
     Box::pin(async move {
         let tls = TlsAcceptor::from(config).accept(stream).await.ok()?;
@@ -256,6 +409,15 @@ mod tests {
     fn slots(of: &[(u8, bool)]) -> Vec<Slot<bool>> {
         let slot = |&(host, idle): &(u8, bool)| Slot {
             peer: SocketAddr::from(([192, 0, 2, host], 1)),
+            way: Way {
+                bound: Bound {
+                    kind: crate::device::ListenerKind::Tls,
+                    addr: SocketAddr::from(([192, 0, 2, 1], 1)),
+                    private: false,
+                },
+                origin: None,
+                close: None,
+            },
             known: false,
             timer: Box::pin(sleep_until(Instant::now())),
             step: idle,

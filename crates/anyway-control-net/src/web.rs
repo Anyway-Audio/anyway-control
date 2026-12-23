@@ -44,7 +44,9 @@
 //! [`crate::ws::WsStream`] (see `ws` for the framing rules). The
 //! subprotocol `AES70-OCP.1` is echoed when offered; a request offering
 //! no subprotocol is accepted; one offering others but not this one is
-//! refused with 400 (PROVISIONAL, as the rules in `ws`). The upgrade must
+//! refused with 400 (PROVISIONAL, as the rules in `ws`). On a server with
+//! secure control `x-anyway-ocp1-tls` is taken before it: the WebSocket
+//! then carries the secure transport (`ws::SECURE_SUBPROTOCOL`). The upgrade must
 //! have one `Upgrade` field that is exactly `websocket`, one `Connection`
 //! field with the `Upgrade` token, one `Sec-WebSocket-Version: 13` and one
 //! canonical `Sec-WebSocket-Key`, else 400 (426 for the version): the
@@ -375,6 +377,9 @@ pub struct WebOptions {
     /// announced, so AES70-3-2024 8.4.3.4.1's port rule (80, or 49152 to
     /// 65535) does not hold it ([`WebOptions::private`]).
     pub private: bool,
+    /// The server has a `secure::Security`: it takes
+    /// [`SECURE_SUBPROTOCOL`]. Set as the server starts.
+    pub(crate) secure: bool,
 }
 
 /// The SDPs a device core's listener serves at `/sdp/<endpoint>`: a
@@ -426,6 +431,7 @@ impl Default for WebOptions {
             content_security_policy: CONTENT_SECURITY_POLICY,
             sdp: None,
             private: false,
+            secure: false,
         }
     }
 }
@@ -839,6 +845,17 @@ pub(crate) struct Replay<S> {
     inner: S,
 }
 
+impl<S> Replay<S> {
+    #[cfg(feature = "secure")]
+    pub(crate) fn new(head: Vec<u8>, inner: S) -> Replay<S> {
+        Replay {
+            head,
+            pos: 0,
+            inner,
+        }
+    }
+}
+
 impl<S: AsyncRead + Unpin> AsyncRead for Replay<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -922,7 +939,7 @@ where
     };
     serve_until(stream, options, deadline, mark)
         .await
-        .map(|(ws, _)| ws)
+        .map(|o| o.ws)
 }
 
 /// As [`serve`], with the upgrade's `Origin`.
@@ -940,7 +957,9 @@ where
         answering: Arc::new(AtomicUsize::new(0)),
         counted: false,
     };
-    serve_until(stream, options, deadline, mark).await
+    serve_until(stream, options, deadline, mark)
+        .await
+        .map(|o| (o.ws, o.origin))
 }
 
 /// What a connection tells its pool: whether its whole head has come, and
@@ -985,6 +1004,14 @@ impl Drop for Mark {
     }
 }
 
+/// A WebSocket upgraded: with its upgrade's `Origin`, if it had one, and
+/// whether it is to carry the secure transport.
+struct Opened<S> {
+    ws: WsStream<Replay<S>>,
+    origin: Option<String>,
+    secure: bool,
+}
+
 /// [`serve`], the whole head due by `deadline` (the accept's time plus the
 /// head timeout), telling its pool by `mark`: the WebSocket and its
 /// upgrade's `Origin`, if it had one.
@@ -993,7 +1020,7 @@ async fn serve_until<S>(
     options: &WebOptions,
     deadline: Instant,
     mut mark: Mark,
-) -> Option<(WsStream<Replay<S>>, Option<String>)>
+) -> Option<Opened<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -1046,11 +1073,8 @@ where
             };
             let callback = move |_: &Request, mut response: Response| {
                 let h = response.headers_mut();
-                if protocol {
-                    h.insert(
-                        "sec-websocket-protocol",
-                        HeaderValue::from_static(SUBPROTOCOL),
-                    );
+                if let Some(protocol) = protocol {
+                    h.insert("sec-websocket-protocol", HeaderValue::from_static(protocol));
                 }
                 h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
                 h.insert(
@@ -1065,7 +1089,11 @@ where
                 Some(server_config()),
             );
             match timeout(options.response_timeout, handshake).await {
-                Ok(Ok(ws)) => Some((WsStream::wrap(ws), origin)),
+                Ok(Ok(ws)) => Some(Opened {
+                    ws: WsStream::wrap(ws),
+                    origin,
+                    secure: protocol == Some(SECURE_SUBPROTOCOL),
+                }),
                 _ => None,
             }
         }
@@ -1075,9 +1103,7 @@ where
 /// A WebSocket upgraded on a web listener's connection.
 pub(crate) type Upgraded = WsStream<Replay<TcpStream>>;
 
-/// A WebSocket upgraded on a web listener's connection, with its
-/// upgrade's `Origin`.
-type Served = Option<(Upgraded, Option<String>)>;
+type Served = Option<Opened<TcpStream>>;
 
 /// One connection of a web listener between accept and session.
 struct Slot {
@@ -1191,12 +1217,13 @@ impl Pool {
     }
 
     /// Polls every connection, giving each upgraded one to `upgraded` with
-    /// its peer's address and port and its upgrade's `Origin`, and
+    /// its peer's address and port, its upgrade's `Origin` and whether it is
+    /// to carry the secure transport, and
     /// places the waiting one when a place frees. Whether anything ended.
     pub(crate) fn poll(
         &mut self,
         cx: &mut Context<'_>,
-        mut upgraded: impl FnMut(Upgraded, SocketAddr, Option<&str>),
+        mut upgraded: impl FnMut(Upgraded, SocketAddr, Option<&str>, bool),
     ) -> bool {
         let mut progressed = false;
         loop {
@@ -1208,8 +1235,8 @@ impl Pool {
                         progressed = true;
                         let peer = slot.peer;
                         drop(self.slots.remove(i));
-                        if let Some((ws, origin)) = ws {
-                            upgraded(ws, peer, origin.as_deref());
+                        if let Some(o) = ws {
+                            upgraded(o.ws, peer, o.origin.as_deref(), o.secure);
                         }
                     }
                 }
@@ -1270,11 +1297,11 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S, buf: &mut [u8]) -> Resu
 enum Route {
     /// Answer it (a file or an error) and close.
     Answer(Answer),
-    /// Hand it to the WebSocket handshake; echo the subprotocol when
-    /// `protocol`. `origin`: the request's `Origin`, as sent, when it had
+    /// Hand it to the WebSocket handshake; echo the subprotocol
+    /// `protocol`, when there is one. `origin`: the request's `Origin`, as sent, when it had
     /// one (it passed the origin rule), for the access policy.
     Upgrade {
-        protocol: bool,
+        protocol: Option<&'static str>,
         origin: Option<String>,
     },
 }
@@ -1630,25 +1657,22 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
             Ok(Some(key)) if key_ok(key) => {}
             _ => return refuse(400),
         }
-        let mut offered = tokens(headers, "sec-websocket-protocol")
-            .filter(|t| !t.is_empty())
-            .peekable();
-        let protocol = offered.peek().is_some();
-        let mut secure = false;
-        if protocol
-            && !offered.any(|t| {
-                secure |= t == SECURE_SUBPROTOCOL;
-                t == SUBPROTOCOL
-            })
-        {
-            // Reserved for secure page sessions (ws::SECURE_SUBPROTOCOL),
-            // not built yet: said so.
-            let mut a = Answer::error(400, head_only);
-            if secure {
-                a.message = "secure page sessions are not built yet";
+        let offers = |p: &str| tokens(headers, "sec-websocket-protocol").any(|t| t == p);
+        let any = tokens(headers, "sec-websocket-protocol").any(|t| !t.is_empty());
+        let protocol = match (offers(SECURE_SUBPROTOCOL), offers(SUBPROTOCOL)) {
+            // Before the plain one: who can be secure is, whatever else it
+            // offers.
+            (true, _) if options.secure => Some(SECURE_SUBPROTOCOL),
+            (_, true) => Some(SUBPROTOCOL),
+            (secure, false) if any => {
+                let mut a = Answer::error(400, head_only);
+                if secure {
+                    a.message = "this device has no secure control";
+                }
+                return Route::Answer(a);
             }
-            return Route::Answer(a);
-        }
+            _ => None,
+        };
         return Route::Upgrade { protocol, origin };
     }
 
