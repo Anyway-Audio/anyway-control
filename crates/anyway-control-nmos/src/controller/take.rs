@@ -33,14 +33,11 @@
 //! A Receiver or Sender is in a Take once: the same one by two links (a
 //! device's Connection API at two versions) is refused.
 //!
-//! **Two things it does not check yet.** It goes by a device's address and
-//! does not ask who answers there: another device that has taken the
-//! address and has a Receiver of the same ID is changed in its place. And
-//! it does not stop when a *Receiver* has another label, or belongs to
-//! another device, than the person was shown (for a Sender it does). The
-//! next release asks before every change; [`Operation::new`] and
-//! [`Take::new`] will change for it. Until then, do not build the controls
-//! of a live system on this module.
+//! Before the first change to a device it asks who answers at its address,
+//! and nothing is sent when that is not the Node the registry names. And a
+//! change says which Receiver or Sender the person saw ([`Item::on`],
+//! [`connect::Target`](super::connect::Target)) and is not sent when that is another by now: what is held
+//! now is asked again while changes are still to go out ([`Now`]).
 
 use core::fmt;
 use core::time::Duration;
