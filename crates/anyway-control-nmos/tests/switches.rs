@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use anyway_control_nmos::controller::switches::{Act, Config, Part, State, Switches};
+use anyway_control_nmos::controller::switches::{Act, Config, Hidden, Part, State, Switches};
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -109,7 +109,7 @@ fn looking_announces_nothing_and_showing_reads_nothing() {
     w.s.set_look(true);
     w.pass(ms(100), &mut |_| (ms(0), true));
     assert_eq!(w.seen, want(true, false));
-    assert!(w.s.is_hidden() && w.s.is_settled());
+    assert!(w.s.hidden() == Hidden::Yes && w.s.is_settled());
     w.s.set_look(false);
     w.s.set_show(true);
     w.pass(ms(100), &mut |a| {
@@ -117,13 +117,13 @@ fn looking_announces_nothing_and_showing_reads_nothing() {
         (ms(0), true)
     });
     assert_eq!(w.seen, want(false, true));
-    assert!(!w.s.is_hidden() && w.s.is_settled());
+    assert!(w.s.hidden() == Hidden::No && w.s.is_settled());
     w.s.set_show(false);
     w.pass(ms(100), &mut |a| {
         order.push((a.part, a.on));
         (ms(0), true)
     });
-    assert!(w.seen.is_empty() && w.s.is_hidden());
+    assert!(w.seen.is_empty() && w.s.hidden() == Hidden::Yes);
     // (The two go on beside each other.)
     let (look, show): (Vec<_>, Vec<_>) = order.into_iter().partition(|(p, _)| LOOK.contains(p));
     assert_eq!(
@@ -185,7 +185,7 @@ fn every_order_of_changes_ends_as_the_switches_say() {
             w.pass(ms(200_000), &mut |_| (ms(70), true));
             assert!(w.s.is_settled(), "{turns} {gap}");
             assert_eq!(w.seen, want(look, show), "{turns} {gap}");
-            assert_eq!(w.s.is_hidden(), !show);
+            assert_eq!(w.s.hidden() == Hidden::No, show);
         }
     }
 }
@@ -202,9 +202,25 @@ fn a_registry_that_says_nothing_does_not_keep_the_listener_up() {
     };
     w.pass(ms(4_900), slow);
     assert_eq!(w.s.state(Part::Listen), State::On);
-    assert!(!w.s.is_hidden());
+    assert_eq!(w.s.hidden(), Hidden::No);
     w.pass(ms(200), slow);
-    assert!(w.s.is_hidden());
+    // Nothing is served; the registry may have it still.
+    assert_eq!(w.s.hidden(), Hidden::MayBeListed);
+    // The answer comes after all.
+    w.pass(ms(3_600_000), slow);
+    assert_eq!(w.s.hidden(), Hidden::Yes);
+    // A registry that says no, and one that is asked again.
+    let refuses = &mut |a: &Act| (ms(0), a.part != Part::Register || a.on);
+    w.s.set_show(true);
+    w.pass(ms(10), refuses);
+    w.s.set_show(false);
+    w.pass(ms(10), refuses);
+    assert_eq!(w.s.hidden(), Hidden::MayBeListed);
+    w.s.set_show(true);
+    w.pass(ms(10), &mut |_| (ms(0), true));
+    w.s.set_show(false);
+    w.pass(ms(10), &mut |_| (ms(0), true));
+    assert_eq!(w.s.hidden(), Hidden::Yes);
 }
 
 #[test]
@@ -238,7 +254,7 @@ fn what_cannot_start_is_tried_again_and_nothing_that_needs_it_starts() {
         (ms(0), true)
     });
     assert_eq!(acts, [(Part::Advertise, false), (Part::Register, false)]);
-    assert!(w.s.is_hidden() && !w.s.is_settled());
+    assert!(w.s.hidden() == Hidden::Yes && !w.s.is_settled());
     w.pass(ms(200), &mut |_| (ms(0), true));
     assert!(w.s.is_settled());
     assert_eq!(w.seen, want(false, true));

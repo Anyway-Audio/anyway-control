@@ -7,32 +7,52 @@
 //!
 //! # Which sources are read
 //!
-//! - The registries of the best priority. The others stand by
+//! - The registries a person named, whatever their priority; then those
+//!   found, of the best priority. The others stand by
 //!   ([`Standing::StandingBy`]). Two of one priority are both read,
 //!   since Nodes choose between them at random; [`Sources::split`] says
 //!   so, for one warning.
 //! - When none of those has been live for [`Limits::failover`], the next
-//!   priority is read too, and after the last one the Nodes themselves.
-//! - A source once read, of a priority that is no longer needed, is let
-//!   go only when every Node it holds is held by a better source that is
-//!   live. A Node that went to a second registry when the first failed
-//!   stays there when the first comes back, and must not vanish here.
+//!   are read too, and after the last ones the Nodes themselves.
+//! - A source once read that is no longer needed is let go only when
+//!   **every resource** it holds is held by a better source that is live:
+//!   a Node that went to a second registry stays there when the first
+//!   comes back, and a registry that has just begun again may have a Node
+//!   before it has the Node's Senders. Or when it has itself not been
+//!   live for [`Limits::lost_after`].
+//! - One that a person named is always needed: nothing that is found on
+//!   the network, where anybody can announce a registry, takes its place.
 //!
 //! What is not in the lists the caller gives ([`Sources::set_registries`],
 //! [`Sources::set_nodes`]) is let go at once.
 //!
 //! # One list
 //!
-//! Resources are joined by ID. The copy with the newest `version` is the
-//! one shown; at a tie, the one of the better source. A resource is gone
-//! only when it is gone from every source that held it.
+//! Resources are joined by ID. Of several copies the one shown is, in this
+//! order: one from a source a person named; one that its source, live,
+//! confirms; one of the better priority; the newest `version`; the one of
+//! the source found first. So a version counts only between equals: it is
+//! a number that whoever announces a registry can write as high as they
+//! like. A resource is gone only when it is gone from every source that
+//! held it; one that only a source out of reach holds is not confirmed,
+//! and goes with that source.
+//!
+//! **When two copies differ in what a take goes by** (the Device, its
+//! Node, the address of its controls, a Sender's transport file), and
+//! both are confirmed by a live source, or one is from a source a person
+//! named, nothing is chosen in silence: [`Seen::conflict`] names both
+//! sources, [`Shown::of`](super::connect::Shown::of) carries that, and no
+//! operation takes it until the person has picked one
+//! ([`Sources::pick`]).
 //!
 //! # One budget
 //!
 //! All mirrors together hold what one alone may ([`Config::max_bytes`],
 //! [`Config::max_resources`], [`Config::pinned_bytes`],
-//! [`Config::max_events`]): each may grow into all that is free, first
-//! come first served.
+//! [`Config::max_events`]). Half of it is in equal parts, one for each
+//! registry read, one for all Nodes together, and one at least that is
+//! kept free for a registry still to come: no source can take another's.
+//! The rest is first come, first served.
 //! One first Grain is asked for at a time, and at most
 //! [`Limits::calls`] HTTP calls are out at once.
 
@@ -41,13 +61,16 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use core::cmp::Reverse;
+use serde::Deserialize;
 
+use super::connect::MAX_CONTROLS;
 use super::mirror::{
     Api, Call, CallId, Change, Closed, Config, Entry, Events, Freshness, Mirror, Outcome, SocketId,
     Source, MAX_PINNED,
 };
 use super::Kind;
 use crate::id::Uuid;
+use crate::serde_util::First;
 
 /// The most registries listed.
 pub const MAX_REGISTRIES: usize = 16;
@@ -120,7 +143,8 @@ pub struct Found {
     pub priority: u32,
     /// Why it cannot be used, if the caller knows that already.
     pub not_used: Option<NotUsed>,
-    /// A person named it: its priority is no reason not to use it.
+    /// A person named it: its priority is no reason not to use it, and
+    /// nothing found on the network takes its place.
     pub named: bool,
 }
 
@@ -144,29 +168,190 @@ pub struct Seen<'a> {
     pub source: Source,
     /// Whether that source is live and has it now, as shown.
     pub confirmed: bool,
+    /// Two sources differ in what a take goes by: which they are, the one
+    /// shown first. `None` too when the person has picked one.
+    pub conflict: Option<Conflict>,
+}
+
+/// Two sources that say different things of one resource.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    /// The source of the copy shown.
+    pub shown: SocketAddr,
+    /// The other.
+    pub other: SocketAddr,
+}
+
+/// A copy of a resource, for whoever acts on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Copied<'a> {
+    /// The resource.
+    pub entry: &'a Entry,
+    /// Where its source was reached.
+    pub from: SocketAddr,
+    /// See [`Seen::conflict`].
+    pub conflict: Option<Conflict>,
 }
 
 /// Who holds resources: one [`Mirror`], or all [`Sources`].
 pub trait Holds {
-    /// The copy to show of a resource, and where its source was reached.
-    fn find(&self, kind: Kind, id: Uuid) -> Option<(&Entry, SocketAddr)>;
+    /// The copy to show of a resource.
+    fn find(&self, kind: Kind, id: Uuid) -> Option<Copied<'_>>;
+
+    /// The copy that the source at `from` holds: what goes with a
+    /// resource of that source (a Sender's Device).
+    fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry>;
 }
 
 impl Holds for Mirror {
-    fn find(&self, kind: Kind, id: Uuid) -> Option<(&Entry, SocketAddr)> {
-        self.get(kind, id).map(|e| (e, self.source().addr))
+    fn find(&self, kind: Kind, id: Uuid) -> Option<Copied<'_>> {
+        self.get(kind, id).map(|entry| Copied {
+            entry,
+            from: self.source().addr,
+            conflict: None,
+        })
+    }
+
+    fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry> {
+        self.get(kind, id).filter(|_| self.source().addr == from)
     }
 }
 
 impl Holds for Sources {
-    fn find(&self, kind: Kind, id: Uuid) -> Option<(&Entry, SocketAddr)> {
-        self.get(kind, id).map(|s| (s.entry, s.source.addr))
+    fn find(&self, kind: Kind, id: Uuid) -> Option<Copied<'_>> {
+        self.get(kind, id).map(|s| Copied {
+            entry: s.entry,
+            from: s.source.addr,
+            conflict: s.conflict,
+        })
+    }
+
+    fn find_at(&self, from: SocketAddr, kind: Kind, id: Uuid) -> Option<&Entry> {
+        self.readers
+            .values()
+            .filter(|r| r.mirror.source().addr == from)
+            .find_map(|r| r.mirror.get(kind, id))
     }
 }
 
-/// How good a source is: registries by priority, then Nodes; the first
-/// found first.
-type Rank = (u64, usize);
+/// What a take goes by, of one source's copy: the Device, its Node, where
+/// it is controlled and where its transport file is. What the copy or its
+/// source does not say is `None`, and differs from nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Identity {
+    device: Option<Uuid>,
+    node: Option<Uuid>,
+    /// `controls[].href` of the Device, sorted.
+    controls: Option<Vec<String>>,
+    /// `manifest_href` of a Sender, `href` of a Node.
+    href: Option<String>,
+}
+
+impl Identity {
+    fn read(mirror: &Mirror, kind: Kind, entry: &Entry) -> Identity {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            device_id: Option<Uuid>,
+            #[serde(default)]
+            node_id: Option<Uuid>,
+            #[serde(default)]
+            manifest_href: Option<String>,
+            #[serde(default)]
+            href: Option<String>,
+            #[serde(default)]
+            controls: Option<First<Control, MAX_CONTROLS>>,
+        }
+        #[derive(Deserialize)]
+        struct Control {
+            #[serde(default)]
+            href: Option<String>,
+        }
+        let read = |e: &Entry| serde_json::from_str::<Raw>(&e.text).ok();
+        let Some(own) = read(entry) else {
+            return Identity::default();
+        };
+        let (device, of_device) = match kind {
+            Kind::Device => (None, Some(own)),
+            Kind::Node => {
+                return Identity {
+                    href: own.href,
+                    ..Identity::default()
+                };
+            }
+            _ => {
+                let device = own.device_id;
+                let mut of_device = device
+                    .and_then(|id| mirror.get(Kind::Device, id))
+                    .and_then(read)
+                    .unwrap_or(Raw {
+                        device_id: None,
+                        node_id: None,
+                        manifest_href: None,
+                        href: None,
+                        controls: None,
+                    });
+                of_device.manifest_href = own.manifest_href;
+                (device, Some(of_device))
+            }
+        };
+        let Some(d) = of_device else {
+            return Identity::default();
+        };
+        let controls = d.controls.map(|c| {
+            let mut all: Vec<String> = c.0.into_iter().filter_map(|c| c.href).collect();
+            all.sort_unstable();
+            all
+        });
+        Identity {
+            device,
+            node: d.node_id,
+            controls,
+            href: d.manifest_href,
+        }
+    }
+
+    /// Whether both say something of the same thing, and not the same.
+    fn differs(&self, other: &Identity) -> bool {
+        fn two<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
+            matches!((a, b), (Some(a), Some(b)) if a != b)
+        }
+        two(&self.device, &other.device)
+            || two(&self.node, &other.node)
+            || two(&self.controls, &other.controls)
+            || two(&self.href, &other.href)
+    }
+}
+
+/// What a person picked where sources differ: whose copy, and what each
+/// said then. It counts only as long as all still say that.
+#[derive(Clone, Debug)]
+struct Pick {
+    source: SocketAddr,
+    said: Vec<(SocketAddr, Identity)>,
+}
+
+/// The most picks kept.
+const MAX_PICKS: usize = 1_024;
+
+/// How good a source is, the lowest the best.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    /// No person named it.
+    found: bool,
+    /// Its priority; Nodes themselves come after every registry.
+    priority: u64,
+    /// Its place among those found.
+    place: usize,
+}
+
+impl Rank {
+    const LAST: Rank = Rank {
+        found: true,
+        priority: u64::MAX,
+        place: usize::MAX,
+    };
+}
 
 #[derive(Clone, Debug)]
 struct Reader {
@@ -202,6 +387,7 @@ pub struct Sources {
     next_id: u64,
     closing: Vec<SocketId>,
     pinned: Vec<(Kind, Uuid)>,
+    picks: BTreeMap<(Kind, Uuid), Pick>,
     /// What went with a source that was let go.
     gone: BTreeSet<(Kind, Uuid)>,
     /// When the sources were last chosen, and whether one is read that
@@ -230,6 +416,7 @@ impl Sources {
             next_id: 1,
             closing: Vec::new(),
             pinned: Vec::new(),
+            picks: BTreeMap::new(),
             gone: BTreeSet::new(),
             chosen_at: Duration::ZERO,
             spare: false,
@@ -237,18 +424,20 @@ impl Sources {
         }
     }
 
-    /// The registries there are now, in the order found: the first
-    /// [`MAX_REGISTRIES`] are taken, one for each address. One that is
+    /// The registries there are now, in the order found, one for each
+    /// address: the first [`MAX_REGISTRIES`] are taken, those a person
+    /// named before the others, and then by priority. One that is
     /// in the list no more is let go at once, so a caller that browses
     /// keeps one whose announcement ended for as long as it is still
     /// live.
     pub fn set_registries(&mut self, now: Duration, found: &[Found]) {
         let mut seen = BTreeSet::new();
-        let one_each: Vec<Found> = found
-            .iter()
-            .filter(|f| seen.insert(f.addr))
-            .copied()
-            .collect();
+        // Those a person named, then the best, before any is left out:
+        // or sixteen announced first would hide the right one. (One that
+        // is both named and found is named.)
+        let mut sorted: Vec<Found> = found.to_vec();
+        sorted.sort_by_key(|f| (!f.named, Self::barred(f).is_some(), f.priority));
+        let one_each: Vec<Found> = sorted.into_iter().filter(|f| seen.insert(f.addr)).collect();
         self.registries_left_out = one_each.len().saturating_sub(MAX_REGISTRIES);
         self.registries = one_each;
         self.registries.truncate(MAX_REGISTRIES);
@@ -319,13 +508,82 @@ impl Sources {
         id: Uuid,
         copies: impl Iterator<Item = (&'a Reader, &'a Entry)>,
     ) -> Option<Seen<'a>> {
-        // The newest version, then the better source.
-        let (r, entry) = copies.max_by_key(|(r, e)| (e.version, Reverse(r.rank)))?;
+        let copies: Vec<(&Reader, &Entry, bool)> = copies
+            .map(|(r, e)| (r, e, r.is_live() && r.mirror.is_confirmed(kind, id)))
+            .collect();
+        let (mut r, mut entry, mut confirmed) =
+            copies.iter().copied().min_by_key(|(r, e, confirmed)| {
+                let Rank {
+                    found,
+                    priority,
+                    place,
+                } = r.rank;
+                (found, !confirmed, priority, Reverse(e.version), place)
+            })?;
+        let mut conflict = None;
+        // Whose word counts: a live source's, and a named one's.
+        let counts = |(r, _, confirmed): &&(&Reader, &Entry, bool)| *confirmed || !r.rank.found;
+        if copies.iter().filter(counts).count() > 1 {
+            let said: Vec<(SocketAddr, Identity)> = copies
+                .iter()
+                .filter(counts)
+                .map(|(r, e, _)| {
+                    let said = Identity::read(&r.mirror, kind, e);
+                    (r.mirror.source().addr, said)
+                })
+                .collect();
+            let shown = r.mirror.source().addr;
+            let own = said.iter().find(|(at, _)| *at == shown).map(|(_, i)| i);
+            let other = said
+                .iter()
+                .find(|(_, i)| own.is_some_and(|own| own.differs(i)))
+                .map(|(at, _)| *at);
+            let pick = self.picks.get(&(kind, id)).filter(|p| p.said == said);
+            match (other, pick) {
+                (Some(_), Some(pick)) => {
+                    let of = |(r, _, _): &&(&Reader, &Entry, bool)| {
+                        r.mirror.source().addr == pick.source
+                    };
+                    (r, entry, confirmed) = copies.iter().find(of).copied()?;
+                }
+                (Some(other), None) => conflict = Some(Conflict { shown, other }),
+                (None, _) => {}
+            }
+        }
         Some(Seen {
             entry,
             source: r.mirror.source(),
-            confirmed: r.is_live() && r.mirror.is_confirmed(kind, id),
+            confirmed,
+            conflict,
         })
+    }
+
+    /// The person's word on a [`Seen::conflict`]: the copy of the source
+    /// at `from` is the right one, for as long as every source goes on
+    /// saying what it says now. `false` when that source does not hold
+    /// the resource, or there is no conflict to settle.
+    pub fn pick(&mut self, kind: Kind, id: Uuid, from: SocketAddr) -> bool {
+        self.picks.remove(&(kind, id));
+        if self.get(kind, id).is_none_or(|s| s.conflict.is_none()) {
+            return false;
+        }
+        let said: Vec<(SocketAddr, Identity)> = self
+            .readers
+            .values()
+            .filter_map(|r| {
+                let entry = r.mirror.get(kind, id)?;
+                let confirmed = r.is_live() && r.mirror.is_confirmed(kind, id);
+                (confirmed || !r.rank.found).then(|| {
+                    let said = Identity::read(&r.mirror, kind, entry);
+                    (r.mirror.source().addr, said)
+                })
+            })
+            .collect();
+        if !said.iter().any(|(at, _)| *at == from) || self.picks.len() >= MAX_PICKS {
+            return false;
+        }
+        self.picks.insert((kind, id), Pick { source: from, said });
+        true
     }
 
     /// The resources of one kind, by ID.
@@ -465,7 +723,11 @@ impl Sources {
 
     fn not_used(&self, f: &Found) -> Option<NotUsed> {
         Self::barred(f).or_else(|| {
-            let same = |g: &&Found| Self::barred(g).is_none() && g.priority == f.priority;
+            let same = |g: &&Found| {
+                Self::barred(g).is_none()
+                    && g.named == f.named
+                    && (f.named || g.priority == f.priority)
+            };
             let before = self
                 .registries
                 .iter()
@@ -479,27 +741,39 @@ impl Sources {
     /// The sources in groups, the best first: the registries of each
     /// priority, then the Nodes.
     fn levels(&self) -> Vec<Vec<(Source, Rank)>> {
-        let mut by: BTreeMap<u32, Vec<(Source, Rank)>> = BTreeMap::new();
-        for (n, f) in self.registries.iter().enumerate() {
+        // (All that a person named are one group, the first.)
+        let mut by: BTreeMap<(bool, u32), Vec<(Source, Rank)>> = BTreeMap::new();
+        for (place, f) in self.registries.iter().enumerate() {
             if self.not_used(f).is_none() {
                 let source = Source {
                     api: Api::Query,
                     addr: f.addr,
                 };
-                let rank = (u64::from(f.priority), n);
-                by.entry(f.priority).or_default().push((source, rank));
+                let rank = Rank {
+                    found: !f.named,
+                    priority: u64::from(f.priority),
+                    place,
+                };
+                let group = (!f.named, if f.named { 0 } else { f.priority });
+                by.entry(group).or_default().push((source, rank));
             }
         }
         let mut levels: Vec<_> = by.into_values().collect();
         let nodes = self.nodes.iter().enumerate();
         levels.push(
             nodes
-                .map(|(n, addr)| {
+                .map(|(place, addr)| {
                     let source = Source {
                         api: Api::Node,
                         addr: *addr,
                     };
-                    (source, (u64::MAX, n))
+                    (
+                        source,
+                        Rank {
+                            place,
+                            ..Rank::LAST
+                        },
+                    )
                 })
                 .collect(),
         );
@@ -567,12 +841,19 @@ impl Sources {
             let Some(r) = self.readers.get(&key) else {
                 continue;
             };
-            let better = |id: Uuid| {
-                self.readers
-                    .values()
-                    .any(|b| b.rank < rank && b.is_live() && b.mirror.is_confirmed(Kind::Node, id))
-            };
-            let covered = r.mirror.iter(Kind::Node).all(|(id, _)| better(id));
+            let better: Vec<&Reader> = self
+                .readers
+                .values()
+                .filter(|b| b.rank < rank && b.is_live())
+                .collect();
+            // All it holds, not its Nodes alone.
+            let covered = !better.is_empty()
+                && Kind::ALL.into_iter().all(|kind| {
+                    r.mirror
+                        .iter(kind)
+                        .all(|(id, _)| better.iter().any(|b| b.mirror.is_confirmed(kind, id)))
+                });
+            let covered = covered || r.mirror.is_empty();
             if covered || Self::is_out(r, now, self.limits.lost_after) {
                 self.let_go(key);
             }
@@ -598,7 +879,7 @@ impl Sources {
         mirror.set_pinned(&self.pinned);
         let reader = Reader {
             mirror,
-            rank: (u64::MAX, usize::MAX),
+            rank: Rank::LAST,
             out_since: Some(now),
         };
         self.readers.insert(key, reader);
@@ -648,17 +929,51 @@ impl Sources {
         }
     }
 
-    /// Gives each mirror what it holds and all that is free. Only one is
-    /// fed at a time, and this is done after each, so together they
-    /// never hold more than there is.
+    /// Gives each mirror what it may hold from now on: all that is free but
+    /// for the others' own parts. Only one is fed at a time, and this is
+    /// done after each, so together they never hold more than there is.
     fn share(&mut self) {
         let n = self.readers.len();
         if n == 0 {
             return;
         }
-        let (memory, count) = self.held();
-        let bytes = self.config.max_bytes.saturating_sub(memory);
-        let resources = self.config.max_resources.saturating_sub(count);
+        // The parts: one for each registry read, one for the Nodes
+        // together, and one for a registry still to come.
+        let registries = self.registries_read();
+        let nodes_read = n - registries;
+        let slots = (registries + usize::from(nodes_read > 0)).max(1) + 1;
+        let part = |whole: usize| whole / 2 / slots;
+        let own = |r: &Reader, whole: usize| match r.mirror.source().api {
+            Api::Query => part(whole),
+            Api::Node => part(whole) / nodes_read.max(1),
+        };
+        let (max_bytes, max_resources) = (self.config.max_bytes, self.config.max_resources);
+        // What nobody else may touch: what each holds, or its part if
+        // that is more; and the free part.
+        let (mut bytes, mut resources) = (part(max_bytes), part(max_resources));
+        for r in self.readers.values() {
+            bytes += r.mirror.memory().max(own(r, max_bytes));
+            resources += r.mirror.len().max(own(r, max_resources));
+        }
+        let budgets: Vec<(usize, usize)> = self
+            .readers
+            .values()
+            .map(|r| {
+                let of = |held: usize, own: usize, whole: usize, taken: usize| {
+                    // Never more than is free, whatever was promised.
+                    whole.saturating_sub(taken - held.max(own)).max(held)
+                };
+                (
+                    of(
+                        r.mirror.len(),
+                        own(r, max_resources),
+                        max_resources,
+                        resources,
+                    ),
+                    of(r.mirror.memory(), own(r, max_bytes), max_bytes, bytes),
+                )
+            })
+            .collect();
         let pinned = self.config.pinned_bytes / n;
         let events = (self.config.max_events / n).max(16);
         let nodes = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
@@ -672,13 +987,13 @@ impl Sources {
             .iter()
             .find(|(_, r)| r.mirror.is_opening())
             .map(|(k, _)| *k);
-        for (key, r) in &mut self.readers {
+        for ((key, r), (resources, bytes)) in self.readers.iter_mut().zip(budgets) {
             let m = &mut r.mirror;
             let poll_min = match m.source().api {
                 Api::Node => node_poll,
                 Api::Query => self.config.poll_min,
             };
-            m.set_budget(m.len() + resources, m.memory() + bytes);
+            m.set_budget(resources, bytes);
             m.set_part(pinned, events, poll_min);
             m.hold_sync(syncing.is_some_and(|s| s != *key));
         }
@@ -701,6 +1016,8 @@ impl Sources {
             r.out_since = out;
         }
         if turned {
+            // Another copy of many resources may be the one shown now.
+            self.overflowed |= self.readers.len() > 1;
             self.choose(now);
         } else {
             self.share();

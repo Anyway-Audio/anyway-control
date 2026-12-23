@@ -108,6 +108,20 @@ pub enum State {
     Failed(Duration),
 }
 
+/// Whether a program can be seen on the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hidden {
+    /// Neither served, registered nor announced.
+    Yes,
+    /// Nothing is served, and a registry or somebody's list may still
+    /// have it: its unregistering or its goodbye was given up, or failed.
+    /// A registry drops a Node that sends no more heartbeats (IS-04: 12 s
+    /// by default), and an announcement ends with its time to live.
+    MayBeListed,
+    /// It is served, registered or announced.
+    No,
+}
+
 /// The bounds of the [`Switches`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +155,8 @@ struct One {
     /// When a stop is taken as done.
     stop_by: Duration,
     retry: Duration,
+    /// It was not taken back as it should be.
+    left_behind: bool,
 }
 
 /// The two switches, and what of the network is on.
@@ -161,6 +177,7 @@ impl Switches {
             act: 0,
             stop_by: Duration::ZERO,
             retry: config.retry_first,
+            left_behind: false,
         };
         Switches {
             config,
@@ -217,12 +234,17 @@ impl Switches {
         })
     }
 
-    /// Whether nothing of this program can be seen on the network any
-    /// more: neither served, registered nor announced.
-    pub fn is_hidden(&self) -> bool {
-        [Part::Listen, Part::Register, Part::Advertise]
-            .into_iter()
-            .all(|p| matches!(self.state(p), State::Off | State::Failed(_)))
+    /// Whether anything of this program can be seen on the network.
+    pub fn hidden(&self) -> Hidden {
+        let parts = [Part::Listen, Part::Register, Part::Advertise];
+        let off = |p: &Part| matches!(self.state(*p), State::Off | State::Failed(_));
+        if !parts.iter().all(off) {
+            return Hidden::No;
+        }
+        if parts.iter().any(|p| self.parts[p.index()].left_behind) {
+            return Hidden::MayBeListed;
+        }
+        Hidden::Yes
     }
 
     fn wants(&self, part: Part) -> bool {
@@ -238,6 +260,7 @@ impl Switches {
         for one in &mut self.parts {
             if one.state == State::Stopping && now >= one.stop_by {
                 one.state = State::Off;
+                one.left_behind = true;
             }
         }
         // Stops first, the last started first.
@@ -299,13 +322,19 @@ impl Switches {
             (State::Starting, true) => {
                 one.state = State::On;
                 one.retry = self.config.retry_first;
+                one.left_behind = false;
             }
             (State::Starting, false) => {
                 one.state = State::Failed(now + one.retry);
                 one.retry = (one.retry * 2).min(self.config.retry_max);
             }
             // Off, however it went: there is no more to be done.
-            (State::Stopping, _) => one.state = State::Off,
+            (State::Stopping, ok) => {
+                one.state = State::Off;
+                one.left_behind = !ok;
+            }
+            // Given up, and it ended well after all.
+            (State::Off, true) => one.left_behind = false,
             _ => {}
         }
     }

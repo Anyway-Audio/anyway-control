@@ -73,7 +73,7 @@ use serde_json::{Map, Value};
 
 use super::link::{self, Admitted, LinkFault, PeerFilter, Reached, Scheme};
 pub use super::mirror::{CallId, Failure};
-use super::sources::Holds;
+use super::sources::{Conflict, Copied, Holds};
 use super::{clean, Kind};
 use crate::id::Uuid;
 use crate::is05::{
@@ -228,6 +228,11 @@ pub enum ControlFault {
     None,
     /// It lists one, and its link is not one to follow.
     Link(LinkFault),
+    /// No source holds it, or its Device.
+    NotHeld,
+    /// Two sources differ on what it is, and the person has not picked
+    /// one.
+    Conflict(Conflict),
 }
 
 impl fmt::Display for ControlFault {
@@ -236,8 +241,40 @@ impl fmt::Display for ControlFault {
             ControlFault::Unreadable => f.write_str("the device could not be read"),
             ControlFault::None => f.write_str("the device has no connection control"),
             ControlFault::Link(l) => l.fmt(f),
+            ControlFault::NotHeld => f.write_str("it is in no list any more"),
+            ControlFault::Conflict(Conflict { shown, other }) => {
+                write!(f, "{shown} and {other} differ on what it is: pick one")
+            }
         }
     }
+}
+
+/// Where the Receiver or Sender with this ID is controlled, by the
+/// Device that its own source gives for it: [`control_of`] for what one
+/// mirror or all sources hold.
+pub fn control_for(
+    held: &dyn Holds,
+    side: Side,
+    id: Uuid,
+    peers: &dyn PeerFilter,
+) -> Result<Control, ControlFault> {
+    #[derive(Deserialize)]
+    struct Of {
+        device_id: Uuid,
+    }
+    let kind = match side {
+        Side::Sender => Kind::Sender,
+        Side::Receiver => Kind::Receiver,
+    };
+    let copy = held.find(kind, id).ok_or(ControlFault::NotHeld)?;
+    if let Some(conflict) = copy.conflict {
+        return Err(ControlFault::Conflict(conflict));
+    }
+    let of: Of = serde_json::from_str(&copy.entry.text).map_err(|_| ControlFault::Unreadable)?;
+    let device = held
+        .find_at(copy.from, Kind::Device, of.device_id)
+        .ok_or(ControlFault::NotHeld)?;
+    control_of(&device.text, copy.from, peers)
 }
 
 /// The most `controls` of a Device that are looked at.
@@ -828,6 +865,10 @@ pub struct Shown {
     /// Where its transport file is read (its `manifest_href`), if it
     /// has one that may be called.
     pub manifest: Option<Admitted>,
+    /// Two sources differ on what this Sender is
+    /// ([`Seen::conflict`](super::sources::Seen::conflict)): no change
+    /// that names it is made until the person has picked one of the two.
+    pub conflict: Option<Conflict>,
 }
 
 impl Shown {
@@ -854,6 +895,7 @@ impl Shown {
             device: ids.device_id,
             device_label: device_label.unwrap_or_default().into(),
             manifest: manifest_link(text, from, peers).ok(),
+            conflict: None,
         })
     }
 
@@ -862,11 +904,20 @@ impl Shown {
     /// is held and not confirmed (its registry is out of reach) counts
     /// as it is held: losing a registry does not stop a Take.
     pub fn of(held: &dyn Holds, sender: Uuid, peers: &dyn PeerFilter) -> Option<Shown> {
-        let (entry, from) = held.find(Kind::Sender, sender)?;
+        let Copied {
+            entry,
+            from,
+            conflict,
+        } = held.find(Kind::Sender, sender)?;
         let mut shown = Shown::read(sender, &entry.text, &entry.label, None, from, peers)?;
-        if let Some((device, _)) = held.find(Kind::Device, shown.device) {
+        // Its Device by the word of the same source, or else of any.
+        let device = held
+            .find_at(from, Kind::Device, shown.device)
+            .or_else(|| held.find(Kind::Device, shown.device).map(|c| c.entry));
+        if let Some(device) = device {
             shown.device_label = device.label.as_ref().into();
         }
+        shown.conflict = conflict;
         Some(shown)
     }
 }
@@ -1324,7 +1375,9 @@ impl fmt::Display for Outcome {
                     None => f.write_str("gone"),
                     Some(is) => {
                         write!(f, "{is}")?;
-                        if is.to_string() == was.to_string() {
+                        if let Some(Conflict { shown, other }) = is.conflict {
+                            write!(f, ", and {shown} and {other} differ on what it is")?;
+                        } else if is.to_string() == was.to_string() {
                             if is.sender != was.sender {
                                 write!(f, " (another sender, {})", is.sender)?;
                             } else if is.device != was.device {
@@ -1371,6 +1424,9 @@ pub enum OperationFault {
     /// This Receiver's change names a Sender, and does not say what
     /// Sender the person saw ([`Item::shown`]).
     SenderNotShown(Uuid),
+    /// Two sources differ on what this item's Sender is, and the person
+    /// has not picked one ([`Shown::conflict`]).
+    SenderInConflict(Uuid),
     /// This item's patch carries a transport file, and the Sender shown
     /// has none to read again.
     NoTransportFile(Uuid),
@@ -1758,6 +1814,9 @@ impl Operation {
                 Some(shown) => {
                     if named != Some(Some(shown.sender)) {
                         return Err(OperationFault::ShownOtherSender(item.id));
+                    }
+                    if shown.conflict.is_some() {
+                        return Err(OperationFault::SenderInConflict(item.id));
                     }
                     if sdp.is_some() {
                         if shown.manifest.is_none() {
