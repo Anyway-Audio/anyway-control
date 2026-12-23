@@ -9,13 +9,31 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+## 0.1.0-beta.9 (2026-12-22), level meters, BCP-004-01 Receiver constraint sets
+
+The nine crates on crates.io move to `0.1.0-beta.9` together, each requiring the others at exactly that version. Nothing breaks: code that builds with `0.1.0-beta.8` builds with this release unchanged (`scripts/semver-report.sh` finds no breaking change in any crate).
+
+### New
+
 - **Added: level meters** by the standard's own classes (AES70-1-2024 8.5.2, 8.6.4, 9.5).
   - `anyway-control-face`: `meters::Meters`, which a device that measures levels adds beside the face: a block `Meters` with a peak and an RMS `OcaAudioLevelSensor` per channel (inputs, outputs, received per output, sends) and four `OcaNumericObserverList`, each telling its group's readings in one notification every 100 ms: 40 notifications a second for two channels or sixty-four (about 42 kB/s at sixty-four of each kind). A channel not measured is `Unknown` and reads NaN, on its sensors and in a list. `Meters::watched` says whether anybody watches (and is told: notifications are on), so that the device measures only then, and makes every value unknown when nobody does. The sensors and lists are read-only and not lockable. Their roles are in the register (`numbers::roles`, and `roles` in `numbers.json`).
   - `anyway-control-device`: `controls::NumericObserverList`; `AudioLevelSensor::with_law`, `with_state`, `with_asked`, `state`, `set_min_interval`, `set_measured` and `read_only` (a meter made without them is as before); `Device::subscribed`, `Device::notifications_on` and `Context::subscribed`.
-- **Security** (`anyway-control-nmos-net`, not published; the program `anyway-nmos-registry`): a client of a subscription's WebSocket that sent pings and never read made the registry queue an answer to each, outside its count of waiting bytes and with no limit, until the memory was gone (the same loop in another listener, not released, took 1.79 GB in 25 s). An answer is now written before anything more is read, a client that takes no bytes for 5 s is closed, and what waits to be written has a bound. The AES70 WebSocket (`anyway-control-net`) had such a bound already. A test fails when any WebSocket in this repository is made without one.
-- For contributors: `publish.yml` takes `ref`, a full commit id on main's history, for a dry run only, so the whole check job can run on the merge commit before it is tagged (a pushed tag cannot be moved). A run with `dry_run` false refuses it, and the publish job does not start when it is set. docs/RELEASING.md, step 4.
 - **Added** (`anyway-control-nmos`): `bcp004`, the Constraint Sets of BCP-004-01 Receiver Capabilities: the model, the audio parameter constraints, and `evaluate` and `evaluate_caps`, which check a stream's parameters against a Receiver's `media_types` and sets. The verdict has three values. `Satisfied`: every constraint of an enabled set was evaluated and met. `NotSatisfied`: every enabled set has a constraint that failed, with which parameter failed first in the nearest set, what the stream had, what the set takes, and whether a set that is not enabled would fit. `Unknown`: neither could be shown, with what was not evaluated and why (a parameter or keyword this crate does not know, a value of the wrong type, a list over 256 values, a parameter of the stream not known). A set that cannot be read is kept, marked, and does not spoil the others. One part that was read and fails is a no whatever else could not be read, and a constraint with no keyword is met by anything. Packet times compare in whole frames when the sample rate is known, and within 0.5 % when it is not.
-- **Added** (`anyway-control-nmos-net`, not published yet): `node`, a bounded listener for a Node's own APIs (the Node API and the Connection API of `anyway-control-nmos::api`), written in pieces as the registry's is. When every place is taken, a newcomer whose address holds fewer connections than the address holding the most is given the place of the connection that has waited longest for a request, so kept-alive connections of two addresses cannot shut a third out.
+
+### Fixed
+
+- **Security** (`anyway-control-nmos-net`, not published; the program `anyway-nmos-registry`): a client of a subscription's WebSocket that sent pings and never read made the registry queue an answer to each, outside its count of waiting bytes and with no limit, until the memory was gone (the same loop in another listener, not released, took 1.79 GB in 25 s). An answer is now written before anything more is read, a client that takes no bytes for 5 s is closed, and what waits to be written has a bound. The AES70 WebSocket (`anyway-control-net`) had such a bound already. A test fails when any WebSocket in this repository is made without one.
+
+### NMOS: what can be used in this release
+
+- From crates.io, `anyway-control-nmos` `0.1.0-beta.9`: what `0.1.0-beta.8` had, and `bcp004` above. It is a library with no I/O.
+- Not on crates.io, so only from a checkout of this repository at the tag `v0.1.0-beta.9`: `anyway-control-nmos-net` and the program `anyway-nmos-registry`, as in `0.1.0-beta.8`, and new in that crate:
+  - `node`, a bounded listener for a Node's own APIs (the Node API and the Connection API of `anyway-control-nmos::api`), written in pieces as the registry's is. When every place is taken, a newcomer whose address holds fewer connections than the address holding the most is given the place of the connection that has waited longest for a request, so kept-alive connections of two addresses cannot shut a third out.
+- Not in this release: IS-04 and IS-05 for a device of `anyway-control-face` out of the box. The handlers are here; a program wires them to its own listener, as Anyway Route does.
+
+### For contributors
+
+- `publish.yml` takes `ref`, a full commit id on main's history, for a dry run only, so the whole check job can run on the merge commit before it is tagged (a pushed tag cannot be moved). A run with `dry_run` false refuses it, and the publish job does not start when it is set. docs/RELEASING.md, step 4.
 
 ## 0.1.0-beta.8 (2026-12-22), secure control (off by default), session limits, the mirror on a silent connection, an NMOS guard and registry
 
