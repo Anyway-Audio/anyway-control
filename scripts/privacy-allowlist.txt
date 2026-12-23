@@ -211,3 +211,19 @@ match site-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 2 
 match one-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match two-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
 match three-test.local crates/anyway-control-nmos-net/tests/browse_loopback.rs 1 -- synthetic host name of a driver in the loopback multicast DNS tests
+match 10.2.3.0 crates/anyway-control-nmos-net/src/peer.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.1.2.3 crates/anyway-control-nmos/src/controller/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.0.0.1 crates/anyway-control-nmos/tests/by_dns.rs 2 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 100.64.0.1 crates/anyway-control-nmos/tests/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 169.254.1.1 crates/anyway-control-nmos/tests/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 172.16.0.1 crates/anyway-control-nmos/tests/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 192.168.7.7 crates/anyway-control-nmos/tests/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match fd12::1 crates/anyway-control-nmos/tests/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match fe80::1 crates/anyway-control-nmos/tests/by_dns.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.77.0.0 scripts/nmos-control-check.sh 4 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.77.0.1 scripts/nmos-control-check.sh 3 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.77.0.11 scripts/nmos-control-check.sh 2 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.77.0.12 scripts/nmos-control-check.sh 2 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.77.0.5 scripts/nmos-control-check.sh 13 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.77.0.99 scripts/nmos-control-check.sh 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)
+match 10.2.3.0 tools/anyway-nmos-control/src/session.rs 1 -- synthetic address of another private subnet, which only a DNS server's word leads to (that it is private is what is tested or shown)

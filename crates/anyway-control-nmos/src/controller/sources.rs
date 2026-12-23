@@ -19,6 +19,8 @@
 //!    its place, never beside it. That is what AMWA IS-04 v1.3 asks of a
 //!    client ("Discovery - Registered Operation", "Query API: Client
 //!    Interaction Procedure", steps 3 and 4 and what follows them).
+//!    One that the network's DNS server names comes before those that
+//!    announce themselves ([`Found::by_dns`]).
 //!    [`Sources::reading`] says which it is, for a screen that offers to
 //!    use this one always: that names it.
 //! 3. **Nodes are read themselves** when no registry that was found
@@ -156,6 +158,13 @@ pub enum NotUsed {
     TooMany,
     /// A person named others: only those are used.
     OthersNamed,
+    /// The network's DNS server names it, at an address that is not one of
+    /// a private network: a person has to name it.
+    NotPrivate,
+    /// The DNS server of another network named it, where this computer was
+    /// before: its address may be somebody else's here
+    /// ([`by_dns`](super::by_dns)).
+    AnotherNetwork,
 }
 
 /// A registry that was found, or that a person named.
@@ -170,6 +179,11 @@ pub struct Found {
     /// A person named it: it is read whatever its priority, and no
     /// registry that is only found is.
     pub named: bool,
+    /// The network's own DNS server names it (DNS-SD over unicast DNS). It
+    /// is tried before any that only announces itself by multicast,
+    /// whatever their priorities (IS-04 v1.3 "Discovery"): somebody runs
+    /// that server, and anybody can announce.
+    pub by_dns: bool,
 }
 
 /// What a listed registry is to this program now.
@@ -559,8 +573,13 @@ impl Sources {
     }
 
     /// (One that is both named and found is named.)
-    fn order(f: &Found) -> (bool, bool, u32) {
-        (!f.named, Self::barred(f).is_some(), f.priority)
+    fn order(f: &Found) -> (bool, bool, (bool, u32)) {
+        (!f.named, Self::barred(f).is_some(), Self::rank(f))
+    }
+
+    /// Which of two that are not tried yet comes first.
+    fn rank(f: &Found) -> (bool, u32) {
+        (!f.by_dns, f.priority)
     }
 
     /// Which of those found are listed: named ones; the one that is read,
@@ -577,7 +596,7 @@ impl Sources {
             let usable = Self::barred(f).is_none();
             let read = usable && self.is_read(f.addr);
             let tried = self.given_up.get(&f.addr).copied();
-            (!f.named, !read, !usable, tried, f.priority)
+            (!f.named, !read, !usable, tried, Self::rank(f))
         });
         self.registries_left_out = all.len().saturating_sub(MAX_REGISTRIES);
         self.registries.clone_from(&all);
@@ -636,7 +655,8 @@ impl Sources {
             .map(|(f, _)| f)
     }
 
-    /// Others that were found with the priority of the one that is read:
+    /// Others that were found in the same way as the one that is read, with
+    /// its priority:
     /// the devices may be split between them, since Nodes choose among
     /// equals at random. For one warning.
     pub fn others_like_it(&self) -> Vec<SocketAddr> {
@@ -644,7 +664,7 @@ impl Sources {
             return Vec::new();
         };
         self.registries()
-            .filter(|(f, s)| *s == Standing::StandingBy && f.priority == reading.priority)
+            .filter(|(f, s)| *s == Standing::StandingBy && Self::rank(f) == Self::rank(&reading))
             .map(|(f, _)| f.addr)
             .collect()
     }
@@ -994,7 +1014,7 @@ impl Sources {
         let current = read.map(|(addr, _)| addr);
         usable()
             .filter(|f| Some(f.addr) != current)
-            .min_by_key(|f| (self.given_up.get(&f.addr), f.priority, chance(&f.addr)))
+            .min_by_key(|f| (self.given_up.get(&f.addr), Self::rank(f), chance(&f.addr)))
             .map(|f| f.addr)
             .or(current)
     }

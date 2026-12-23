@@ -33,10 +33,11 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
   `transport::Transport` that the program gives: with the feature `client`,
   `client::Network`, over real sockets by `anyway-http`'s client.
 - **Finding** (feature `browse`): `controller::browse::Look` finds
-  registries, and Nodes where there is none, by multicast DNS for the
-  `Reader`; `ToRegister` finds the registries to register one's own Node
-  with. Looking announces nothing. A registry announced by unicast DNS is
-  not found: name it.
+  registries, and Nodes where there is none, for the `Reader`: through the
+  network's DNS server (`start_with_dns`) and by multicast DNS. What was found
+  in one network is not called in another: the program's client asks a `Door`
+  before each connection. `ToRegister` finds the registries to register one's
+  own Node with, by multicast only. Looking announces nothing.
 
 ## What it does not do
 

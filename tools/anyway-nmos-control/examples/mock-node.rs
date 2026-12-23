@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use anyway_control_nmos_net::controller::browse::NODE_TYPE;
 use anyway_control_nmos_net::controller::client::Network;
+use anyway_control_nmos_net::peer::Prefix;
 use anyway_dns::driver::{InterfaceChoice, Mdns, MdnsConfig};
 use anyway_dns::responder::ServiceSpec;
 use anyway_dns::sd::ServiceType;
@@ -44,6 +45,9 @@ struct Args {
     /// Taken off, it goes on showing the file and the group it had.
     #[arg(long)]
     sticky: bool,
+    /// Answer callers in this prefix too, beyond the local subnets.
+    #[arg(long, value_name = "PREFIX")]
+    allow: Vec<Prefix>,
     /// Register with the Registration API there.
     #[arg(long, value_name = "ADDRESS:PORT")]
     register: Option<SocketAddr>,
@@ -64,6 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sender: args.sender,
             refuses: args.refuses,
             sticky: args.sticky,
+            allow: args.allow.clone(),
         },
     );
     if let Some(registry) = args.register {

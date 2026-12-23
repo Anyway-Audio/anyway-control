@@ -103,6 +103,7 @@ async fn a_registry_is_read_followed_lost_and_read_again() {
         priority: 0,
         not_used: None,
         named: true,
+        by_dns: false,
     };
     reader.set_registries(&[found]);
     let live = || {

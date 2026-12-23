@@ -10,24 +10,25 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use anyway_control_nmos::controller::by_dns::is_private;
 use anyway_control_nmos::controller::connect::{
     self, manifest_call, transport_fit, AsHeld, Call, CallId, Control, Difference, Item, Now,
     Outcome, Reply, Saved, SavedNow, Shown, Side, Stage, Target, TransportFit, View, When,
 };
 use anyway_control_nmos::controller::link::PeerFilter as Admits;
 use anyway_control_nmos::controller::mirror::{Change, Config, Failure, Freshness};
-use anyway_control_nmos::controller::sources::{Limits, Sources, Standing};
+use anyway_control_nmos::controller::sources::{Found, Limits, NotUsed, Sources, Standing};
 use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::{TaiTime, Uuid};
-use anyway_control_nmos_net::controller::browse::{self, Look};
+use anyway_control_nmos_net::controller::browse::{self, Door, Look};
 use anyway_control_nmos_net::controller::client::Network;
 use anyway_control_nmos_net::controller::reader::Reader;
 use anyway_control_nmos_net::controller::taker::{carry_out_until, Live};
 use anyway_control_nmos_net::controller::transport::{HttpCall, HttpEnd, Transport};
-use anyway_control_nmos_net::peer::PeerFilter;
+use anyway_control_nmos_net::peer::{canonical, PeerFilter, Prefix};
 use anyway_control_nmos_net::tai_now;
-use anyway_dns::driver::{InterfaceChoice, Mdns};
+use anyway_dns::driver::{DnsBrowseConfig, InterfaceChoice, Mdns};
 use anyway_dns::text::shown as plain;
 use anyway_http::client::Client;
 use serde::Deserialize;
@@ -52,6 +53,9 @@ one with spaces):
   take SECONDS              the same, to switch together that long from now, by
                             the devices' own PTP clocks. There is no default:
                             it must be longer than the slowest device needs
+  allow PREFIX              call devices in this prefix too (10.2.3.0/24)
+  use ADDRESS:PORT          a registry that was found in another network is this
+                            one here, too
   undo                      put back what the last take or connect changed, or
                             cancel it if its time has not come; not what
                             somebody else has changed since. Works in a new run
@@ -67,7 +71,9 @@ const LOOK_AGAIN: Duration = Duration::from_millis(100);
 /// Whether an address may be called, looked up once in a second: a list
 /// asks for the same few a thousand times.
 struct Allowed {
-    filter: PeerFilter,
+    filter: Mutex<PeerFilter>,
+    /// What the DNS servers say of an address, here or in another network.
+    door: Door,
     this_machine: bool,
     known: Mutex<(Instant, HashMap<IpAddr, bool>)>,
 }
@@ -82,8 +88,37 @@ impl Allowed {
             *known = (Instant::now(), HashMap::new());
         }
         let filter = &self.filter;
-        *known.1.entry(ip).or_insert_with(|| filter.admits(ip))
+        let by_filter = || {
+            let filter = filter.lock().unwrap_or_else(PoisonError::into_inner);
+            filter.admits(ip)
+        };
+        *known.1.entry(ip).or_insert_with(by_filter)
     }
+
+    /// A device: never at the address of a registry of another network.
+    fn admits_device(&self, ip: IpAddr) -> bool {
+        self.admits(ip) && self.door.may_call(ip) != Some(false)
+    }
+
+    /// Any connection: to a registry that this network's DNS server names,
+    /// too.
+    fn may_connect(&self, ip: IpAddr) -> bool {
+        self.door.may_call(ip).unwrap_or_else(|| self.admits(ip))
+    }
+
+    fn allow(&self, prefix: Prefix) {
+        let mut filter = self.filter.lock().unwrap_or_else(PoisonError::into_inner);
+        filter.allow.push(prefix);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.1.clear();
+    }
+}
+
+/// Devices of the list that are not called, since they are in a private
+/// subnet that nobody has allowed yet.
+struct Offer {
+    prefix: Prefix,
+    devices: HashSet<Uuid>,
 }
 
 pub struct Session {
@@ -91,6 +126,7 @@ pub struct Session {
     reader: Reader,
     look: Option<Look>,
     peers: Arc<dyn Admits + Send + Sync>,
+    allowed: Arc<Allowed>,
     wait: Duration,
     start: Instant,
     held: Vec<(Entry, Words)>,
@@ -142,16 +178,17 @@ impl Session {
             )?),
         };
         let allowed = Arc::new(Allowed {
-            filter: PeerFilter {
+            filter: Mutex::new(PeerFilter {
                 local_subnets: !args.no_local_subnets,
                 allow: args.allow.clone(),
-            },
+            }),
+            door: Door::default(),
             this_machine: args.this_machine,
             known: Mutex::new((Instant::now(), HashMap::new())),
         });
         let mut client = {
             let allowed = Arc::clone(&allowed);
-            Client::new(move |to| allowed.admits(to.ip()))
+            Client::new(move |to| allowed.may_connect(to.ip()))
         };
         if args.this_machine {
             client = client.with_loopback().with_own_addresses();
@@ -166,20 +203,29 @@ impl Session {
                 config.interfaces = InterfaceChoice::Addresses(vec![interface]);
             }
             let mdns = Mdns::start(config).map_err(|e| format!("multicast DNS: {e}"))?;
+            let door = allowed.door.clone();
             let allowed = Arc::clone(&allowed);
             let admits: browse::Admits = Arc::new(move |to: SocketAddr| allowed.admits(to.ip()));
-            look = Some(Look::start(&mdns, reader.clone(), admits).map_err(|e| e.to_string())?);
+            let reader = reader.clone();
+            let started = if args.no_dns {
+                Look::start(&mdns, reader, admits)
+            } else {
+                let mut dns = DnsBrowseConfig::default();
+                dns.servers = (!args.dns_server.is_empty()).then(|| args.dns_server.clone());
+                dns.domains = (!args.dns_domain.is_empty()).then(|| args.dns_domain.clone());
+                Look::start_with_dns(&mdns, dns, door, reader, admits)
+            };
+            look = Some(started.map_err(|e| e.to_string())?);
         } else {
             let named = args.registry.iter().zip(0..);
             let named: Vec<_> = named
-                .map(
-                    |(addr, place)| anyway_control_nmos::controller::sources::Found {
-                        addr: *addr,
-                        priority: place,
-                        not_used: None,
-                        named: true,
-                    },
-                )
+                .map(|(addr, place)| Found {
+                    addr: *addr,
+                    priority: place,
+                    not_used: None,
+                    named: true,
+                    by_dns: false,
+                })
                 .collect();
             reader.set_registries(&named);
         }
@@ -187,7 +233,11 @@ impl Session {
             net,
             reader,
             look,
-            peers: Arc::new(move |ip: IpAddr| allowed.admits(ip)),
+            peers: {
+                let allowed = Arc::clone(&allowed);
+                Arc::new(move |ip: IpAddr| allowed.admits_device(ip))
+            },
+            allowed,
             wait,
             start: Instant::now(),
             held: Vec::new(),
@@ -302,6 +352,24 @@ impl Session {
             ["connect", receiver, sender] => self.one(receiver, Some(sender)).await,
             ["disconnect", receiver] => self.one(receiver, None).await,
             ["undo"] => self.undo().await,
+            ["allow", prefix] => {
+                let prefix = prefix.parse().map_err(|e| format!("{prefix}: {e}"))?;
+                self.allowed.allow(prefix);
+                println!("devices in {prefix} are called, until this program ends");
+                Ok(true)
+            }
+            ["use", registry] => {
+                let addr: SocketAddr = registry
+                    .parse()
+                    .map_err(|_| "use which registry? ADDRESS:PORT, as the list has it")?;
+                if !self.look.as_ref().is_some_and(|l| l.let_in(addr)) {
+                    return Err(format!(
+                        "no registry at {addr} was found by a DNS server; name it with --registry"
+                    ));
+                }
+                println!("{addr} is used here too, until this computer is in another network");
+                Ok(true)
+            }
             ["help"] => {
                 println!("{HELP}");
                 Ok(true)
@@ -392,9 +460,31 @@ impl Session {
                     "out of reach; what it had is not confirmed".to_string()
                 }
                 Standing::StandingBy => "standing by".to_string(),
+                Standing::NotUsed(NotUsed::NotPrivate) => {
+                    "not used: a DNS server names it at a public address; name it yourself with \
+                     --registry"
+                        .to_string()
+                }
+                Standing::NotUsed(NotUsed::AnotherNetwork) => format!(
+                    "found in another network, not called here; if it is this one: use {}",
+                    found.addr
+                ),
                 Standing::NotUsed(why) => format!("not used ({why:?})"),
             };
-            println!("registry {}: {standing}", self.registry_words(found.addr));
+            let by_dns = self.look.as_ref().and_then(|l| l.by_dns(found.addr));
+            let by_dns = by_dns.map(|(server, ago)| match ago {
+                None => format!(" (found by DNS server {})", server.ip()),
+                Some(ago) => format!(
+                    " (found by DNS server {}, last confirmed {} ago)",
+                    server.ip(),
+                    time(ago.as_secs())
+                ),
+            });
+            println!(
+                "registry {}: {standing}{}",
+                self.registry_words(found.addr),
+                by_dns.unwrap_or_default()
+            );
         }
         if let Some(look) = &self.look {
             for other in look.others_like_it() {
@@ -407,6 +497,20 @@ impl Session {
                 let n = look.nodes_not_usable();
                 println!("note: {n} nodes cannot be read (HTTPS only, no v1.3, or a sign-in)");
             }
+        }
+        if let Some(trouble) = self.look.as_ref().and_then(Look::dns_trouble) {
+            println!("note: DNS: {trouble}");
+        }
+        for offer in self.offers() {
+            let n = offer.devices.len();
+            let devices = if n == 1 { "device" } else { "devices" };
+            println!(
+                "note: {n} {devices} in {} not called: another subnet, by the word of {}. \
+                 To call them: allow {}",
+                offer.prefix,
+                self.who_says(),
+                offer.prefix
+            );
         }
         if let Some(words) = self.taken_over() {
             println!("{words}");
@@ -430,6 +534,64 @@ impl Session {
                 println!("receiver {id} {name}: {plays}{why}{}", doubt(seen.doubt()));
             }
         });
+    }
+
+    /// The private subnets with devices of the list that are not called.
+    fn offers(&self) -> Vec<Offer> {
+        let everybody = |_: IpAddr| true;
+        let mut all: Vec<Offer> = Vec::new();
+        self.reader.with(|s| {
+            for (side, kind) in [
+                (Side::Receiver, Kind::Receiver),
+                (Side::Sender, Kind::Sender),
+            ] {
+                for (id, _) in s.iter(kind) {
+                    let Ok(t) = Target::of(s, side, id, &everybody) else {
+                        continue;
+                    };
+                    let ip = canonical(t.control.addr.ip());
+                    if !is_private(ip) || self.peers.admits(ip) {
+                        continue;
+                    }
+                    let len = if ip.is_ipv4() { 24 } else { 64 };
+                    let Some(prefix) = Prefix::new(ip, len) else {
+                        continue;
+                    };
+                    match all.iter_mut().find(|o| o.prefix.contains(ip)) {
+                        Some(offer) => {
+                            offer.devices.insert(t.device);
+                        }
+                        None => all.push(Offer {
+                            prefix,
+                            devices: HashSet::from([t.device]),
+                        }),
+                    }
+                }
+            }
+        });
+        all
+    }
+
+    /// Whose list it is.
+    fn who_says(&self) -> String {
+        let reading: Vec<_> = self.reader.with(|s| {
+            let read = |(f, how): (Found, Standing)| matches!(how, Standing::Read(_)).then_some(f);
+            s.registries().filter_map(read).collect()
+        });
+        let of = |f: &Found| {
+            let by = self.look.as_ref().and_then(|l| l.by_dns(f.addr));
+            let by = by.map(|(server, _)| format!(", found by DNS server {}", server.ip()));
+            format!(
+                "registry {}{}",
+                self.registry_words(f.addr),
+                by.unwrap_or_default()
+            )
+        };
+        let all: Vec<String> = reading.iter().map(of).collect();
+        match all.is_empty() {
+            true => "the devices themselves".into(),
+            false => all.join(" and "),
+        }
     }
 
     /// The Sender or Receiver that a person means: one, or none.

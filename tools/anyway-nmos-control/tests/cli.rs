@@ -59,6 +59,7 @@ async fn hall() -> Hall {
                 refuses,
                 // (The first: taken off, it goes on showing what it had.)
                 sticky: true,
+                allow: Vec::new(),
             };
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let node = mock::Node::start(listener, &kind);

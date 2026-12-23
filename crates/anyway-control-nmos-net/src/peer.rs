@@ -55,6 +55,23 @@ impl Prefix {
     }
 }
 
+impl fmt::Display for Prefix {
+    /// With what is behind the prefix set to 0: `10.2.3.0/24`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mask = u128::MAX
+            .checked_shl(128 - u32::from(self.len))
+            .unwrap_or(0);
+        let bits = bits(self.address).0 & mask;
+        match self.address {
+            IpAddr::V4(_) => {
+                let [a, b, c, d, ..] = bits.to_be_bytes();
+                write!(f, "{}/{}", std::net::Ipv4Addr::new(a, b, c, d), self.len)
+            }
+            IpAddr::V6(_) => write!(f, "{}/{}", std::net::Ipv6Addr::from(bits), self.len),
+        }
+    }
+}
+
 impl FromStr for Prefix {
     type Err = PrefixError;
 
@@ -145,6 +162,14 @@ mod tests {
         let v6: Prefix = "2001:db8::/32".parse().unwrap();
         assert!(v6.contains("2001:db8:1::1".parse().unwrap()));
         assert!(!v6.contains("2001:db9::1".parse().unwrap()));
+        for (text, shown) in [
+            ("192.0.2.77/24", "192.0.2.0/24"),
+            ("192.0.2.77/32", "192.0.2.77/32"),
+            ("192.0.2.77/0", "0.0.0.0/0"),
+            ("2001:db8:1::1/32", "2001:db8::/32"),
+        ] {
+            assert_eq!(text.parse::<Prefix>().unwrap().to_string(), shown);
+        }
         for bad in [
             "192.0.2.0",
             "192.0.2.0/33",

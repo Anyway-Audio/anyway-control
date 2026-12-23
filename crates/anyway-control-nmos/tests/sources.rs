@@ -50,6 +50,7 @@ fn found(n: u8, priority: u32) -> Found {
         priority,
         not_used: None,
         named: false,
+        by_dns: false,
     }
 }
 
@@ -1414,4 +1415,49 @@ fn whatever_happens_the_list_is_what_the_sources_hold() {
 
 fn all(_: std::net::IpAddr) -> bool {
     true
+}
+
+#[test]
+fn one_that_the_dns_server_names_is_tried_before_all_that_announce_themselves() {
+    let by_dns = |n: u8, priority: u32| Found {
+        by_dns: true,
+        ..found(n, priority)
+    };
+    let mut n = Net::new(Config::default());
+    for k in [1, 2, 7] {
+        n.put(reg(k), u32::from(k), Some(1));
+    }
+    let dns = by_dns(7, 90);
+    n.s.set_registries(n.now, &[found(1, 0), dns, found(2, 1)]);
+    n.pass(3);
+    assert_eq!(
+        (n.s.reading(), n.labels()),
+        (Some(dns), vec!["node 7 at 1".into()])
+    );
+    // (Not even one of the same priority is like it.)
+    n.s.set_registries(n.now, &[found(1, 90), dns]);
+    assert!(n.s.others_like_it().is_empty());
+    n.s.set_registries(n.now, &[found(1, 90), dns, by_dns(8, 90)]);
+    assert_eq!(n.s.others_like_it(), [reg(8)]);
+    // At one address by both ways: the server's word counts.
+    n.s.set_registries(n.now, &[found(7, 1), dns, found(1, 0)]);
+    assert_eq!(n.s.reading(), Some(dns));
+
+    // It is out: one that announces itself takes its place, and stays as
+    // long as it answers.
+    n.down(reg(7), true);
+    n.pass(60);
+    assert_eq!(n.s.reading(), Some(found(1, 0)));
+    n.down(reg(7), false);
+    n.pass(60);
+    assert_eq!(n.s.reading(), Some(found(1, 0)));
+    // It stands by, and is not used for development, nor beside a named one.
+    n.s.set_registries(n.now, &[by_dns(7, 100), found(1, 0)]);
+    let development = Standing::NotUsed(NotUsed::Development);
+    assert_eq!(n.s.standing(reg(7)), Some(development));
+    n.s.set_registries(n.now, &[dns, named(2)]);
+    assert_eq!(
+        n.s.standing(reg(7)),
+        Some(Standing::NotUsed(NotUsed::OthersNamed))
+    );
 }

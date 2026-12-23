@@ -15,7 +15,9 @@ With no command it reads commands, one on each line.
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--registry ADDR:PORT` | read this registry's Query API and no other (repeatable: a site with several names them all) | one is found by multicast DNS |
+| `--registry ADDR:PORT` | read this registry's Query API and no other (repeatable: a site with several names them all) | one is found, through the network's DNS server or by multicast DNS |
+| `--dns-server ADDR[:PORT]`, `--dns-domain DOMAIN` | ask these for registries (repeatable) | the DNS servers and search domains this computer is set up with |
+| `--no-dns` | ask no DNS server | off |
 | `--interface ADDR` | look on the interface with this address only | all |
 | `--allow PREFIX` | call devices on this prefix too (repeatable) | the local subnets |
 | `--no-local-subnets` | call the `--allow` prefixes only | off |
@@ -33,6 +35,8 @@ With no command it reads commands, one on each line.
 | `held`, `release RECEIVER`, `release all` | what is held; let go of it |
 | `take now` | sends all that is held, each as soon as it can be |
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
+| `allow PREFIX` | calls devices in this prefix too, until the program ends |
+| `use ADDR:PORT` | a registry that was found in another network is this one here, too |
 | `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since |
 
 **Ctrl-C during a take** cancels what is not due yet on every device, and says
@@ -74,11 +78,38 @@ The program ends with 0 only when everything asked for is done.
 1. Those you name, all of them, and nothing else. Two that say different
    things of one device are a conflict, and nothing is taken there until
    they agree or one is removed.
-2. With none named, exactly one that was found: the best priority, as IS-04
-   has it, kept for as long as it answers. The list says which it is. When
-   it has been out for 30 s the next is read.
+2. With none named, exactly one that was found, kept for as long as it
+   answers. The list says which it is. When it has been out for 30 s the next
+   is read. One that the network's DNS server names (DNS-SD over unicast DNS)
+   comes before any that announce themselves by multicast; among each, the
+   best priority, as IS-04 has it.
 3. While no registry answers, the devices themselves, where they announce
    themselves.
+
+**The DNS server first.** The DNS servers this computer is set up with are
+asked for `_nmos-query._tcp` in its search domains. When they say that there
+is none, or nothing within 2 s, registries are looked for by multicast.
+While a registry that they name answers, no other is looked for. In one thing
+this departs from IS-04: when the one they name does not respond, multicast
+is asked all the same, or a forgotten DNS record would leave a site without
+its registry. With no search domain nothing is asked.
+
+**Where it may be.** A registry that the DNS server names is read at an
+address of a private network in any subnet (10/8, 172.16/12, 192.168/16,
+100.64/10, fc00::/7). At a public address it is shown and not used: name it
+yourself. The devices that it lists in other subnets are shown and not called
+until you allow their prefix; the list offers it, with how many devices are
+there and who says so.
+
+**In another network.** What was found in the studio is not called in the
+hotel, where its address is somebody else's. It stays in the list, with when
+it was last confirmed, as "found in another network", until the server there
+names it too, you are back, or you say `use ADDR:PORT` for that one. "The
+same network" is: this computer has the same addresses and the same DNS
+servers. A connection that is there goes on when a VPN comes; it ends with
+the address it was made from. This is so for registries from a DNS server; one
+that announced itself by multicast is kept for two minutes after it last
+answered, wherever this computer is.
 
 A registry that is found takes over from devices that answer only after it
 has been live for 10 s without a break. What was there and is not in it stays
@@ -130,10 +161,14 @@ In 1 on Amp 5: now Mic from Stage (was off) [receiver 991ce622-9811-58af-86c4-27
 - Two Nodes on one host cannot be told apart by who they are.
 - No HTTPS and no sign-in (BCP-003-01, IS-10): such registries and devices
   are listed as not used.
-- Registries are found by multicast DNS only, on the local subnets. IS-04
-  prefers unicast DNS-SD for them: a registry in another subnet must be
-  named. A link by a host name, `.local` too, is not followed yet.
-- IPv4 for finding; links may be IPv6.
+- Whoever answers DNS can name a registry, and DNSSEC is not checked: what
+  it names is tried like any other. Your DNS server, and whoever it asks,
+  learn that somebody in your domain looks for NMOS. A private domain
+  (`lan`, `home.arpa`, `fritz.box`, one without a dot) is not asked of a
+  server on the internet.
+- A link by a host name, `.local` too, is not followed yet.
+- Multicast is browsed over IPv4; links, and what a DNS server names, may be
+  IPv6.
 - Whether a receiver can play a stream is judged by its transport only, not
   by its BCP-004 capabilities (the crate can; this program does not show
   it).

@@ -21,7 +21,7 @@ use anyway_control_nmos::registration::{Answer, Registrar, Registry};
 use anyway_control_nmos::{TaiTime, Uuid};
 use anyway_control_nmos_net::controller::transport::{HttpCall, HttpEnd, Transport};
 use anyway_control_nmos_net::node::{serve, Handler, Options};
-use anyway_control_nmos_net::peer::PeerFilter;
+use anyway_control_nmos_net::peer::{PeerFilter, Prefix};
 use anyway_control_nmos_net::tai_now;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -40,6 +40,8 @@ pub struct Kind {
     /// Taken off, it goes on showing the file and the group it had, as many
     /// devices do.
     pub sticky: bool,
+    /// Whom it answers beyond its own subnets.
+    pub allow: Vec<Prefix>,
 }
 
 struct Mock {
@@ -260,6 +262,7 @@ impl Node {
         });
         let mut options = Options::default();
         options.peers = PeerFilter::default();
+        options.peers.allow.clone_from(&kind.allow);
         options.max_connections = 64;
         options.max_per_peer = 32;
         let (_, serving) = serve(listener, options, handler);

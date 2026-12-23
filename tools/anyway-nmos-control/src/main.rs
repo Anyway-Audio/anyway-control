@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyway_control_nmos_net::peer::Prefix;
+use anyway_dns::Name;
 use clap::Parser;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::watch;
@@ -31,13 +32,25 @@ use session::Session;
 #[command(version, after_help = session::HELP)]
 pub struct Args {
     /// Read this registry (its Query API) and no other. Repeatable: a site
-    /// with several names them all. Without it one is found by multicast
-    /// DNS, and the Nodes themselves are read where there is none.
+    /// with several names them all. Without it one is found, through the
+    /// network's DNS server or by multicast DNS, and the Nodes themselves are
+    /// read where there is none.
     #[arg(long, value_name = "ADDRESS:PORT")]
     registry: Vec<SocketAddr>,
     /// Look on the interface with this address only.
     #[arg(long, value_name = "ADDRESS", conflicts_with = "registry")]
     interface: Option<Ipv4Addr>,
+    /// Ask this DNS server for registries, and not those this computer is set
+    /// up with. Repeatable.
+    #[arg(long, value_name = "ADDRESS[:PORT]", value_parser = dns_server, conflicts_with = "registry")]
+    dns_server: Vec<SocketAddr>,
+    /// Look for registries in this domain, and not in this computer's own
+    /// search domains. Repeatable.
+    #[arg(long, value_name = "DOMAIN", value_parser = dns_domain, conflicts_with = "registry")]
+    dns_domain: Vec<Name>,
+    /// Ask no DNS server: look by multicast DNS only.
+    #[arg(long, conflicts_with_all = ["registry", "dns_server", "dns_domain"])]
+    no_dns: bool,
     /// Call devices on this prefix (a.b.c.d/len) too, beyond the local
     /// subnets. Repeatable.
     #[arg(long, value_name = "PREFIX")]
@@ -62,6 +75,16 @@ pub struct Args {
     /// The command, and what it is for.
     #[arg(trailing_var_arg = true)]
     command: Vec<String>,
+}
+
+fn dns_server(text: &str) -> Result<SocketAddr, String> {
+    let addr = text.parse().ok();
+    let addr = addr.or_else(|| Some(SocketAddr::new(text.parse().ok()?, 53)));
+    addr.ok_or_else(|| "an address, or address:port".into())
+}
+
+fn dns_domain(text: &str) -> Result<Name, String> {
+    Name::new(text).map_err(|e| e.to_string())
 }
 
 /// The words of a line: split at spaces, with "..." kept together.

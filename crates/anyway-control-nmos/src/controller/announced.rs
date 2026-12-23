@@ -259,6 +259,7 @@ impl Announced {
                 priority: k.offer.priority,
                 not_used: k.offer.not_used,
                 named: false,
+                by_dns: false,
             })
             .collect()
     }
