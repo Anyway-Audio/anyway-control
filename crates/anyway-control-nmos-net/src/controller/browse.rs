@@ -94,7 +94,7 @@ use tokio::sync::watch;
 
 use super::order::{none_is_held, Ordered, Place};
 use super::reader::Reader;
-pub use super::ways::{Choice, Choices};
+pub use super::ways::{Choice, Choices, TakenForOne};
 use super::ways::{Links, Ways, Which};
 use crate::peer::canonical;
 use crate::sleep::Slept;
@@ -702,14 +702,19 @@ impl Search {
             }
         } else if self.by_multicast.take().is_some() {
             let multicast = |way| way == Way::Multicast;
-            self.door.lock().known.lost_all(now, multicast);
+            let mut door = self.door.lock();
+            door.known.lost_all(now, multicast);
+            door.registries.lost_all_heard();
         }
     }
 
     /// Whether multicast is to be asked: no registry that a DNS server names
     /// answers, and the servers have said what they have to say.
     fn wants_multicast(&self, now: Duration, live: &dyn Fn(SocketAddr) -> bool) -> bool {
-        if !self.with_dns {
+        // (Where two cards have the address that a DNS server names, that server
+        // may be the hotel's: what is announced there is wanted, too, until
+        // one is in use.)
+        if !self.with_dns || self.door.lock().registries.is_open(now) {
             return true;
         }
         let all = self.door.lock().known.list(now);
@@ -998,6 +1003,15 @@ impl Look {
         self.door.lock().choices()
     }
 
+    /// Registries and Nodes that were heard under one full name on several cards
+    /// and are taken for one, for a screen to say so.
+    pub fn taken_for_one(&self) -> Vec<TakenForOne> {
+        let door = self.door.lock();
+        let mut all = door.registries.taken_for_one(door.at);
+        all.extend(door.nodes.taken_for_one(door.at));
+        all
+    }
+
     /// The one card that counts, by its name or its address: what is heard on
     /// another is not used. For a program that nobody sits at. `None`: all.
     pub fn set_card(&self, card: Option<&str>) {
@@ -1007,6 +1021,15 @@ impl Look {
             (door.registries.only, door.nodes.only) = (card.clone(), card);
         }
         self.worker.wake();
+    }
+
+    /// The name of the card through which the registry at this address is
+    /// called, where two cards of this computer have the address in their
+    /// subnets: for a screen, "Hall, 192.0.2.10, by Wi-Fi".
+    pub fn card(&self, addr: SocketAddr) -> Option<String> {
+        let door = self.door.lock();
+        let card = door.registries.card(door.at, addr)?;
+        Some(anyway_dns::text::shown(card).to_string())
     }
 
     /// Why the DNS servers cannot all be asked, in words.
@@ -1237,6 +1260,15 @@ impl ToRegister {
     /// called.
     pub fn choices(&self) -> Vec<Choices> {
         self.door.lock().choices()
+    }
+
+    /// Registries and Nodes that were heard under one full name on several cards
+    /// and are taken for one, for a screen to say so.
+    pub fn taken_for_one(&self) -> Vec<TakenForOne> {
+        let door = self.door.lock();
+        let mut all = door.registries.taken_for_one(door.at);
+        all.extend(door.nodes.taken_for_one(door.at));
+        all
     }
 
     /// The one card that counts, by its name or its address: what is heard on

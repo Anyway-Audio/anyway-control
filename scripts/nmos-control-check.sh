@@ -579,6 +579,7 @@ has "$work/13c" "on which network card? use 10.77.0.6:8010 " "and which is asked
 has "$work/13c" '"In 1" on "Alone"' "the one on the card that was chosen is read"
 has "$work/13c" "1 of 1 done" "and its device controlled"
 has "$work/13c" "The registry on eth1 has been silent for" "while its cable is out it is said, and what is there on the other"
+has "$work/13c" "at 10.77.0.6:8010: read, live (by eth1)" "and the list says by which card"
 tail -n 3 "$work/13c" | grep -q '"In 1" on "Alone": off$' && ok "and when it is back it is the one, by itself" ||
     bad "and when it is back it is the one, by itself"
 # A program that nobody sits at.
