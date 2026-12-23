@@ -525,7 +525,8 @@ sleep 8
         echo list
         sent=$((sent + 1))
         for _ in $(seq 600); do
-            [ "$(grep -c '^registry ' "$work/11" 2>/dev/null || echo 0)" -ge "$sent" ] && break
+            there=$(grep -c '^registry ' "$work/11" 2>/dev/null)
+            [ "${there:-0}" -ge "$sent" ] && break
             sleep 0.05
         done
     done
