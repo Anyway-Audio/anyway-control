@@ -30,9 +30,10 @@ anyway-control-discovery = { path = "../crates/anyway-control-discovery" }
 # `fuzzing`: the web listener's own head routing and connection handling,
 # which have no other public way in.
 anyway-control-net = { path = "../crates/anyway-control-net", features = ["web", "fuzzing"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyway-trust = { path = "../crates/anyway-trust" }
-anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["registry"] }
+anyway-control-nmos = { path = "../crates/anyway-control-nmos", features = ["controller", "registry"] }
 anyway-control-nmos-net = { path = "../crates/anyway-control-nmos-net" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "rt", "time", "macros", "test-util"] }
 
@@ -160,6 +161,34 @@ bench = false
 [[bin]]
 name = "trust_book"
 path = "fuzz_targets/trust_book.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_link"
+path = "fuzz_targets/nmos_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_sources"
+path = "fuzz_targets/nmos_sources.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_announced"
+path = "fuzz_targets/nmos_announced.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nmos_take"
+path = "fuzz_targets/nmos_take.rs"
 test = false
 doc = false
 bench = false

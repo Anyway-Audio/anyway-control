@@ -679,6 +679,46 @@ fn a_click_is_a_patch_and_the_devices_own_active_read_after_it() {
 }
 
 #[test]
+fn a_device_that_plays_nearly_that_stream_does_not_play_it() {
+    // The fuzz target's guards, taken out one by one, showed that no test
+    // noticed a wrong port.
+    let id = node().receivers[0];
+    let shows = |change: &dyn Fn(&mut Value)| {
+        let mut n = node();
+        let mut o = op(&n, vec![connect(id)], When::Now);
+        let call = to_request(&mut o, &mut n, secs(1));
+        let reply = n.answer(&call, tai(secs(1)));
+        o.answer(secs(1), call.id, reply);
+        let mut active = n.active(id);
+        change(&mut active);
+        n.active_answer = Some(active);
+        run(&mut o, &mut [&mut n], secs(1));
+        o.outcome(id).unwrap().clone()
+    };
+    assert_eq!(shows(&|_| ()), Outcome::Active { answered: true });
+    let leg = |key: &'static str, v: Value| {
+        move |a: &mut Value| a["transport_params"][0][key] = v.clone()
+    };
+    let changes: [&dyn Fn(&mut Value); 8] = [
+        &leg("destination_port", json!(5006)),
+        &leg("destination_port", Value::Null),
+        &leg("multicast_ip", json!("239.69.1.3")),
+        &leg("source_ip", json!("192.0.2.98")),
+        &leg("rtp_enabled", json!(false)),
+        &|a| a["sender_id"] = json!(Uuid::new_v4([0xef; 16])),
+        &|a| a["master_enable"] = json!(false),
+        &|a| a["transport_file"]["data"] = Value::Null,
+    ];
+    for (n, change) in changes.iter().enumerate() {
+        let out = shows(change);
+        assert!(
+            matches!(out, Outcome::AcceptedNotShown { .. }),
+            "{n}: {out:?}"
+        );
+    }
+}
+
+#[test]
 fn a_device_is_asked_who_it_is_before_anything_is_sent_to_it() {
     let status = |status, body: Value| Reply::Answer {
         status,

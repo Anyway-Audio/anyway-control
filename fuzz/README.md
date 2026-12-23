@@ -7,7 +7,8 @@
 for everything in Anyway Control that reads bytes or text from outside: a
 controller's or a device's OCP.1, a browser's HTTP head and WebSocket
 frames, data a device stores and serves, DNS-SD answers, JSON from a
-page or a command line, what the NMOS registry reads from the network,
+page or a command line, what the NMOS registry and controller read from the
+network,
 and what `anyway-trust` reads from another device, a clipboard or the disk. A workspace of its own, not published. It uses the crates'
 public API, and for the web listener the two hidden functions of
 `anyway-control-net`'s feature `fuzzing` (the listener's routing and its
@@ -57,6 +58,10 @@ Each must never panic, overflow, hang or allocate without bound.
 | `registry_query` | the NMOS registry's Query API given a query string, whole: basic queries, paging, downgrade, ancestry, RQL | the status is 200, 400, 409 or 501; a `Link` header holds nothing that ends its URL |
 | `registry_rql` | an RQL expression, in a query and in a subscription | the status |
 | `registration` | any bytes as the body of `POST /resource`, at v1.0 to v1.3 | the status; an error answer is at most 8 KiB; the resource bound holds |
+| `nmos_link` | the controller's `link::check`, `check_ws`, `control_of`, `manifest_link`, `sdp_legs`: a link or a resource from a registry or a device | a link used is one host's address and a target that can stand in a request; never this machine by a stranger's word; nothing past the peer filter |
+| `nmos_sources` | `controller::sources::Sources` against hostile registries and Nodes: any answers, pages, Grains and ends, in any order | what is held stays in its bounds; the changes told add up to the list; only a live source confirms; one found registry is read at a time; it never spins |
+| `nmos_announced` | `controller::announced::Announced`: any order of announcements, goodbyes and forged ones | what answered in the last two minutes stays listed, and is not said to be unusable |
+| `nmos_take` | `controller::take::Take` against hostile devices, while Receivers and Senders change in the list | nothing is sent to a device that has not just said who it is, nor for what is another by then, nor late; "active" only when the device's last `/active` shows it, by a second reading; it always ends |
 | `pairing_line` | `anyway-trust`'s `Invite::from_line`: a pasted pairing line | one that reads is written the same |
 | `pairing_messages` | its four pairing messages, and typed digits | the same |
 | `pairing_limits` | its `Approver`, given any order of requests, codes, refusals and waiting | its bounds; only digits revealed in their own channel, in time, approve |
@@ -72,7 +77,7 @@ tungstenite's; `web_connection` runs it as this crate configures it.
 `corpus/<target>/` holds seeds with documentation addresses and made-up
 names; no capture of a real network is used. Those of the first nine
 targets are written by the crates' own writers; to make them again:
-`cargo +nightly run --example make_seeds -- corpus`. Those of the four
-NMOS targets are written by hand, and those of `anyway-trust`'s five by
+`cargo +nightly run --example make_seeds -- corpus`. Those of the
+NMOS targets are written by hand, or are what a run found, cut down, and those of `anyway-trust`'s five by
 `cargo +nightly run --example make_trust_seeds`, the same at every run, with
 no real key.

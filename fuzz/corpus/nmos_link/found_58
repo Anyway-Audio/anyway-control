@@ -1,0 +1,11 @@
+1w=4 192.0.2ic
+
+a=source-filter: incl IN IP4 239.69.1.2 192.0.2.+9m=aud
+
+a=source-filter: incl IN IP4 239.69.1.2 192.0.2.+9m=audio 5003 RTP/AVP.0.2.9m=audio 5004 RTP/AVP ?7
+c=IN IP4 239.692.0.2ic
+
+a=source-filter: incl IN IP4 239.69.1.2 192.0.2.+9m=audio 5004 RTP/AVP.0.2.RTP/AVP.0.2.9m=audio 5004 RTP/AVP 97
+c=IN IP4 239.692.0.2ic
+
+a=source-filter: incl IN IP4 239.69.1.2 10.2.+9mdi
