@@ -68,7 +68,10 @@ fn every_websocket_has_a_bound_on_what_waits_to_be_written() {
         assert!(
             code.contains("max_write_buffer_size(")
                 || code.contains("Some(client_config())")
-                || code.contains("Some(server_config())"),
+                || code.contains("Some(server_config())")
+                // The server's own two, chosen before the handshake
+                // (`ws::secure_config` is `server_config` with other sizes).
+                || (code.contains("server_config()") && code.contains("Some(config)")),
             "{} makes a WebSocket and sets no max_write_buffer_size",
             f.display()
         );
