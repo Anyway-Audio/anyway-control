@@ -334,7 +334,8 @@ impl Admission<'_> {
     /// The grant of `access` to this peer, as a server gives it today: a
     /// [`Principal::local`] from loopback, else [`Principal::anonymous`];
     /// the role of `access` (viewer or admin); [`Via::Tcp`] or
-    /// [`Via::WebSocket`] by the listener; the peer's address. `Local`
+    /// [`Via::WebSocket`] by the listener, [`Via::Tls`] or
+    /// [`Via::WebSocketTls`] where a key was proved; the peer's address. `Local`
     /// is a label for loopback, not proof of a local program (see
     /// `PrincipalKind::Local`).
     pub fn grant(&self, access: Access) -> Grant {
@@ -345,6 +346,8 @@ impl Admission<'_> {
         };
         let via = match self.listener() {
             ListenerKind::Tcp => Via::Tcp,
+            #[cfg(feature = "web")]
+            ListenerKind::WebSocket if self.peer_key.is_some() => Via::WebSocketTls,
             #[cfg(feature = "web")]
             ListenerKind::WebSocket => Via::WebSocket,
             #[cfg(feature = "secure")]

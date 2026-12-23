@@ -207,6 +207,57 @@ fn fixture(cors: Cors) -> Fixture {
     }
 }
 
+#[test]
+fn only_a_unicast_sender_names_its_receiver_in_is04() {
+    let given = "8d1d7b7c-0b3c-4d63-9f2c-6f9d5a0e1b11";
+    let base = "/x-nmos/connection/v1.1/single/senders";
+    for (to, on, named) in [
+        ("239.69.1.1", true, false),
+        ("192.0.2.50", true, true),
+        ("192.0.2.50", false, false),
+    ] {
+        let mut f = fixture(Cors::default());
+        let body = json!({"receiver_id": given, "master_enable": on,
+            "activation": {"mode": "activate_immediate"},
+            "transport_params": [{"destination_ip": to}]})
+        .to_string();
+        let path = format!("{base}/{}/staged", f.sender);
+        let req = Request::new("PATCH", &path)
+            .with_host("192.0.2.10")
+            .with_json(body.as_bytes());
+        let r = f.api.handle(&req, NOW, &mut f.face);
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        let want = named.then(|| given.parse().unwrap());
+        let is04 = |s: &anyway_control_nmos::is04::Sender| s.subscription.receiver_id;
+        let served = f
+            .api
+            .resources()
+            .senders
+            .iter()
+            .find(|s| s.core.id == f.sender);
+        assert_eq!(is04(served.unwrap()), want, "{to} {on}: served");
+        // What is registered again says the same, and /active what was given.
+        for r in f.api.take_changed() {
+            if let Registration::Sender(s) = r {
+                assert_eq!(is04(&s), want, "{to} {on}: registered");
+            }
+        }
+        let active = f.req("GET", &format!("{base}/{}/active", f.sender));
+        let active: Value = serde_json::from_slice(&active.body).unwrap();
+        assert_eq!(active["receiver_id"], given);
+        // Set from elsewhere: the same rule.
+        let params = f.api.sender_active(f.sender).unwrap().params.clone();
+        f.api.set_sender_active(f.sender, params, NOW);
+        let served = f
+            .api
+            .resources()
+            .senders
+            .iter()
+            .find(|s| s.core.id == f.sender);
+        assert_eq!(is04(served.unwrap()), want, "{to} {on}: from elsewhere");
+    }
+}
+
 impl Fixture {
     fn req(&mut self, method: &str, path: &str) -> HttpResponse {
         self.api.handle(
@@ -1162,4 +1213,23 @@ fn a_web_page_cannot_change_anything_without_being_let() {
         (r.status, r.header("Access-Control-Allow-Origin")),
         (200, Some("*"))
     );
+}
+
+#[test]
+fn one_that_is_removed_takes_nothing_from_the_others() {
+    let mut f = fixture(Cors::default());
+    let (s, rid) = (f.sender, f.receiver);
+    let staged = format!("/x-nmos/connection/v1.2/single/receivers/{rid}/staged");
+    let body = json!({"master_enable": true, "activation": {"mode": "activate_immediate"},
+        "transport_params": [{"multicast_ip": "239.69.0.1"}, {"rtp_enabled": false}]});
+    assert_eq!(f.body("PATCH", &staged, body).status, 200);
+    let before = f.api.receiver_active(rid).cloned().unwrap();
+    assert!(before.activation.activation_time.is_some());
+    assert!(f.api.remove_sender(s));
+    assert!(!f.api.remove_sender(s));
+    let gone = format!("/x-nmos/connection/v1.2/single/senders/{s}/active");
+    assert_eq!(f.req("GET", &gone).status, 404);
+    assert_eq!(f.api.receiver_active(rid), Some(&before));
+    assert!(f.api.remove_receiver(rid));
+    assert!(f.api.receiver_active(rid).is_none());
 }

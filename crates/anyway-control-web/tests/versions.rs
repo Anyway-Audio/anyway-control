@@ -27,7 +27,7 @@ fn versions_agree() {
         assert!(line.contains(&pin), "{line} must carry {pin}");
         pins += 1;
     }
-    // anyway-control-client, and as dev-dependencies anyway-control-client and
-    // anyway-control-device.
-    assert_eq!(pins, 3, "every sibling dependency");
+    // anyway-control-client, and as dev-dependencies anyway-control-client,
+    // anyway-control-device and anyway-control-net.
+    assert_eq!(pins, 4, "every sibling dependency");
 }

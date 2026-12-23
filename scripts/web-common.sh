@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Chase Fiore
 #
-# Sourced by scripts/web-size.sh and scripts/web-node-test.sh: builds
-# anyway-control-web's module and runs wasm-bindgen on it.
+# Sourced by scripts/web-size.sh, scripts/web-secure-size.sh and
+# scripts/web-node-test.sh: builds a module and runs wasm-bindgen on it.
 
 if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
@@ -29,7 +29,14 @@ web_skip() {
 # WEB_BINDGEN_VERSION; returns 1, after a SKIP line (web_skip), when the
 # target or the CLI is missing; exits on a build failure.
 web_build() {
-    local target="$1"
+    web_module anyway-control-web anyway_control_web "$1" --features wasm
+}
+
+# web_module <package> <its library's name> <nodejs|web> [cargo's arguments]:
+# web_build's work, for any package that makes a module.
+web_module() {
+    local package="$1" library="$2" target="$3"
+    shift 3
     # Captured first: under pipefail, `grep -q` ending a pipe early can fail it.
     local targets
     targets="$(rustup target list --installed 2>/dev/null || true)"
@@ -60,11 +67,14 @@ web_build() {
         exit 1
     fi
     local dir="${CARGO_TARGET_DIR:-target}"
-    cargo build -q -p anyway-control-web --features wasm --profile wasm-release --target wasm32-unknown-unknown
-    WEB_RUSTC_WASM="$dir/wasm32-unknown-unknown/wasm-release/anyway_control_web.wasm"
-    WEB_PKG="$dir/anyway-control-web-pkg/$target"
+    # `|| exit 1`: `set -e` does not hold in here, for callers write
+    # `web_build ... || exit 0`, and a failed build must not pass, nor the
+    # module of an earlier one be measured.
+    cargo build -q -p "$package" "$@" --profile wasm-release --target wasm32-unknown-unknown || exit 1
+    WEB_RUSTC_WASM="$dir/wasm32-unknown-unknown/wasm-release/$library.wasm"
+    WEB_PKG="$dir/$package-pkg/$target"
     WEB_BINDGEN_VERSION="$have"
     rm -rf "$WEB_PKG"
     "$bindgen" --target "$target" --remove-name-section --remove-producers-section \
-        --out-dir "$WEB_PKG" "$WEB_RUSTC_WASM"
+        --out-dir "$WEB_PKG" "$WEB_RUSTC_WASM" || exit 1
 }

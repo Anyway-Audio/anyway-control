@@ -18,6 +18,7 @@ v1.3. The design is [design/nmos.md](design/nmos.md).
 | `--announce` | advertise by multicast DNS on the interface of `--listen`: `_nmos-register._tcp`, `_nmos-query._tcp` and the legacy `_nmos-registration._tcp` | off |
 | `--priority N` | the `pri` advertised. Nodes pick the lowest number from 0 to 99 and take 100 or more only when set up for development: **give 0 to 99 for a registry that Nodes in use are to find** | 100 (development) |
 | `--expiry SECONDS` | a Node with no heartbeat for this long is removed with everything it registered | 12 |
+| `--system FILE` | serve an IS-09 System API too, from this JSON file (below); with `--announce` it is advertised as `_nmos-system._tcp` | not served |
 | `--licences` | print the licences of what the program holds (AMWA's schemas, Apache-2.0), and stop | |
 
 Ctrl-C or SIGTERM stops it; with `--announce` the multicast DNS goodbye is
@@ -43,13 +44,39 @@ sent first.
   than `max_update_rate_ms`. A subscription that is not `persist` goes when
   its last connection does.
 
+## The System API (IS-09)
+
+A Node asks a System API once, at start, for parameters that hold for the
+whole system. The registry serves one when it is given the file:
+
+```json
+{
+  "id": "3b8be755-08ff-452b-b217-c9151eb21193",
+  "label": "Example plant",
+  "is04": { "heartbeat_interval": 5 },
+  "ptp": { "announce_receipt_timeout": 3, "domain_number": 127 }
+}
+```
+
+- `id` is the system's own UUID. Make one (`uuidgen`) and never change it:
+  a Node that sees another ID takes it that it was moved to another system.
+- `version` may be left out: it is then the time the file was last changed.
+  A restart of the registry is not a new version.
+- `syslog` and `syslogv2` (`hostname`, `port`) are optional.
+- Keep `heartbeat_interval` well under `--expiry`.
+- The file is read at start. Change it, then start the registry again.
+- It is served at `/x-nmos/system/v1.0/global`, read only.
+
 ## Limits, and what it does not do
 
 - State is in memory: a restart empties the registry, and Nodes register
   again when their heartbeat is answered 404.
 - At most 65,536 resources and 64 MiB of them (as JSON text), 256 KiB each
-  (a larger registration is answered 413). In memory a full store took
-  563 MB when measured in review: allow about nine times the text.
+  (a larger registration is answered 413). In memory at most 512 MiB for
+  all and 4 MiB for one, counted as they are held: ordinary resources take
+  5 (a Device) to 13 times their text (a Receiver with Constraint Sets), so
+  above about 8 times this limit comes before the one on the text. 1,500
+  Nodes with 51,000 resources in all took 325 MB when measured in review.
 - At most 256 subscriptions, of 16 query parameters each. An attribute
   path in a query (`a.b.c`, also inside RQL) may be 256 bytes and 16 parts,
   and the value it is compared with 2,048 bytes (400 beyond).
@@ -172,3 +199,11 @@ The tests that did not run:
 
 Not tested here: HTTPS (`ENABLE_HTTPS`), unicast DNS-SD (`DNS_SD_MODE`
 unicast), and the registry with real Nodes of other makers.
+
+**The System API** (`--system`): suite IS-09-01 at the same tool commit, in the
+same kind of namespace, on 2026-12-22. Of 15 entries 5 tests ran, and all 5
+passed: 0 Fail, 0 Warning. The other 10:
+
+- **Test Disabled** (7): the authorization tests. They run once the System
+  API takes IS-10 tokens and the tool is told so (`ENABLE_AUTH`).
+- **Not Applicable** (3): the tool's own set-up and tear-down steps.

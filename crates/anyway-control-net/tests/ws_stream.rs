@@ -13,7 +13,8 @@ use anyway_control_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu};
 use anyway_control_device::{Device, DeviceInfo, Limits};
 use anyway_control_net::device::{DeviceHandle, Server};
 use anyway_control_net::ws::{
-    WsStream, BAD_DATA_CLOSE_CODE, MAX_MESSAGE_BYTES, SUBPROTOCOL, TEXT_CLOSE_CODE,
+    WsStream, BAD_DATA_CLOSE_CODE, IDLE_FRAMES, IDLE_FRAMES_KEPT, MAX_MESSAGE_BYTES, SUBPROTOCOL,
+    TEXT_CLOSE_CODE,
 };
 use futures_util::{SinkExt, StreamExt};
 use std::future::Future;
@@ -254,7 +255,7 @@ async fn writes_are_binary_messages_of_at_most_64_kib() {
 async fn device_server() -> DeviceHandle {
     let mut info = DeviceInfo::default();
     info.name = "Amp 1".into();
-    let (server, handle) = Server::builder(Device::new(info, Limits::default()))
+    let (server, handle) = Server::open_to_everyone(Device::new(info, Limits::default()))
         .streams_only()
         .start()
         .await
@@ -378,4 +379,51 @@ async fn other_ends_close_with_1000() {
         .unwrap();
     assert_eq!(close_code(&mut client).await, Some(1000));
     assert!(next_data(&mut client).await.is_none());
+}
+
+/// Frames that carry nothing cost their receiver work: a new connection has
+/// so many, and earns more as time passes. What waited while the receiver
+/// stood still closes nobody. Messages with bytes in them are not counted.
+#[tokio::test(start_paused = true)]
+async fn frames_with_nothing_in_them_have_a_rate() {
+    let kinds = [
+        Message::Ping(Bytes::from_static(b"p")),
+        Message::Pong(Bytes::new()),
+        Message::Binary(Bytes::new()),
+    ];
+    for kind in &kinds {
+        // Of a new one; and after a while, though that was long.
+        for (pause, many) in [(0, IDLE_FRAMES), (3600, IDLE_FRAMES_KEPT)] {
+            for over in [0, 1] {
+                let (mut ws, mut client) = pair(1 << 20).await;
+                tokio::time::sleep(Duration::from_secs(pause)).await;
+                for _ in 0..many + over {
+                    client.feed(kind.clone()).await.unwrap();
+                }
+                let last = Message::Binary(Bytes::from_static(b"end"));
+                client.feed(last).await.unwrap();
+                client.flush().await.unwrap();
+                let mut got = [0; 3];
+                let read = ws.read(&mut got).await.unwrap();
+                assert_eq!(read, if over == 0 { 3 } else { 0 }, "{kind:?} {many}");
+                if over == 1 {
+                    ws.shutdown().await.unwrap();
+                    assert_eq!(close_code(&mut client).await, Some(1008));
+                }
+            }
+        }
+    }
+    // A client that pings ten times a second does so for as long as it likes.
+    let (mut ws, mut client) = pair(1 << 20).await;
+    for _ in 0..3000 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        client.send(kinds[0].clone()).await.unwrap();
+        client
+            .send(Message::Binary(Bytes::from_static(b"x")))
+            .await
+            .unwrap();
+        assert_eq!(ws.read_u8().await.unwrap(), b'x');
+        ws.flush().await.unwrap();
+        while client.next().await.is_some_and(|m| !m.unwrap().is_pong()) {}
+    }
 }

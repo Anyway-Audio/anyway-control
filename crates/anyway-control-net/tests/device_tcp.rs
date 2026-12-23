@@ -13,8 +13,8 @@ use anyway_control_device::model::{
 use anyway_control_device::ocp1::{
     decode_pdu, encode_pdu, Command, Framer, KeepAlive, Params, Pdu,
 };
-use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_net::device::{serve_tcp, DeviceHandle, Server};
+use anyway_control_device::{Authorizer, AuthzRequest, Decision, Device, DeviceInfo, Limits};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -42,7 +42,11 @@ fn device(limits: Limits) -> Device {
 /// Starts a server on an ephemeral port of 127.0.0.1, running in its own
 /// task.
 async fn start(limits: Limits) -> (SocketAddr, DeviceHandle) {
-    let (server, handle) = serve_tcp(device(limits), "127.0.0.1:0").await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device(limits))
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     tokio::spawn(server.run());
     (addr, handle)
@@ -519,7 +523,7 @@ async fn r26_a_small_device_may_keep_no_last_bytes() {
     let mut limits = Limits::default();
     limits.max_sessions = 1;
     limits.min_idle_evict_ms = 0;
-    let (server, _handle) = Server::builder(device(limits))
+    let (server, _handle) = Server::open_to_everyone(device(limits))
         .tcp("127.0.0.1:0".parse().unwrap())
         .closing_limits(2, 0)
         .start()
@@ -532,4 +536,264 @@ async fn r26_a_small_device_may_keep_no_last_bytes() {
     let mut b = Client::connect(addr).await;
     let _: (u16,) = b.call(1, m(3, 1), &()).await.unwrap();
     assert!(a.next_pdu().await.is_none(), "last bytes were sent");
+}
+
+/// An authorizer that takes its time on one method: a turn of the server
+/// that takes long (a flood answered, a busy machine), without the flood.
+struct Slow {
+    inner: Box<dyn Authorizer>,
+    method: MethodId,
+    took: Duration,
+}
+
+impl Authorizer for Slow {
+    fn decide(&self, req: &AuthzRequest<'_>) -> Decision {
+        if req.method == self.method {
+            std::thread::sleep(self.took);
+        }
+        self.inner.decide(req)
+    }
+}
+
+/// The silence of a session is judged by the time its bytes were read, not
+/// by a clock that moved on while the turn went on. A controller G whose
+/// keep-alive was read in a turn must not be closed for silence because
+/// another connection's command, read later in the same turn, took the
+/// server 3.5 s to answer: the clock of the turn's end is not the time G was
+/// read. (A flood of commands does the same on a busy server.) The turn is
+/// made to hold both: the thread is held for a while with both G's keep-alive
+/// and the slow command waiting, and the server's own timer due.
+#[tokio::test]
+async fn a_long_turn_does_not_close_the_controller_it_has_just_read() {
+    let (server, _handle) = {
+        let mut d = device(Limits::default());
+        d.wrap_authorizer(|inner| {
+            Box::new(Slow {
+                inner,
+                method: m(3, 4),
+                took: Duration::from_millis(3500),
+            })
+        });
+        Server::open_to_everyone(d)
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap()
+    };
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+
+    // G first, so that it comes first in the server's turn. It keeps the
+    // heartbeat it promised from a thread of its own (a keep-alive every
+    // 250 ms), as a real controller does while it waits.
+    let g_std = std::net::TcpStream::connect(addr).unwrap();
+    g_std.set_nonblocking(true).unwrap();
+    let beat_socket = g_std.try_clone().unwrap();
+    let mut g = Client {
+        stream: TcpStream::from_std(g_std).unwrap(),
+        framer: Framer::default(),
+        next_handle: 1,
+    };
+    g.send(&keep_alive(KeepAlive::Seconds(1))).await;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let beat = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut socket = beat_socket;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(250));
+                let _ = std::io::Write::write_all(&mut socket, &keep_alive(KeepAlive::Seconds(1)));
+            }
+        })
+    };
+    let mut slow = Client::connect(addr).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Both write, and the thread is held past the server's keep-alive
+    // timer (1 s): when it runs again, G's keep-alive, the slow command and
+    // the elapsed timer are all ready in one turn.
+    let command = command_pdu(1..2, 1, m(3, 4), &());
+    assert_eq!(slow.stream.try_write(&command).unwrap(), command.len());
+    std::thread::sleep(Duration::from_millis(1300));
+
+    // The slow command is answered, 3.5 s into the turn.
+    let started = Instant::now();
+    let pdu = slow.next_pdu().await.expect("the slow command is answered");
+    assert!(matches!(decode_pdu(&pdu).unwrap().pdu, Pdu::Responses(_)));
+    assert!(started.elapsed() >= Duration::from_millis(2000));
+    // G was read in that turn, in time: still its session.
+    let (id,): (OcaClassIdentification,) = g.call(100, m(1, 1), &()).await.unwrap();
+    assert_eq!(id.class_id, OcaClassID(vec![1, 1, 3]));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    beat.join().unwrap();
+}
+
+/// The other half: a session that is really silent is still closed after a
+/// long turn, one turn later at most. Its keep-alive was the last it sent,
+/// the same 3.5 s turn goes by, and the device closes it on the turn that
+/// follows (the one that reads first, then judges), not never.
+#[tokio::test]
+async fn a_really_silent_controller_is_closed_one_turn_after_a_long_one() {
+    let (server, _handle) = {
+        let mut d = device(Limits::default());
+        d.wrap_authorizer(|inner| {
+            Box::new(Slow {
+                inner,
+                method: m(3, 4),
+                took: Duration::from_millis(3500),
+            })
+        });
+        Server::open_to_everyone(d)
+            .tcp("127.0.0.1:0".parse().unwrap())
+            .start()
+            .await
+            .unwrap()
+    };
+    let addr = server.local_addr();
+    tokio::spawn(server.run());
+
+    let mut silent = Client::connect(addr).await;
+    silent.send(&keep_alive(KeepAlive::Seconds(1))).await;
+    let mut slow = Client::connect(addr).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let command = command_pdu(1..2, 1, m(3, 4), &());
+    slow.send(&command).await;
+
+    // The slow command is answered after its 3.5 s turn.
+    let pdu = slow.next_pdu().await.expect("the slow command is answered");
+    assert!(matches!(decode_pdu(&pdu).unwrap().pdu, Pdu::Responses(_)));
+
+    // Silent for over three intervals by then: closed within the next turns
+    // (its time is up at 3 s; a turn or two later at most, well inside 3 s).
+    let started = Instant::now();
+    timeout(Duration::from_secs(3), silent.closed())
+        .await
+        .expect("the silent controller was not closed one turn after the long one");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+/// Long turns again and again (a command that takes `took` ms every 4 s, on
+/// a connection that comes before G in the server's list or after it), a
+/// controller G that keeps its 1 s heartbeat from a thread of its own, and
+/// one that promised a keep-alive and never sent another. Silence is judged
+/// by a read of the session's own connection that found nothing: G is kept
+/// whichever side of the slow connection it is on, and the silent one is
+/// closed within a read or two of its deadline, though no turn is short.
+/// Returns whether G was kept and when the silent one went.
+fn long_turns_all_the_time(workers: usize, g_first: bool, took: u64) -> (bool, Option<Duration>) {
+    use std::io::{Read, Write};
+    let rt = if workers == 0 {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        let mut b = tokio::runtime::Builder::new_multi_thread();
+        b.worker_threads(workers);
+        b
+    }
+    .enable_all()
+    .build()
+    .unwrap();
+    let out = rt.block_on(async move {
+        let (tell, told) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut d = device(Limits::default());
+            d.wrap_authorizer(move |inner| {
+                Box::new(Slow {
+                    inner,
+                    method: m(3, 4),
+                    took: Duration::from_millis(took),
+                })
+            });
+            let (server, handle) = Server::open_to_everyone(d)
+                .tcp("127.0.0.1:0".parse().unwrap())
+                .start()
+                .await
+                .unwrap();
+            let _ = tell.send((server.local_addr(), handle));
+            let _ = server.run().await;
+        });
+        let (addr, _handle) = told.await.ok().unwrap();
+        tokio::task::spawn_blocking(move || {
+            let connect = || {
+                let s = std::net::TcpStream::connect(addr).unwrap();
+                s.set_nodelay(true).unwrap();
+                s
+            };
+            let (g, slow);
+            if g_first {
+                g = connect();
+                std::thread::sleep(Duration::from_millis(50));
+                slow = connect();
+            } else {
+                slow = connect();
+                std::thread::sleep(Duration::from_millis(50));
+                g = connect();
+            }
+            let mut mute = connect();
+            mute.write_all(&keep_alive(KeepAlive::Seconds(1))).unwrap();
+            let begun = std::time::Instant::now();
+            let went = std::thread::spawn(move || {
+                let mut b = [0; 512];
+                while let Ok(1..) = mute.read(&mut b) {}
+                begun.elapsed()
+            });
+            let mut g_reads = g.try_clone().unwrap();
+            let gone = std::thread::spawn(move || {
+                let mut b = [0; 512];
+                while let Ok(1..) = g_reads.read(&mut b) {}
+                begun.elapsed()
+            });
+            let mut slow_reads = slow.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let mut b = [0; 512];
+                while let Ok(1..) = slow_reads.read(&mut b) {}
+            });
+            let (mut g, mut slow) = (g, slow);
+            while begun.elapsed() < Duration::from_secs(14) {
+                if g.write_all(&keep_alive(KeepAlive::Seconds(1))).is_err() {
+                    break;
+                }
+                let t = begun.elapsed().as_millis() / 250;
+                if t.is_multiple_of(16) {
+                    let _ = slow.write_all(&command_pdu(1..2, 1, m(3, 4), &()));
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let kept = !gone.is_finished();
+            (kept, went.is_finished().then(|| went.join().unwrap()))
+        })
+        .await
+        .unwrap()
+    });
+    rt.shutdown_timeout(Duration::from_millis(100));
+    out
+}
+
+#[test]
+fn long_turns_all_the_time_keep_the_heard_and_close_the_silent() {
+    std::thread::scope(|s| {
+        let runs: Vec<_> = [0, 2]
+            .into_iter()
+            .flat_map(|workers| [true, false].map(|g_first| (workers, g_first)))
+            .flat_map(|c| [c, c])
+            .map(|(workers, g_first)| {
+                (
+                    workers,
+                    g_first,
+                    s.spawn(move || long_turns_all_the_time(workers, g_first, 3500)),
+                )
+            })
+            .collect();
+        for (workers, g_first, run) in runs {
+            let (kept, went) = run.join().unwrap();
+            assert!(kept, "G closed (workers {workers}, G first {g_first})");
+            // Due at 3 s; read again within two long turns after that.
+            let went = went.unwrap_or_else(|| {
+                panic!("the silent one was not closed (workers {workers}, G first {g_first})")
+            });
+            assert!(
+                went < Duration::from_secs(3 + 2 * 4),
+                "the silent one went after {went:?} (workers {workers}, G first {g_first})"
+            );
+        }
+    });
 }

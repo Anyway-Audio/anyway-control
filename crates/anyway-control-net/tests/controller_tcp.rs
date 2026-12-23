@@ -19,7 +19,7 @@ use anyway_control_device::{Device, DeviceInfo, Handle, SessionId};
 use anyway_control_net::controller::{
     connect_tcp, Client, Lagged, Subscription, TypedSubscription, SUBSCRIPTION_BUFFER,
 };
-use anyway_control_net::device::{serve_tcp, DeviceHandle, Server};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -52,7 +52,11 @@ async fn amp() -> (Server, DeviceHandle, Handle<Gain>) {
     let gain = device
         .add(device.root(), "Gain", Gain::new("Gain", -80.0..=12.0, 0.0))
         .unwrap();
-    let (server, handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device)
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     (server, handle, gain)
 }
 
@@ -219,7 +223,11 @@ async fn counter_device() -> (SocketAddr, DeviceHandle, Handle<Echo>) {
             Echo::new(&anyway_control_client::model::OCA_COUNTER_NOTIFIER, 1),
         )
         .unwrap();
-    let (server, handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
+    let (server, handle) = Server::open_to_everyone(device)
+        .tcp("127.0.0.1:0".parse().unwrap())
+        .start()
+        .await
+        .unwrap();
     let addr = server.local_addr();
     tokio::spawn(server.run());
     (addr, handle, notifier)

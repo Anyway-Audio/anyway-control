@@ -9,7 +9,7 @@ mod support;
 
 use anyway_control_device::controls::{Gain, LevelSensor, Mute};
 use anyway_control_device::{Block, Device, DeviceInfo, Handle, Limits};
-use anyway_control_net::device::{serve_tcp, DeviceHandle};
+use anyway_control_net::device::{DeviceHandle, Server};
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpListener};
 use std::process::{Child, Output, Stdio};
@@ -51,7 +51,11 @@ fn amp(meter: bool) -> (SocketAddr, DeviceHandle, Vec<Handle<Gain>>) {
                         .unwrap(),
                 );
             }
-            let (server, handle) = serve_tcp(device, "127.0.0.1:0").await.unwrap();
+            let (server, handle) = Server::open_to_everyone(device)
+                .tcp("127.0.0.1:0".parse().unwrap())
+                .start()
+                .await
+                .unwrap();
             tx.send((server.local_addr(), handle.clone(), gains))
                 .unwrap();
             if meter {

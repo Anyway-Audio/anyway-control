@@ -108,7 +108,9 @@ impl<'a> Context<'a> {
     /// Raises `OcaRoot.PropertyChanged` (event 1.1) from this object: property
     /// `id` has the current value `value` (change type `CurrentChanged`).
     ///
-    /// When no subscription matches the change, nothing is encoded or kept.
+    /// When no subscription matches the change, nothing is encoded or kept;
+    /// but for a property of which a lock withheld an earlier change, which
+    /// this one replaces.
     pub fn property_changed<T: Encode>(&mut self, id: PropertyId, value: &T) {
         if let Some(s) = self.subscriptions.as_deref() {
             if !s.wants_change(self.this, id) {
@@ -116,6 +118,11 @@ impl<'a> Context<'a> {
             }
         }
         let data = property_changed_data(id, value);
+        if data.is_err() {
+            if let Some(s) = self.subscriptions.as_deref_mut() {
+                s.change_lost(self.this, id);
+            }
+        }
         self.raise(oca_root::EVENT_PROPERTY_CHANGED, data);
     }
 
@@ -123,6 +130,17 @@ impl<'a> Context<'a> {
     pub fn event<T: Encode>(&mut self, id: EventId, data: &T) {
         let data = to_bytes(data);
         self.raise(id, data);
+    }
+
+    /// Whether event `id` of this object, raised now, would be sent to
+    /// anybody: a session is subscribed to it, and no controller has turned
+    /// the device's notifications off. An object that raises an event many
+    /// times a second need not make its data otherwise. (For
+    /// `PropertyChanged`, [`Context::property_changed`] looks by itself.)
+    pub fn subscribed(&self, id: EventId) -> bool {
+        self.subscriptions
+            .as_deref()
+            .is_none_or(|s| s.would_tell(self.this, id))
     }
 
     /// Events dropped so far through this context because their data could

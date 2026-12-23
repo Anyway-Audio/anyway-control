@@ -297,6 +297,7 @@ impl Mirror {
             self.members_failed.remove(&x);
             self.request_unsubscribe(x);
             self.lapse_over(x);
+            self.lock_forget(x);
             self.jobs.claims.remove(&x);
             self.jobs.awaiting.remove(&x);
             self.jobs.retried.remove(&(Retry::Members, x));
@@ -465,6 +466,7 @@ impl Mirror {
             properties_bytes(properties.len()) + properties.iter().map(|p| p.bytes).sum::<usize>();
         let block = o.members.is_some();
         self.total_bytes -= freed;
+        self.lock_forget(ono);
         if !block {
             self.lapse_over(ono);
             self.request_unsubscribe(ono);

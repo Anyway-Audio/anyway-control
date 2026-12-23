@@ -18,6 +18,9 @@ use anyway_control_face::adaptation::{self, Adaptation};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../fuzz_targets/key.rs"]
+mod key;
+
 fn pdu(p: &Pdu<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     encode_pdu(p, &mut out).expect("the PDU is written");
@@ -69,6 +72,31 @@ impl Out {
         fs::create_dir_all(&dir).expect("the corpus directory");
         fs::write(dir.join(name), bytes).expect("the seed is written");
     }
+}
+
+/// The first message of a controller, as the secure transport sends it.
+fn client_hello() -> Vec<u8> {
+    use anyway_control_net::secure::controller::prove_over;
+    use tokio::io::AsyncReadExt;
+    let key = key::made_up();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let (ours, mut theirs) = tokio::io::duplex(1 << 16);
+        let first = async {
+            let mut head = [0; 5];
+            theirs.read_exact(&mut head).await.expect("a record");
+            let mut rest = vec![0; usize::from(u16::from_be_bytes([head[3], head[4]]))];
+            theirs.read_exact(&mut rest).await.expect("all of it");
+            [&head[..], &rest].concat()
+        };
+        tokio::select! {
+            hello = first => hello,
+            _ = prove_over(ours, &key) => panic!("nobody answers"),
+        }
+    })
 }
 
 fn main() {
@@ -242,6 +270,28 @@ fn main() {
     session.extend_from_slice(&frame(9, b"ping"));
     session.extend_from_slice(&frame(8, &[0x03, 0xe8]));
     out.put("web_connection", "session", &session);
+
+    // The secure transport in a WebSocket: a real first message, whole and
+    // in part, framed by the target or here. (Its random numbers make these
+    // differ from run to run.)
+    let hello = client_hello();
+    let start = |frames: u8, bytes: &[u8]| [&[255, frames][..], bytes].concat();
+    out.put("secure_web", "hello", &start(2, &hello));
+    out.put("secure_web", "hello_cut", &[&[0, 2][..], &hello].concat());
+    out.put(
+        "secure_web",
+        "hello_part",
+        &start(2, &hello[..hello.len() / 2]),
+    );
+    out.put("secure_web", "hello_twice", &start(2, &hello.repeat(2)));
+    out.put("secure_web", "hello_body", &start(1, &hello[5..]));
+    let mut frames = frame(9, b"ping");
+    for part in hello.chunks(100) {
+        frames.extend(frame(2, part));
+    }
+    frames.extend(frame(8, &[0x03, 0xe8]));
+    out.put("secure_web", "frames", &start(0, &frames));
+    out.put("secure_web", "plain", &start(2, &pdus[0].1));
 
     // --- Stored data ------------------------------------------------------
     let sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=Desk\r\nc=IN IP4 239.69.1.1/32\r\n\

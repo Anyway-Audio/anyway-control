@@ -1,0 +1,7 @@
+{"activation":{"mode":"activate_immediate"},"action":{"x":{"0":{"input":"a","channel_index":3},"1":{"input":null,"channel_index":null}}}}
+{"activation":{"mode":"activate_scheduled_relative","requested_time":"2:0"},"action":{"y":{"0":{"input":"b","channel_index":1},"1":{"input":"b","channel_index":2}}}}
+{"activation":{"mode":"activate_scheduled_absolute","requested_time":"1005:0"},"action":{"x":{"0":{"input":"c","channel_index":2},"1":{"input":"c","channel_index":3},"2":{"input":"c","channel_index":0},"3":{"input":"c","channel_index":1}}}}
+{"activation":{"mode":"activate_immediate"},"action":{"z":{"0":{"input":"a","channel_index":1}},"y":{"3":{"input":"d","channel_index":3},"2":{"input":"d","channel_index":2}}}}
+!v1.0/map/active/x
+!v1.0/map/activations/
+!v1.0/inputs/a/caps

@@ -171,6 +171,65 @@ fn registers_in_order_then_heartbeats() {
 }
 
 #[test]
+fn a_registry_that_forgets_the_node_in_a_long_interval_is_not_left_that_long_again() {
+    let (mut r, _) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    r.set_heartbeat_interval(secs(1000));
+    drive(&mut r, secs(0), |c| {
+        assert_eq!(c.timeout, DEFAULT_HEARTBEAT, "no call is waited for longer");
+        ok(c)
+    });
+    assert_eq!(r.wake_at(), Some(secs(1000)), "as the system says");
+    let mut forgot = true;
+    drive(&mut r, secs(1000), |c| {
+        if what(c) == "HB" && std::mem::take(&mut forgot) {
+            Answer::Status(404)
+        } else {
+            ok(c)
+        }
+    });
+    assert!(r.is_registered());
+    assert_eq!(r.heartbeat_interval(), DEFAULT_HEARTBEAT);
+    assert_eq!(r.wake_at(), Some(secs(1005)));
+    // The same again from the same system changes nothing; another does.
+    r.set_heartbeat_interval(secs(1000));
+    assert_eq!(r.heartbeat_interval(), DEFAULT_HEARTBEAT);
+    r.set_heartbeat_interval(secs(10));
+    assert_eq!(r.heartbeat_interval(), secs(10));
+    // One under 5 s is not made longer by a 404.
+    r.set_heartbeat_interval(secs(2));
+    drive(&mut r, secs(1005), ok);
+    let mut forgot = true;
+    drive(&mut r, secs(1007), |c| {
+        if what(c) == "HB" && std::mem::take(&mut forgot) {
+            Answer::Status(404)
+        } else {
+            ok(c)
+        }
+    });
+    assert_eq!(r.heartbeat_interval(), secs(2));
+}
+
+#[test]
+fn another_registry_that_does_not_know_the_node_says_nothing_of_the_interval() {
+    let (mut r, _) = registrar();
+    r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+    r.set_heartbeat_interval(secs(60));
+    drive(&mut r, secs(0), ok);
+    let mut asked = Vec::new();
+    drive(&mut r, secs(60), |c| {
+        asked.push(format!("{} {}", c.registry, what(c) == "HB"));
+        match (c.registry.as_str(), what(c) == "HB") {
+            ("a", _) => Answer::Failed,
+            (_, true) => Answer::Status(404),
+            _ => ok(c),
+        }
+    });
+    assert_eq!(asked[..2], ["a true", "b true"]);
+    assert_eq!(r.heartbeat_interval(), secs(60));
+}
+
+#[test]
 fn a_200_on_first_registration_deletes_and_registers_again() {
     let (mut r, all) = registrar();
     r.set_registries(vec![reg("a", 10)]);
@@ -329,6 +388,442 @@ fn a_failing_registry_hands_over_to_the_next_with_a_heartbeat_first() {
         want.extend(posts_in_order(&all, "b"));
         assert_eq!(calls, want, "{failure:?}");
     }
+}
+
+/// A registry that holds the engine's Node at v1.2, as a version before this
+/// one registered it, until it is deleted there.
+struct HeldAtV12 {
+    held: bool,
+    calls: Vec<String>,
+}
+
+impl HeldAtV12 {
+    fn answer(&mut self, c: &Call) -> (Answer, Option<String>) {
+        self.calls.push(format!("{} {}", c.method, c.path));
+        let old = |node: &str| format!("/x-nmos/registration/v1.2/resource/nodes/{node}");
+        let node = engine().node.core.id.to_string();
+        if c.method == "DELETE" && c.path == old(&node) {
+            self.held = false;
+            return (Answer::Status(204), None);
+        }
+        if self.held {
+            return (Answer::Status(409), Some(old(&node)));
+        }
+        (ok(c), None)
+    }
+}
+
+/// Makes every call due at `now`, each answered with its `Location`.
+fn drive_with(
+    r: &mut Registrar,
+    now: Duration,
+    mut answer: impl FnMut(&Call) -> (Answer, Option<String>),
+) -> usize {
+    let mut n = 0;
+    while let Some(c) = r.poll(now) {
+        let (a, location) = answer(&c);
+        r.answer_at(now, a, location.as_deref());
+        n += 1;
+        assert!(n < 100, "calls without end");
+    }
+    n
+}
+
+#[test]
+fn a_409_is_unregistered_where_it_is_held_then_registered_again() {
+    let (mut r, all) = registrar();
+    let node = all[0].core().id;
+    r.set_registries(vec![reg("a", 10)]);
+    let mut registry = HeldAtV12 {
+        held: true,
+        calls: Vec::new(),
+    };
+    drive_with(&mut r, secs(0), |c| registry.answer(c));
+    assert_eq!(
+        registry.calls[..3],
+        [
+            "POST /x-nmos/registration/v1.3/resource".to_string(),
+            format!("DELETE /x-nmos/registration/v1.2/resource/nodes/{node}"),
+            "POST /x-nmos/registration/v1.3/resource".to_string(),
+        ]
+    );
+    assert_eq!(registry.calls.len(), 2 + all.len(), "everything, once");
+    assert!(r.is_registered());
+    assert_eq!(
+        r.take_events(),
+        [
+            Event::StaleRecord("a".into()),
+            Event::Registered("a".into())
+        ]
+    );
+    // The same on a later heartbeat: all of it is registered again.
+    drive_with(&mut r, secs(5), |c| registry.answer(c));
+    registry.held = true;
+    registry.calls.clear();
+    drive_with(&mut r, secs(10), |c| registry.answer(c));
+    assert!(registry.calls[0].contains("/health/nodes/"));
+    assert!(registry.calls[1].starts_with("DELETE /x-nmos/registration/v1.2/"));
+    assert_eq!(registry.calls.len(), 2 + all.len());
+    assert!(r.is_registered());
+}
+
+#[test]
+fn a_child_held_at_another_version_is_unregistered_there_and_registered_again() {
+    let (mut r, all) = registrar();
+    let device = all[1].core().id;
+    let old = format!("/x-nmos/registration/v1.1/resource/devices/{device}");
+    r.set_registries(vec![reg("a", 10)]);
+    let (mut held, mut calls) = (true, Vec::new());
+    drive_with(&mut r, secs(0), |c| {
+        calls.push(format!("{} {}", c.method, c.path));
+        if c.path == old {
+            held = false;
+            return (Answer::Status(204), None);
+        }
+        let it = c.method == "POST" && what(c).starts_with("POST device");
+        if held && it {
+            return (Answer::Status(409), Some(old.clone()));
+        }
+        (ok(c), None)
+    });
+    assert_eq!(calls.iter().filter(|c| c.starts_with("DELETE")).count(), 1);
+    assert_eq!(calls.len(), 2 + all.len());
+    assert!(r.is_registered());
+}
+
+#[test]
+fn a_resource_changed_at_a_registry_that_restarted_empty_is_registered_again() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    // The registry starts again with nothing. A Sender changes before the
+    // next heartbeat: refused, as the registry has no parent for it.
+    let mut held: Vec<String> = Vec::new();
+    let mut registry = |c: &Call| {
+        if c.path.contains("/health/") {
+            let known = held.iter().any(|h| h == "node");
+            return Answer::Status(if known { 200 } else { 404 });
+        }
+        let kind = what(c).split(' ').nth(1).unwrap().to_string();
+        let parent = match kind.as_str() {
+            "node" => None,
+            "device" => Some("node"),
+            _ => Some("device"),
+        };
+        if parent.is_some_and(|p| !held.iter().any(|h| h == p)) {
+            return Answer::Status(400);
+        }
+        held.push(kind);
+        Answer::Status(201)
+    };
+    let sender = sorted(&all)[6].clone();
+    assert_eq!(sender.plural(), "senders");
+    r.set(sender.clone());
+    let calls = drive(&mut r, secs(1), &mut registry);
+    assert_eq!(calls, [format!("POST sender {}@a", sender.core().id)]);
+    // The heartbeat finds the Node gone: each resource, that one too.
+    let calls = drive(&mut r, secs(5), &mut registry);
+    let mut want = vec!["HB@a".to_string()];
+    want.extend(posts_in_order(&all, "a"));
+    assert_eq!(calls, want);
+    // One that is truly bad is refused once more, and then let be.
+    r.set(sender.clone());
+    let bad = |c: &Call| match what(c).starts_with("POST sender") {
+        true => Answer::Status(400),
+        false => ok(c),
+    };
+    assert_eq!(drive(&mut r, secs(6), bad).len(), 1);
+    assert_eq!(drive(&mut r, secs(10), bad), ["HB@a"]);
+}
+
+/// A registry that takes a resource only when it holds its parent, and none of
+/// `bad` (as `what` writes them).
+struct Strict {
+    held: Vec<String>,
+    bad: Vec<String>,
+}
+
+impl Strict {
+    fn answer(&mut self, c: &Call) -> Answer {
+        let w = what(c);
+        if w == "HB" {
+            return Answer::Status(200);
+        }
+        let kind = w.split(' ').nth(1).unwrap();
+        let parent = match kind {
+            "node" => None,
+            "device" => Some("node"),
+            _ => Some("device"),
+        };
+        let there = |p: &str| self.held.iter().any(|h| h == p);
+        if self.bad.contains(&w) || parent.is_some_and(|p| !there(p)) {
+            return Answer::Status(400);
+        }
+        self.held.push(kind.to_string());
+        Answer::Status(201)
+    }
+}
+
+#[test]
+fn what_was_refused_for_want_of_its_parent_is_sent_once_the_parent_is_taken() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let name = |x: &Registration| format!("POST {} {}", type_of(x), x.core().id);
+    let (device, sender) = (sorted(&all)[1].clone(), sorted(&all)[6].clone());
+    assert_eq!((device.plural(), sender.plural()), ("devices", "senders"));
+    let mut registry = Strict {
+        held: Vec::new(),
+        // The Device; and one Sender on its own account.
+        bad: vec![name(&device), name(&sender)],
+    };
+    // All are tried, once, and refused but for the Node.
+    let calls = drive(&mut r, secs(0), |c| registry.answer(c));
+    assert_eq!(calls, posts_in_order(&all, "a"));
+    assert_eq!(registry.held, ["node"]);
+    for n in 1..4 {
+        let calls = drive(&mut r, secs(5 * n), |c| registry.answer(c));
+        assert_eq!(calls, ["HB@a"], "not again as they are");
+    }
+    // The Device has changed and is taken: what is below it follows, in order.
+    registry.bad.remove(0);
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(16), |c| registry.answer(c));
+    assert_eq!(calls, posts_in_order(&all, "a")[1..]);
+    assert_eq!(registry.held.len(), all.len() - 1);
+    // The Sender was refused with its parent there: on its own account, so not
+    // sent again, also when the Device changes once more.
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(17), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&device))]);
+    registry.bad.clear();
+    r.set(sender.clone());
+    let calls = drive(&mut r, secs(18), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&sender))]);
+    assert_eq!(registry.held.len(), all.len() + 1);
+}
+
+#[test]
+fn what_is_changed_or_removed_while_its_parent_is_refused_is_sent_as_it_is_then() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    let s = sorted(&all);
+    let (device, gone, changed) = (s[1].clone(), s[7].clone(), s[8].clone());
+    let name = |x: &Registration| format!("POST {} {}", type_of(x), x.core().id);
+    let mut registry = Strict {
+        held: Vec::new(),
+        bad: vec![name(&device)],
+    };
+    drive(&mut r, secs(0), |c| registry.answer(c));
+    // One goes; one changes, and is refused again.
+    r.remove(gone.core().id);
+    r.set(changed.clone());
+    let calls = drive(&mut r, secs(1), |c| registry.answer(c));
+    assert_eq!(calls, [format!("{}@a", name(&changed))]);
+    registry.bad.clear();
+    r.set(device.clone());
+    let calls = drive(&mut r, secs(2), |c| registry.answer(c));
+    let mut want = posts_in_order(&all, "a")[1..].to_vec();
+    want.retain(|c| !c.contains(&gone.core().id.to_string()));
+    assert_eq!(calls, want, "each once");
+}
+
+#[test]
+fn a_call_out_when_its_registry_goes_is_made_again_at_the_next() {
+    // Whichever call is out, and whether or not the next still holds the Node.
+    for nth in 1..=10 {
+        for knows in [true, false] {
+            let (mut r, all) = registrar();
+            r.set_registries(vec![reg("a", 10)]);
+            let mut at_b: Vec<String> = Vec::new();
+            let mut taken: Vec<String> = Vec::new();
+            for n in 1..=nth {
+                let c = r.poll(secs(0)).unwrap();
+                if n == nth {
+                    r.set_registries(vec![reg("b", 10)]);
+                } else {
+                    taken.push(what(&c));
+                }
+                r.answer(secs(0), ok(&c));
+            }
+            for t in 1..20 {
+                let calls = drive(&mut r, secs(t), |c| match what(c).as_str() {
+                    // A cluster holds what the first one took.
+                    "HB" if !knows && !at_b.iter().any(|x| x.starts_with("POST node")) => {
+                        Answer::Status(404)
+                    }
+                    w => {
+                        at_b.push(w.to_string());
+                        ok(c)
+                    }
+                });
+                assert!(calls.len() <= 12, "{calls:?}");
+            }
+            if knows {
+                at_b.extend(taken);
+            }
+            for x in &all {
+                let posts = at_b.iter().filter(|p| p.contains(&x.core().id.to_string()));
+                assert_eq!(
+                    posts.count(),
+                    1,
+                    "call {nth}, knows {knows}: {}",
+                    type_of(x)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_registry_that_goes_on_refusing_is_asked_ever_less_often() {
+    type Refuse = fn(&Call) -> (Answer, Option<String>);
+    let place = |c: &Call| {
+        // Wherever it says, and however often it is deleted there.
+        let node = engine().node.core.id;
+        let at = format!("http://192.0.2.9/x-nmos/registration/v1.2/resource/nodes/{node}");
+        let gone = c.method == "DELETE";
+        (Answer::Status(if gone { 204 } else { 409 }), Some(at))
+    };
+    let refusals: [(&str, Refuse); 7] = [
+        ("409, with a place", place),
+        ("409, without one", |_| (Answer::Status(409), None)),
+        ("409, at our own version", |_| {
+            let at = "/x-nmos/registration/v1.3/resource/nodes/x";
+            (Answer::Status(409), Some(at.into()))
+        }),
+        ("409, and its DELETE too", |_| {
+            let at = "/x-nmos/registration/v1.2/resource/nodes/x";
+            (Answer::Status(409), Some(at.into()))
+        }),
+        ("503", |_| (Answer::Status(503), None)),
+        // It takes everything, and then no heartbeat.
+        ("409 for each heartbeat", |c| {
+            let at = "/x-nmos/registration/v1.2/resource/nodes/x";
+            match what(c) == "HB" {
+                true => (Answer::Status(409), Some(at.into())),
+                false => (ok(c), None),
+            }
+        }),
+        // The Node is taken each time, what comes after it never.
+        ("503 for a Device", |c| match what(c).as_str() {
+            w if w.starts_with("POST device") => (Answer::Status(503), None),
+            _ => (ok(c), None),
+        }),
+    ];
+    for (name, refuse) in refusals {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10)]);
+        let (mut calls, mut early, mut waits) = (0, 0, Vec::new());
+        let mut now = secs(0);
+        while now < secs(3_600) {
+            let made = drive_with(&mut r, now, refuse);
+            calls += made;
+            early += if now <= secs(11) { made } else { 0 };
+            let next = r.wake_at().expect(name);
+            assert!(next > now, "{name}: at once again");
+            waits.push(next - now);
+            now = next;
+        }
+        // Where it takes everything, that alone is ten calls.
+        let most = if name.contains("heartbeat") { 40 } else { 16 };
+        assert!(early <= most, "{name}: {early} calls in 11 s");
+        // Rounds of 1, 2, 4 ... 64 s, each by its jitter down to half; and
+        // where it registers, the 5 s to a heartbeat within each.
+        println!("{name}: {calls} calls, {} rounds in an hour", waits.len());
+        assert!(waits.len() <= 260, "{name}: {} rounds", waits.len());
+        assert!(calls <= 1_200, "{name}: {calls} calls in an hour");
+        assert!(waits.iter().all(|w| *w <= BACKOFF_MAX), "{name}");
+        let last = waits.iter().rev().take(4).max().unwrap();
+        assert!(*last >= BACKOFF_MAX / 2, "{name}: {last:?} at the end");
+        // Once it has taken all and a heartbeat, the next trouble starts
+        // from the shortest wait.
+        for later in [0, 5] {
+            drive_with(&mut r, now + secs(later), |c| (ok(c), None));
+        }
+        assert!(r.is_registered(), "{name}");
+        r.take_events();
+        drive_with(&mut r, now + secs(10), |_| (Answer::Status(503), None));
+        let events = r.take_events();
+        let first = events
+            .iter()
+            .any(|e| matches!(e, Event::AllFailed(w) if *w <= BACKOFF_FIRST));
+        assert!(first, "{name}: {events:?}");
+    }
+}
+
+#[test]
+fn what_a_409_says_deletes_nothing_but_the_nodes_own() {
+    let (_, all) = registrar();
+    let node = all[0].core().id;
+    for (location, deleted) in [
+        (
+            format!("/x-nmos/registration/v1.2/resource/nodes/{node}"),
+            true,
+        ),
+        (
+            format!("/x-nmos/registration/v1.0/health/nodes/{node}"),
+            true,
+        ),
+        // Another place, another resource: the version alone is taken.
+        (
+            "http://192.0.2.66:81/x-nmos/registration/v1.2/resource/nodes/other".into(),
+            true,
+        ),
+        ("/x-nmos/registration/v1.3/resource/nodes/x".into(), false),
+        ("/x-nmos/registration/v1.2/../../../admin".into(), true),
+        ("/x-nmos/registration/../v1.2/resource".into(), false),
+        ("/x-nmos/registration/v1.99999/x".into(), false),
+        ("/x-nmos/query/v1.2/nodes".into(), false),
+        ("v1.2".into(), false),
+        (String::new(), false),
+    ] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10)]);
+        let mut calls = Vec::new();
+        drive_with(&mut r, secs(0), |c| {
+            calls.push((c.method, c.path.clone(), c.registry.clone()));
+            (Answer::Status(409), Some(location.clone()))
+        });
+        let deletes: Vec<_> = calls.iter().filter(|c| c.0 == "DELETE").collect();
+        assert_eq!(!deletes.is_empty(), deleted, "{location:?}");
+        for (_, path, registry) in deletes {
+            assert!(path.ends_with(&format!("/resource/nodes/{node}")), "{path}");
+            assert!(path.starts_with("/x-nmos/registration/v1."), "{path}");
+            assert!(!path.contains(".."), "{path}");
+            assert_eq!(registry, "a");
+        }
+    }
+}
+
+#[test]
+fn a_resource_removed_or_left_at_another_version_is_deleted_there() {
+    let (mut r, all) = registrar();
+    r.set_registries(vec![reg("a", 10)]);
+    drive(&mut r, secs(0), ok);
+    let at_v12 = |calls: &mut Vec<String>, c: &Call| {
+        calls.push(c.path.clone());
+        let new = c.method == "DELETE" && c.path.contains("/v1.3/");
+        match c.path.replace("/v1.3/", "/v1.2/") {
+            old if new => (Answer::Status(409), Some(old)),
+            _ => (ok(c), None),
+        }
+    };
+    // Removed while the engine runs.
+    let sender = sorted(&all)[6].core().id;
+    r.remove(sender);
+    let mut calls = Vec::new();
+    drive_with(&mut r, secs(1), |c| at_v12(&mut calls, c));
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[1].contains("/v1.2/") && calls[1].ends_with(&sender.to_string()));
+    // And at the end.
+    r.shutdown();
+    let mut calls = Vec::new();
+    drive_with(&mut r, secs(2), |c| at_v12(&mut calls, c));
+    assert!(r.is_stopped());
+    assert_eq!(
+        calls.iter().filter(|c| c.contains("/v1.2/")).count(),
+        all.len() - 1
+    );
 }
 
 #[test]

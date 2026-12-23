@@ -1400,34 +1400,56 @@ fn allowed_origins_are_compared_normalised() {
     }
 }
 
-/// The reserved subprotocol of secure page sessions: offered without
-/// `AES70-OCP.1` it is refused with 400 and says why; offered beside it,
-/// the upgrade goes on in plain OCP.1, as before.
+/// The subprotocol of the secure transport: taken where the server has
+/// secure control, also beside the plain one and in whatever order, so that
+/// who can be secure is. Without secure control it is refused with 400 and
+/// says why, unless the plain one is offered too.
 #[tokio::test]
-async fn the_secure_subprotocol_is_reserved() {
-    for offered in [
-        "x-anyway-ocp1-tls",
-        "x-anyway-ocp1-tls, other",
-        "other, x-anyway-ocp1-tls",
+async fn the_secure_subprotocol_comes_first() {
+    let secured = || WebOptions {
+        secure: true,
+        ..options()
+    };
+    let none = "this device has no secure control\n";
+    let bad = "400 Bad Request\n";
+    for (offered, with, without) in [
+        (SECURE_SUBPROTOCOL, Ok(SECURE_SUBPROTOCOL), Err(none)),
+        (
+            "x-anyway-ocp1-tls, other",
+            Ok(SECURE_SUBPROTOCOL),
+            Err(none),
+        ),
+        (
+            "x-anyway-ocp1-tls, AES70-OCP.1",
+            Ok(SECURE_SUBPROTOCOL),
+            Ok(SUBPROTOCOL),
+        ),
+        (
+            "AES70-OCP.1, x-anyway-ocp1-tls",
+            Ok(SECURE_SUBPROTOCOL),
+            Ok(SUBPROTOCOL),
+        ),
+        ("AES70-OCP.1", Ok(SUBPROTOCOL), Ok(SUBPROTOCOL)),
+        // Only as it is written.
+        ("X-Anyway-OCP1-TLS", Err(bad), Err(bad)),
+        ("other", Err(bad), Err(bad)),
     ] {
         let extra = format!("Sec-WebSocket-Protocol: {offered}\r\n");
-        let (g, upgraded) = exchange(&upgrade("/", &extra), options()).await;
-        assert_eq!((g.status, upgraded), (400, false), "{offered}");
-        assert_eq!(
-            String::from_utf8_lossy(&g.body),
-            "secure page sessions are not built yet\n"
-        );
-        common(&g);
+        for (options, want) in [(secured(), with), (options(), without)] {
+            let (g, upgraded) = exchange(&upgrade("/", &extra), options).await;
+            match want {
+                Ok(p) => {
+                    assert_eq!((g.status, upgraded), (101, true), "{offered}");
+                    assert_eq!(g.header("sec-websocket-protocol"), Some(p), "{offered}");
+                }
+                Err(why) => {
+                    assert_eq!((g.status, upgraded), (400, false), "{offered}");
+                    assert_eq!(String::from_utf8_lossy(&g.body), why, "{offered}");
+                    common(&g);
+                }
+            }
+        }
     }
-    let extra = "Sec-WebSocket-Protocol: x-anyway-ocp1-tls, AES70-OCP.1\r\n";
-    let (g, upgraded) = exchange(&upgrade("/", extra), options()).await;
-    assert_eq!((g.status, upgraded), (101, true));
-    assert_eq!(g.header("sec-websocket-protocol"), Some(SUBPROTOCOL));
-    // Another unknown one alone is refused as before, with no reason.
-    let extra = "Sec-WebSocket-Protocol: other\r\n";
-    let (g, _) = exchange(&upgrade("/", extra), options()).await;
-    assert_eq!(g.status, 400);
-    assert_eq!(String::from_utf8_lossy(&g.body), "400 Bad Request\n");
 }
 
 /// The upgrade's `Origin` is passed on with the WebSocket, as sent; an

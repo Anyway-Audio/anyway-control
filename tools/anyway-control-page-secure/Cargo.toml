@@ -1,0 +1,14 @@
+[package]
+name = "anyway-control-page-secure"
+description = "The WebAssembly module of a control page's secure connection, by itself: anyway-control-web's SecureLink, to fetch only when a page needs it"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyway-control-web = { path = "../../crates/anyway-control-web", features = ["secure-wasm"] }

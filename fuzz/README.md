@@ -7,8 +7,8 @@
 for everything in Anyway Control that reads bytes or text from outside: a
 controller's or a device's OCP.1, a browser's HTTP head and WebSocket
 frames, data a device stores and serves, DNS-SD answers, JSON from a
-page or a command line, what the NMOS registry reads from the network,
-and what `anyway-trust` reads from another device, a clipboard or the disk. A workspace of its own, not published. It uses the crates'
+page or a command line, and what the NMOS registry reads from the
+network. A workspace of its own, not published. It uses the crates'
 public API, and for the web listener the two hidden functions of
 `anyway-control-net`'s feature `fuzzing` (the listener's routing and its
 connection handling have no other way in).
@@ -50,6 +50,7 @@ Each must never panic, overflow, hang or allocate without bound.
 | `controller_session` | `client::Connection::receive` with a `Mirror` watching everything, fed a script of chunks as the device's bytes | the mirror holds no more objects than its limit; events and bytes to send stay bounded |
 | `web_head` | `net::web`'s routing of a whole request head (Host, Origin, upgrade headers, file routes), with three option bits; `normalise_origin`, `OriginList::insert` | the answer is a status the listener knows; an upgrade only for a GET; a normalised origin is its own normal form |
 | `web_connection` | one connection to the web listener over an in-memory pipe: head, answer or WebSocket handshake, then frames read through `WsStream` | it ends; no more bytes are read from the WebSocket than were sent |
+| `secure_web` | the secure transport inside a WebSocket, from after the upgrade: frames, or bytes made into frames, through the wait for the first message and the TLS handshake | it ends within its deadlines; what it answers is bounded; nothing made up is a session |
 | `stored_data` | `face::adaptation::parse`, `parse_send`, `asks_unicast`, `write`; `device::firmware::ImageHeader::parse` | what parses is written and parses to the same; what `write` makes from any text parses |
 | `discovery` | `discovery::Txt::parse`, `Seen`, `DeviceTable::seen` and `lost`, `Transport::from_service_type`, `instance_name`, `numbered_instance` | the table never passes its limits and is empty once every way is lost; a TXT record reads back the same; an instance name fits a DNS label |
 | `json` | `client::json::parse`, `json::value::from_json` as the type of any property of any class | a value that reads is written (`to_json`) and reads back to the same text |
@@ -57,14 +58,14 @@ Each must never panic, overflow, hang or allocate without bound.
 | `registry_query` | the NMOS registry's Query API given a query string, whole: basic queries, paging, downgrade, ancestry, RQL | the status is 200, 400, 409 or 501; a `Link` header holds nothing that ends its URL |
 | `registry_rql` | an RQL expression, in a query and in a subscription | the status |
 | `registration` | any bytes as the body of `POST /resource`, at v1.0 to v1.3 | the status; an error answer is at most 8 KiB; the resource bound holds |
-| `pairing_line` | `anyway-trust`'s `Invite::from_line`: a pasted pairing line | one that reads is written the same |
-| `pairing_messages` | its four pairing messages, and typed digits | the same |
-| `pairing_limits` | its `Approver`, given any order of requests, codes, refusals and waiting | its bounds; only digits revealed in their own channel, in time, approve |
-| `key_change` | `PeerBook::rotate`, `Rotation::decode_chain`: a chain of signed key changes | one that leads from nobody approved changes nothing |
-| `trust_book` | `PeerBook::from_json`: the store of approved peers | one that reads is written to one that reads the same |
+| `ncp_message` | IS-12 messages to a device model with a Receiver and a Sender monitor, from one session of each access | each is answered once, first, with a message IS-12 knows; the answer is bounded; a session that may only read changes nothing |
+| `channel_mapping` | IS-08 requests: any text as an activation's body, any path | the status; a refused request changes nothing; a map made meets every constraint; pending activations stay bounded |
+| `channel_map_device` | another maker's IS-08 answers: `/io`, `/map/active`, a refusal | what is kept is bounded and cleaned; a click on any column ends |
 
 The DNS wire format itself is `anyway-dns`'s, a crate of the Anyway Stream
-repository, fuzzed there (`dns_wire`, `dns_message`). WebSocket framing is
+repository, fuzzed there (`dns_wire`, `dns_message`). Pairing, key changes
+and the store of approved peers are `anyway-trust`'s, a crate of Anyway Base,
+fuzzed there. WebSocket framing is
 tungstenite's; `web_connection` runs it as this crate configures it.
 
 ## Seeds
@@ -72,7 +73,5 @@ tungstenite's; `web_connection` runs it as this crate configures it.
 `corpus/<target>/` holds seeds with documentation addresses and made-up
 names; no capture of a real network is used. Those of the first nine
 targets are written by the crates' own writers; to make them again:
-`cargo +nightly run --example make_seeds -- corpus`. Those of the four
-NMOS targets are written by hand, and those of `anyway-trust`'s five by
-`cargo +nightly run --example make_trust_seeds`, the same at every run, with
-no real key.
+`cargo +nightly run --example make_seeds -- corpus`. Those of the seven
+NMOS targets are written by hand.

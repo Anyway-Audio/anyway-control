@@ -322,10 +322,11 @@ pub use served::AnywaySecurity;
 
 #[cfg(feature = "device")]
 mod served {
+    use super::super::book::{Role as Stored, Terms};
     use super::super::state::{ChangeError, FollowError, Security};
     use super::super::trust::{
         name_ok, ApproveError, BookError, By, Fingerprint, Hello, PairingError, RequestId, Reveal,
-        Role as Stored, Use,
+        Use,
     };
     use super::*;
     use anyway_control_device::generated::{dispatch_oca_agent, OcaRoot};
@@ -335,7 +336,7 @@ mod served {
         impl_agent, AgentBase, Context, Need, Object, PrincipalKind, SessionId, Via,
     };
 
-    /// The object. [`ServerBuilder::security`](crate::device::ServerBuilder::security)
+    /// The object. [`Server::secured`](crate::device::Server::secured)
     /// puts it on the device.
     pub struct AnywaySecurity {
         base: AgentBase,
@@ -395,7 +396,9 @@ mod served {
 
     /// The calling session, when it came over the secure transport.
     fn secure(cx: &Context<'_>) -> Result<SessionId, OcaStatus> {
-        let tls = cx.grant().is_some_and(|g| g.via == Via::Tls);
+        let tls = cx
+            .grant()
+            .is_some_and(|g| matches!(g.via, Via::Tls | Via::WebSocketTls));
         cx.session()
             .filter(|_| tls)
             .ok_or(OcaStatus::PermissionDenied)
@@ -552,7 +555,7 @@ mod served {
                         .peers()
                         .into_iter()
                         .filter_map(|p| {
-                            let Use::Control { role } = p.r#use else {
+                            let Use::Control(Terms { role, .. }) = p.r#use else {
                                 return None;
                             };
                             Some(ApprovedPeer {
@@ -562,7 +565,6 @@ mod served {
                                     Stored::Viewer => 1,
                                     Stored::Operator => 2,
                                     Stored::Admin => 3,
-                                    _ => 0,
                                 },
                                 added: p.added,
                                 added_by: p.added_by.to_string(),

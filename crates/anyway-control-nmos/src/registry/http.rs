@@ -9,12 +9,14 @@ use serde_json::{json, Map, Value};
 use super::query::{self, Order, Query};
 use super::subscription::Subscription;
 use super::validate::Schema;
-use super::version::{view, ApiVersion, ResourceType, VERSIONS};
+use super::version::{view_ref, ApiVersion, ResourceType, VERSIONS};
 use super::{Now, Registered, Registry};
 use crate::api::{HttpResponse, Request};
 use crate::guard;
 use crate::id::Uuid;
 use crate::is05::NmosError;
+use crate::is09;
+use crate::json_memory::check_body;
 use crate::tai::TaiTime;
 
 const READ: &[&str] = &["GET", "HEAD", "OPTIONS"];
@@ -60,6 +62,7 @@ fn body_type(req: &Request<'_>) -> Result<(), NmosError> {
 
 fn json_body(req: &Request<'_>) -> Result<Value, NmosError> {
     body_type(req)?;
+    check_body(req.body)?;
     serde_json::from_slice(req.body)
         .map_err(|e| NmosError::bad_request("the body is not JSON").with_debug(e.to_string()))
 }
@@ -76,6 +79,12 @@ impl Registry {
             content_type: req.content_type,
         };
         let (path, raw_query) = query::split_target(req.target);
+        if let Some(global) = &self.config.system {
+            let mut seg = path.split('/').filter(|s| !s.is_empty());
+            if (seg.next(), seg.next()) == (Some("x-nmos"), Some("system")) {
+                return is09::handle(req, global, &self.config.cors, &self.config.host_names);
+            }
+        }
         let mut r = match guard::check_source(&checked, &self.config.cors, &self.config.host_names)
         {
             Err(e) => err(e),
@@ -124,7 +133,11 @@ impl Registry {
         let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
         match seg {
             [] => self.read(req, list(&["x-nmos/"])),
-            ["x-nmos"] => self.read(req, list(&["query/", "registration/"])),
+            ["x-nmos"] => {
+                let mut all = vec!["query/", "registration/"];
+                all.extend(self.config.system.as_ref().map(|_| "system/"));
+                self.read(req, list(&all))
+            }
             ["x-nmos", "registration"] | ["x-nmos", "query"] => self.read(req, list(&versions)),
             ["x-nmos", api @ ("registration" | "query"), v, rest @ ..] => {
                 let Some(v) = v
@@ -380,7 +393,10 @@ impl Registry {
             .unwrap_or(self.config.default_limit)
             .min(self.config.max_limit);
         let page = query::page(found, latest, q.since, q.until, limit);
-        let mut r = HttpResponse::json(200, &page.items);
+        let shown: Vec<_> = (page.items.iter())
+            .filter_map(|s| view_ref(kind, &s.data, s.api, v, q.downgrade))
+            .collect();
+        let mut r = HttpResponse::json(200, &shown);
         let host = req.host.unwrap_or(&self.config.default_host);
         let base = format!("http://{host}/x-nmos/query/{v}/{}", kind.plural());
         let link = |rel: &str, cursor: Option<(&str, TaiTime)>| {
@@ -437,7 +453,7 @@ impl Registry {
         let Some(s) = self.resources.get(&id).filter(|s| s.kind == kind) else {
             return not_found("no such resource");
         };
-        match view(kind, &s.data, s.api, v, q.downgrade) {
+        match view_ref(kind, &s.data, s.api, v, q.downgrade) {
             Some(seen) => HttpResponse::json(200, &seen),
             None if s.api.major == v.major => {
                 let mut r = err(NmosError::new(

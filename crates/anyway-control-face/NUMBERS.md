@@ -41,6 +41,31 @@ object 4096), `Anyway Device`, `Anyway Engine`, `Control Network` (the standard
 OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`. Controllers find objects
 by role; object numbers are not contract (`objects`).
 
+A device that measures levels (`meters::Meters`) has the block `Meters`
+in the root block, and in it the OcaNumericObserverList objects `Input
+Levels`, `Output Levels`, `Receive Levels` and `Send Levels`, and the
+OcaAudioLevelSensor objects they observe, `Input 1 Peak`, `Input 1 RMS`,
+`Send 1 Channel 1 Peak` and so on. Standard classes: no number of ours;
+the block's and the lists' roles are in `roles`.
+
+The lists are by position, so these rules hold from the first release that
+has them:
+
+- The four lists never change: two values a channel, the peak then the RMS,
+  in dBFS, the channels in port order, or in the order of the output
+  endpoints and their channels.
+- Something new (a loudness, a true peak, another group of channels) is a
+  new list under a role of its own, observing sensors of its own. A
+  controller that does not know the role never subscribes to it.
+- More channels only make a list longer. A controller takes a list that is
+  not twice as long as the channels it knows as not measured, and reads the
+  ports and endpoints again. A device whose list would pass 65,535 values,
+  or what its controllers take, goes on in a second (`Send Levels 2`).
+- A controller reads the rate (GetPeriod), and may read which sensor each
+  value is of (GetObservedProperties, raised when it changes), in place of
+  relying on position.
+- A role withdrawn is never used for anything else.
+
 ## AnywayDevice members (level 3)
 
 | ID | Member | Need |
@@ -188,7 +213,8 @@ characters. A reader ignores unknown keys and bits.
 ## Receiver fine states (`fine`) and flags (`flags`)
 
 Fine: 0 disabled, 1 missing, 2 found, 3 receiving, 4 conflict, 5 format
-mismatch, 6 no output device, 7 no outputs.
+mismatch, 6 no output device, 7 no outputs, 8 held: on, and not run, since
+the device's limit is reached.
 
 Flags: 1 unit replaced, 2 renamed, 4 clock holdover, 8 clock changed, 16
 stream clock, 32 second path not played, 64 name conflict, 128 first path
@@ -199,7 +225,7 @@ down, 256 second path down, 512 resyncing.
 Fine: 0 disabled, 1 sending, 2 opening, 3 needs a wired network, 4 no
 network, 5 no PTP clock, 6 no source, 7 source missing, 8 failed, 9
 unsupported format, 10 conflict, 11 halted: another origin announces its
-name.
+name, 12 held: on, and not sent, since the device's limit is reached.
 
 Flags: 1 high latency, 2 own clock, 4 packets failing, 8 serving as the
 PTP leader, 16 another origin announces its name.
@@ -208,7 +234,8 @@ PTP leader, 16 another origin announces its name.
 
 1 name conflict, 2 a format the device cannot play, 3 a send's format the
 device cannot send, 4 a send's address another origin announces, 5 a send
-halted because another origin announces its name.
+halted because another origin announces its name, 6 a receiver or a send
+that is on and held over the device's limit.
 
 ## Device states (`device_state`)
 

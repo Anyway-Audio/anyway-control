@@ -35,9 +35,10 @@ pub struct FaceOptions {
     /// Off is a departure a host declares: a lock on the device manager
     /// locks the device (AES70-1-2024 clause 26 rule 10), and only a
     /// read-only object may say it is not lockable (AES70-2-2024 B.3.1).
-    /// It is the default because a lock is any session's to take that may
-    /// operate the device, and a device core cannot yet tell an
-    /// administrator a person approved from any program on the network.
+    /// It is the default because these three locks are an administrator's
+    /// to take, every session is one unless the host's policy says
+    /// otherwise, and a device core cannot yet tell an administrator a
+    /// person approved from any program on the network.
     ///
     /// What on opens: one session calls SetLockNoReadWrite on the device
     /// manager and every other controller is answered Locked by every

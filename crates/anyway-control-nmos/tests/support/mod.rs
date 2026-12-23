@@ -21,6 +21,7 @@ pub const IS04: &str = "is-04-v1.3.3";
 pub const IS05_V1_1: &str = "is-05-v1.1.2";
 pub const IS05_V1_2: &str = "is-05-v1.2.0";
 pub const IS05: [&str; 2] = [IS05_V1_1, IS05_V1_2];
+pub const IS08: &str = "is-08-v1.0.1";
 pub const IS09: &str = "is-09-v1.0.0";
 pub const BCP004: &str = "bcp-004-01-v1.0.0";
 

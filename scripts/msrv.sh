@@ -31,7 +31,6 @@ fi
 
 # crate | toolchain | extra? | cargo arguments
 table=(
-    "anyway-trust|1.95.0||"
     "anyway-control-model|1.95.0||"
     "anyway-control-ocp1|1.95.0||--all-features"
     "anyway-control-device|1.95.0||--all-features"
@@ -73,8 +72,8 @@ for row in "${table[@]}"; do
     fi
 done
 while read -r crate version; do
-    # Programs built from this repository, not libraries (not published).
-    case $crate in anyway-control-cli | anyway-control-gen | anyway-nmos-registry | anyway-nmos-control) continue ;; esac
+    # Programs and modules built from this repository, not libraries (not published).
+    case $crate in anyway-control-cli | anyway-control-gen | anyway-nmos-registry | anyway-nmos-control | anyway-control-page-secure) continue ;; esac
     if ! printf '%s\n' "${table[@]}" | grep -q "^$crate|$version||"; then
         echo "error: $crate declares rust-version $version and scripts/msrv.sh has no entry for it" >&2
         bad=1
