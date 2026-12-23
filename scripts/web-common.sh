@@ -67,11 +67,14 @@ web_module() {
         exit 1
     fi
     local dir="${CARGO_TARGET_DIR:-target}"
-    cargo build -q -p "$package" "$@" --profile wasm-release --target wasm32-unknown-unknown
+    # `|| exit 1`: `set -e` does not hold in here, for callers write
+    # `web_build ... || exit 0`, and a failed build must not pass, nor the
+    # module of an earlier one be measured.
+    cargo build -q -p "$package" "$@" --profile wasm-release --target wasm32-unknown-unknown || exit 1
     WEB_RUSTC_WASM="$dir/wasm32-unknown-unknown/wasm-release/$library.wasm"
     WEB_PKG="$dir/$package-pkg/$target"
     WEB_BINDGEN_VERSION="$have"
     rm -rf "$WEB_PKG"
     "$bindgen" --target "$target" --remove-name-section --remove-producers-section \
-        --out-dir "$WEB_PKG" "$WEB_RUSTC_WASM"
+        --out-dir "$WEB_PKG" "$WEB_RUSTC_WASM" || exit 1
 }

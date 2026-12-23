@@ -37,6 +37,8 @@ wasm-bindgen = { version = "0.2.130", optional = true }
 anyway-trust = { version = "0.1.0-beta.11", optional = true }
 ring = { version = "0.17.14", optional = true }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"], optional = true }
+# Only for its feature web: rustls does not build for wasm32 without.
+rustls-pki-types = { version = "1.16.0", default-features = false, optional = true }
 webpki = { package = "rustls-webpki", version = "0.103.15", default-features = false, features = ["ring"], optional = true }
 
 [features]
@@ -47,7 +49,7 @@ wasm = ["dep:wasm-bindgen"]
 secure = ["dep:anyway-trust", "dep:ring", "dep:rustls", "dep:webpki"]
 # Module secure_bindings: its wasm-bindgen export (`SecureLink`), without
 # `Engine`, for a module of its own that a page fetches only when it needs it.
-secure-wasm = ["secure", "dep:wasm-bindgen", "ring/wasm32_unknown_unknown_js"]
+secure-wasm = ["secure", "dep:wasm-bindgen", "dep:rustls-pki-types", "ring/wasm32_unknown_unknown_js", "rustls-pki-types/web"]
 
 [dev-dependencies]
 # test-support: the sample values of every model type (tests/values.rs).
