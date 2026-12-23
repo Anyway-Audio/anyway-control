@@ -15,7 +15,7 @@ use anyway_control_device::controls::{Gain, LevelSensor, Mute};
 use anyway_control_device::{Block, Device, DeviceInfo, Limits};
 use anyway_control_net::device::Server;
 use anyway_control_net::web::WebOptions;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::process::Output;
 use std::sync::mpsc;
 use std::thread;
@@ -131,12 +131,9 @@ fn info_prints_identity() {
 
 #[test]
 fn unreachable_host_exits_2() {
-    // A port nothing listens on: bound, then let go.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A port nothing listens on, and that no other test is given.
+    let (_nobody, nobody) = nobody_there();
+    let port = nobody.port();
     let addr = format!("127.0.0.1:{port}");
     for command in ["info", "tree"] {
         let out = anyway_control(&[command, "--timeout", "2", &addr]);
@@ -1090,11 +1087,8 @@ fn a_name_found_is_connected_to() {
 
 #[test]
 fn messages_name_the_device_without_the_scheme() {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_nobody, nobody) = nobody_there();
+    let port = nobody.port();
     let out = anyway_control(&["info", "--timeout", "2", &format!("tcp://127.0.0.1:{port}")]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let text = stderr(&out);
@@ -1168,11 +1162,8 @@ fn ws_failures_are_told() {
     let out = anyway_control(&["info", "--timeout", "3", &format!("ws://{tcp}/")]);
     says(&out, 2, "cannot connect to ws://");
     // Nothing listens.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_nobody, nobody) = nobody_there();
+    let port = nobody.port();
     let out = anyway_control(&["info", "--timeout", "3", &format!("ws://127.0.0.1:{port}/")]);
     says(&out, 2, "cannot connect to ws://");
     assert!(

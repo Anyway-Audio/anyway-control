@@ -20,6 +20,21 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+/// An address that nothing listens on, for a test of "unreachable": a socket
+/// bound there and kept bound, and never listening, for as long as the
+/// returned socket lives. A port bound and let go can be given to another
+/// test's server before the connect (the test then sees a device), and a
+/// socket that is bound and does not listen refuses the connect as a free
+/// port does. Keep the first of the pair until the test ends.
+pub fn nobody_there() -> (tokio::net::TcpSocket, SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().unwrap())
+        .expect("a free port");
+    let addr = socket.local_addr().expect("a bound address");
+    (socket, addr)
+}
+
 /// `OcaRoot.GetRole`.
 pub const GET_ROLE: MethodId = MethodId { level: 1, index: 5 };
 /// `OcaBlock.GetActionObjects`.

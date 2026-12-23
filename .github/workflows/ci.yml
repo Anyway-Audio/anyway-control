@@ -216,6 +216,13 @@ jobs:
         run: |
           cargo test -p anyway-control-net --all-features --locked --no-fail-fast
           cargo test -p anyway-control-discovery --all-features --locked --no-fail-fast
+      # The WebSocket sessions of IS-12 and the NMOS listeners, which no
+      # default feature turns on.
+      - name: anyway-control-nmos and anyway-control-nmos-net, every feature
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p anyway-control-nmos --all-features --locked --no-fail-fast
+          cargo test -p anyway-control-nmos-net --all-features --locked --no-fail-fast
 
   # Gates M-B-02 and M-B-05: AES70py (MIT, from PyPI, pinned) as the
   # independent peer. interop.sh checks the wire codec's bytes against it;

@@ -633,12 +633,24 @@ async fn a_server_that_drops_the_subprotocol() {
     assert!(e.to_string().contains("subprotocol"), "{e}");
 }
 
+/// An address that nothing listens on: a socket bound there and kept bound,
+/// never listening, for as long as the returned socket lives. A port bound
+/// and let go can be given to another test's server before the connect; a
+/// socket that is bound and does not listen refuses the connect as a free
+/// port does. Keep the first of the pair until the test ends.
+fn nobody_there() -> (tokio::net::TcpSocket, std::net::SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().unwrap())
+        .expect("a free port");
+    let addr = socket.local_addr().expect("a bound address");
+    (socket, addr)
+}
+
 /// Nothing listens: refused, with the OS's error kept.
 #[tokio::test]
 async fn connection_refused() {
-    let free = TcpListener::bind(loopback()).await.unwrap();
-    let addr = free.local_addr().unwrap();
-    drop(free);
+    let (_nobody, addr) = nobody_there();
     let e = connect_error(soon("connect", connect_ws(&ws_url(addr), Limits::default())).await);
     match &e {
         WsConnectError::Connect(io) => assert_eq!(io.kind(), io::ErrorKind::ConnectionRefused),
@@ -773,9 +785,7 @@ async fn server_text_in_errors_is_safe() {
 /// The error text does not say "cannot connect" twice.
 #[tokio::test]
 async fn connect_error_text_is_not_doubled() {
-    let free = TcpListener::bind(loopback()).await.unwrap();
-    let addr = free.local_addr().unwrap();
-    drop(free);
+    let (_nobody, addr) = nobody_there();
     let e = connect_error(connect_ws(&ws_url(addr), Limits::default()).await);
     assert!(!e.to_string().contains("cannot connect"), "{e}");
 }

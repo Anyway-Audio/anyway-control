@@ -27,7 +27,7 @@ use anyway_http::head::{encode, reason, Response};
 pub use anyway_http::io::Pieces;
 use anyway_http::io::{write_all, WRITE_TIMEOUT};
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
@@ -376,11 +376,37 @@ fn text_frame(text: &str) -> Vec<u8> {
     frame
 }
 
+/// Ends a connection so that what was written last arrives: says that no more
+/// comes, then waits for the peer to close, within [`LINGER`] and
+/// [`LINGER_BYTES`]. Holds nothing of what it reads.
+async fn goodbye<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) {
+    let _ = tokio::time::timeout(LINGER, async {
+        if stream.shutdown().await.is_err() {
+            return;
+        }
+        let mut sink = [0; 1024];
+        let mut left = LINGER_BYTES;
+        while left > 0 {
+            match stream.read(&mut sink).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+    })
+    .await;
+}
+
 /// How far over [`Options::max_message_bytes`] a message is still read, to
 /// be answered with an error.
 const OVER_BYTES: usize = 1024;
 /// How long the reason of a close may take to write.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a session that has ended waits for its peer to close, and the
+/// most it reads (and drops) of what the peer still sends: with bytes unread
+/// the system resets the connection, and on Windows the peer then loses what
+/// it had not read yet, the reason.
+const LINGER: Duration = Duration::from_secs(1);
+const LINGER_BYTES: usize = 1024 * 1024;
 /// How often what the program told is looked at for its age.
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
 /// How long after one note of an address ([`Host::note`]) the next of the
@@ -789,6 +815,8 @@ impl Shared {
         // Pings and pongs in the second that began then.
         let mut control = (Instant::now(), 0u32);
         let mut cut = false;
+        // The peer said that it closes.
+        let mut left = false;
         loop {
             tokio::select! {
                 _ = signal.gone.notified() => break,
@@ -820,7 +848,11 @@ impl Shared {
                             lock(&self.queues).end(session.id, End::TooLong);
                             break;
                         }
-                        Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                        Some(Ok(Message::Close(_))) => {
+                            left = true;
+                            break;
+                        }
+                        Some(Err(_)) | None => break,
                         // The library queues the answer to a ping. It is
                         // written before anything more is read: a client
                         // that sends pings and never reads would queue one
@@ -884,15 +916,28 @@ impl Shared {
                 }
             }
         }
-        let Some(&end) = signal.end.get() else {
-            return;
+        // Nothing is made for it from here on.
+        drop(session);
+        let end = signal.end.get().copied();
+        let said = if left {
+            // The library has the answer to a close ready, and writes it
+            // with the next thing it does.
+            tokio::time::timeout(CLOSE_TIMEOUT, ws.flush())
+                .await
+                .is_ok()
+        } else if let Some(end) = end.filter(|e| !cut && !e.midway) {
+            let close = ws.close(Some(end.why.close()));
+            matches!(tokio::time::timeout(CLOSE_TIMEOUT, close).await, Ok(Ok(())))
+        } else {
+            false
         };
-        if !cut && !end.midway {
-            let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.close(Some(end.why.close()))).await;
-        }
-        drop(ws);
-        if let Some(what) = end.why.note(end.bytes) {
+        // Its buffers go before the wait.
+        let stream = ws.into_inner();
+        if let Some(what) = end.and_then(|e| e.why.note(e.bytes)) {
             self.note(peer, About::Limit, &what);
+        }
+        if said {
+            goodbye(stream).await;
         }
     }
 }
