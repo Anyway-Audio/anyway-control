@@ -9,9 +9,13 @@
 //!   them current ([`Sources`](anyway_control_nmos::controller::sources::Sources)).
 //! - [`taker`]: carries out a
 //!   [`Take`](anyway_control_nmos::controller::take::Take) or an undo.
+//! - `browse` (feature `browse`): finds the registries and Nodes by
+//!   multicast DNS.
 //! - [`transport`]: what both ask of the network, as a trait. How requests
 //!   are made, their bounds and TLS are its implementation's.
 
+#[cfg(feature = "browse")]
+pub mod browse;
 pub mod reader;
 pub mod taker;
 pub mod transport;

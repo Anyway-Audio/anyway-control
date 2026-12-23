@@ -124,6 +124,9 @@ pub enum NotUsed {
     SignIn,
     /// It speaks HTTPS only, or no v1.3.
     Protocol,
+    /// Its announcement lacks what IS-04 asks for (a priority, whether it
+    /// asks for a sign-in).
+    Announcement,
     /// A person named [`MAX_READ`] others before it.
     TooMany,
     /// A person named others: only those are used.
@@ -470,11 +473,19 @@ impl Sources {
         // first would hide the right one. (One that is both named and
         // found is named.)
         let mut sorted: Vec<Found> = found.to_vec();
-        sorted.sort_by_key(|f| (!f.named, Self::barred(f).is_some(), f.priority));
-        let one_each: Vec<Found> = sorted.into_iter().filter(|f| seen.insert(f.addr)).collect();
+        let order = |f: &Found| (!f.named, Self::barred(f).is_some(), f.priority);
+        sorted.sort_by_key(order);
+        let mut one_each: Vec<Found> = sorted.into_iter().filter(|f| seen.insert(f.addr)).collect();
+        // Nor may they push out the one that is read, whatever they
+        // announce.
+        one_each.sort_by_key(|f| {
+            let read = Self::barred(f).is_none() && self.is_read(f.addr);
+            (!f.named, !read)
+        });
         self.registries_left_out = one_each.len().saturating_sub(MAX_REGISTRIES);
         self.registries = one_each;
         self.registries.truncate(MAX_REGISTRIES);
+        self.registries.sort_by_key(order);
         let registries = &self.registries;
         self.given_up
             .retain(|addr, _| registries.iter().any(|f| f.addr == *addr));
@@ -533,6 +544,22 @@ impl Sources {
             .filter(|(f, s)| *s == Standing::StandingBy && f.priority == reading.priority)
             .map(|(f, _)| f.addr)
             .collect()
+    }
+
+    fn is_read(&self, addr: SocketAddr) -> bool {
+        self.reader_of(Source {
+            api: Api::Query,
+            addr,
+        })
+        .is_some()
+    }
+
+    /// Whether a registry or a Node at this address is read and answers:
+    /// for [`Announced::review`](super::announced::Announced::review).
+    pub fn is_live(&self, addr: SocketAddr) -> bool {
+        self.readers
+            .values()
+            .any(|r| r.is_live() && r.mirror.source().addr == addr)
     }
 
     /// The mirrors read now, in their order.

@@ -472,6 +472,21 @@ fn a_found_registry_is_replaced_only_when_it_is_out_and_never_joined_by_another(
 }
 
 #[test]
+fn many_better_ones_announced_do_not_push_out_the_one_that_is_read() {
+    let mut n = Net::new(Config::default());
+    half(&mut n, reg(1), 1, 10);
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(5);
+    let mut many: Vec<Found> = (2..=40).map(|k| found(k, 0)).collect();
+    many.push(found(1, 10));
+    n.s.set_registries(n.now, &many);
+    n.pass(60);
+    assert_eq!(n.s.reading().map(|f| f.addr), Some(reg(1)));
+    assert_eq!(taken(&n, 10), Ok(()));
+    assert_eq!(n.s.not_listed().0, 40 - MAX_REGISTRIES);
+}
+
+#[test]
 fn a_successor_that_never_was_there_takes_nothing_away() {
     let mut n = Net::new(Config::default());
     half(&mut n, reg(1), 1, 10);

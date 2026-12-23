@@ -40,10 +40,15 @@ announce = ["registry", "dep:anyway-dns"]
 # Module controller: the tasks that read registries and Nodes and carry
 # out a Take, over a transport given to them.
 controller = ["anyway-control-nmos/controller"]
+# Module controller::browse: finds registries and Nodes by multicast DNS
+# for the controller, and announces nothing.
+browse = ["controller", "dep:anyway-dns"]
 
 [dev-dependencies]
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 serde_json = "1.0.157"
+# Drivers on loopback alone, for tests/browse_loopback.rs.
+anyway-dns = { version = "0.1.0-beta.4", features = ["std", "test-hooks"] }
 
 [[test]]
 name = "registry_loopback"
@@ -52,6 +57,10 @@ required-features = ["registry"]
 [[test]]
 name = "controller"
 required-features = ["controller", "registry"]
+
+[[test]]
+name = "browse_loopback"
+required-features = ["browse"]
 
 [package.metadata.docs.rs]
 all-features = true
