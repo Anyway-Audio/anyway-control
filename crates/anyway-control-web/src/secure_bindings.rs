@@ -42,7 +42,7 @@ impl SecureLink {
     /// A new key for this page.
     #[wasm_bindgen(js_name = newKey)]
     pub fn new_key() -> Result<Vec<u8>, JsError> {
-        new_key().map(|k| k.to_vec()).map_err(js)
+        new_key().map_err(js)
     }
 
     /// `"opening"`, `"stranger"`, `"known"`, `"changed"` or `"closed"`.

@@ -26,15 +26,17 @@
 //!
 //! The cryptography is rustls' and ring's, as at the device's end; this
 //! module chooses the algorithms and writes the certificate that shows the
-//! key. The page's key itself is `anyway-trust`'s, whose `p256` has had no
-//! independent audit. **A page that came over plain HTTP can have been
+//! key. The page's secret key is made and used by ring alone; `anyway-trust`'s
+//! `p256`, which has had no independent audit, only checks the signatures of
+//! a device's key changes and reads public keys. No outside body has audited
+//! how these parts are put together. **A page that came over plain HTTP can have been
 //! changed on its way**: nothing in it can prevent that.
 
 use anyway_control_client::model::MethodId;
 use anyway_control_client::ocp1::{decode_pdu, encode_pdu, Command, Framer, Params, Pdu};
 use anyway_trust::{
-    rand_core, By, Challenge, Channel, Decision, DeviceKey, Fingerprint, Pairing, PairingError,
-    Peer, PeerBook, PublicKey, Purpose, Requester, ShownCode, Use, Zeroizing,
+    rand_core, Challenge, Channel, Decision, Fingerprint, Pairing, PairingError, PublicKey,
+    Purpose, Requester, Rotation, ShownCode,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_ASN1_SIGNING};
@@ -163,8 +165,10 @@ fn rng() -> Result<rand_core::UnwrapErr<Random>, LinkError> {
 
 /// A new key for this page, as PKCS #8: keep it in the storage of the
 /// device's own address, where only pages from there read it.
-pub fn new_key() -> Result<Zeroizing<Vec<u8>>, LinkError> {
-    Ok(DeviceKey::generate(&mut rng()?).to_pkcs8_der())
+pub fn new_key() -> Result<Vec<u8>, LinkError> {
+    let made = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &SystemRandom::new());
+    made.map(|k| k.as_ref().to_vec())
+        .map_err(|_| LinkError::NoRandom)
 }
 
 // ---- What rustls is given: ring's algorithms, those the device takes. ----
@@ -288,8 +292,8 @@ fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
 }
 
 /// A self-signed certificate (RFC 5280) that shows the key, and says nothing
-/// else: the device looks at the key only.
-fn certificate(pkcs8: &[u8]) -> Result<Vec<u8>, LinkError> {
+/// else: the device looks at the key only. With it, the key's fingerprint.
+fn certificate(pkcs8: &[u8]) -> Result<(Vec<u8>, Fingerprint), LinkError> {
     const EC_PUBLIC_KEY: &[u8] = &[6, 7, 0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1];
     const PRIME256V1: &[u8] = &[6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
     const ECDSA_WITH_SHA256: &[u8] = &[6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2];
@@ -306,6 +310,7 @@ fn certificate(pkcs8: &[u8]) -> Result<Vec<u8>, LinkError> {
     ];
     let point = der(0x03, &[&[0], pair.public_key().as_ref()]);
     let key = der(0x30, &[&der(0x30, &[EC_PUBLIC_KEY, PRIME256V1]), &point]);
+    let own = PublicKey::from_spki_der(&key).map_err(|_| LinkError::BadKey)?;
     let signed = der(
         0x30,
         &[
@@ -321,7 +326,8 @@ fn certificate(pkcs8: &[u8]) -> Result<Vec<u8>, LinkError> {
     let signature = pair.sign(&random, &signed);
     let signature = signature.map_err(|_| LinkError::NoRandom)?;
     let signature = der(0x03, &[&[0], signature.as_ref()]);
-    Ok(der(0x30, &[&signed, &algorithm, &signature]))
+    let certificate = der(0x30, &[&signed, &algorithm, &signature]);
+    Ok((certificate, own.fingerprint()))
 }
 
 /// How far a pairing is.
@@ -360,8 +366,8 @@ impl Link {
     /// there is one.**
     pub fn new(key: &[u8], known: Option<Fingerprint>) -> Result<Link, LinkError> {
         rng()?;
-        let own = DeviceKey::from_pkcs8_der(key).map_err(|_| LinkError::BadKey)?;
-        let chain = vec![certificate(key)?.into()];
+        let (certificate, own) = certificate(key)?;
+        let chain = vec![certificate.into()];
         let shown = PrivatePkcs8KeyDer::from(key.to_vec()).into();
         let bad = |_| LinkError::BadKey;
         let mut config = ClientConfig::builder_with_details(provider(), Arc::new(NoClock))
@@ -381,7 +387,7 @@ impl Link {
         tls.set_buffer_limit(None);
         Ok(Link {
             tls,
-            own: own.fingerprint(),
+            own,
             known,
             moved: false,
             standing: Standing::Opening,
@@ -537,11 +543,13 @@ impl Link {
         let (Some(chain), Some(known), Some(found)) = (chain, self.known, self.device()) else {
             return changed(self);
         };
-        let mut book: PeerBook = PeerBook::new(Default::default());
-        let peer = Peer::new(known, "device", Use::Device {}, 0, By::ThisMachine);
-        let followed = book.approve(peer).is_ok() && book.rotate(&found, &chain).is_ok();
-        // The very device, and not another key that the chain also names.
-        if !followed || book.get(&found).is_none_or(|p| !p.was.contains(&known)) {
+        // Each change signed by both its keys, and one after the other: from
+        // the known key on, up to the one this session proved.
+        let followed = Rotation::decode_chain(&chain).is_ok_and(|chain| {
+            chain.iter().any(|c| c.old() == known)
+                && chain.last().is_some_and(|c| c.new_key() == found)
+        });
+        if !followed {
             return changed(self);
         }
         self.standing = Standing::Known;

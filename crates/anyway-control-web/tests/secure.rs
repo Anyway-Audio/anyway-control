@@ -28,7 +28,7 @@ use tokio_tungstenite::WebSocketStream;
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn key() -> Vec<u8> {
-    new_key().unwrap().to_vec()
+    new_key().unwrap()
 }
 
 fn device_key() -> DeviceKey {
