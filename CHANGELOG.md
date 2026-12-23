@@ -10,6 +10,7 @@ note were written under the old names and stay as written.
 ## Unreleased
 
 - **Fixed** (`anyway-control-nmos`): `registration::Registrar` after a `409`. The Node is unregistered at the API version the registry's `Location` names and registered again at v1.3, as IS-04 requires, and so is any resource below it; before, it was never unregistered. Give the header with the new `Registrar::answer_at`; without it a `409` counts as a failure, as before.
+- **Fixed** (`anyway-control-nmos`): `api::Api` names a Receiver in a Sender's IS-04 subscription only for an active unicast Sender, as IS-04 requires; for a multicast one it is null, whatever `receiver_id` IS-05 was given (`/active` shows that).
 - **Fixed** (`anyway-control-nmos`): the wait between rounds of failure grows, to 64 s, for every refusal, until everything is registered. It went back to 1 s after any answer that was not a `5xx`, so a single registry that answered `409` was asked about 4,800 times in an hour.
 
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
