@@ -847,6 +847,37 @@ fn a_call_that_fails_mid_registration_is_made_again_at_the_next_registry() {
     assert_eq!(calls, want);
 }
 
+/// Two registries: the first restarts (503) and is well again, then the one
+/// in use goes away. The first is asked again, and waited for if it fails.
+#[test]
+fn when_the_registry_in_use_goes_away_the_ones_that_failed_before_are_asked_again() {
+    for well in [true, false] {
+        let (mut r, _) = registrar();
+        r.set_registries(vec![reg("a", 10), reg("b", 20)]);
+        drive(&mut r, secs(0), ok);
+        let failed = |c: &Call| match c.registry.as_str() {
+            "a" => Answer::Status(503),
+            _ => ok(c),
+        };
+        assert_eq!(drive(&mut r, secs(5), failed), ["HB@a", "HB@b"]);
+        assert!(r.is_registered());
+        r.take_events();
+        r.set_registries(vec![reg("a", 10)]);
+        assert!(!r.is_registered());
+        if well {
+            assert_eq!(drive(&mut r, secs(6), ok), ["HB@a"]);
+            assert!(r.is_registered());
+            continue;
+        }
+        assert_eq!(drive(&mut r, secs(6), failed), ["HB@a"]);
+        let events = r.take_events();
+        let waits = |e: &Event| matches!(e, Event::AllFailed(w) if *w <= BACKOFF_FIRST);
+        assert!(events.iter().any(waits), "{events:?}");
+        assert_eq!(drive(&mut r, secs(7), ok), ["HB@a"]);
+        assert!(r.is_registered());
+    }
+}
+
 #[test]
 fn when_every_registry_fails_it_backs_off_exponentially() {
     /// The waits of nine rounds of failure, from a seed (or the default).

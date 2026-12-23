@@ -532,6 +532,12 @@ impl Registrar {
                 self.stop();
                 return None;
             }
+            if self.pick().is_none() {
+                // The one in use went away, and the others failed before it:
+                // no wait was planned, so each is asked again. If all fail
+                // now, the backoff begins.
+                self.failed.clear();
+            }
             self.current = self.pick();
             self.current?;
             self.link = Link::New;
