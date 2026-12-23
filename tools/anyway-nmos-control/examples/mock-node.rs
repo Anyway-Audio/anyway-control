@@ -119,7 +119,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let shown = Arc::clone(&to);
         std::thread::spawn(move || {
             // What a screen would show, when it changes.
-            let (mut before, mut asks) = (Vec::new(), Vec::new());
+            let (mut before, mut asks, mut one) = (Vec::new(), Vec::new(), Vec::new());
             loop {
                 // (Nobody sits here: which one is said by --card.)
                 let now: Vec<_> = (shown.choices().into_iter())
@@ -128,6 +128,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if now != asks {
                     println!("not registered where there is more than one: {now:?}");
                     asks = now;
+                }
+                let now = shown.taken_for_one();
+                if now != one {
+                    println!("heard on several cards and taken for one: {now:?}");
+                    one = now;
                 }
                 let now: Vec<_> = (shown.listed().into_iter())
                     .map(|l| (l.registry.addr.addr, l.registry.not_used, l.way))

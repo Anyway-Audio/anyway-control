@@ -414,10 +414,11 @@ impl Here {
         } else if of_one_card {
             Which::One(first)
         } else if of_one_name {
-            // (By the card that the routes lead out of. Which one is heard
-            // first is a race that anybody can win.)
+            // (By the card that the routes lead out of, and if that is
+            // neither a person has to say it. Which one is heard first is a
+            // race that anybody can win.)
             let routed = all.iter().find(|(t, _)| t.routed);
-            Which::One(routed.map_or(first, |(_, lead)| lead))
+            routed.map_or(Which::Asks, |(_, lead)| Which::One(lead))
         } else {
             Which::Asks
         }
@@ -781,7 +782,7 @@ mod tests {
         let mut w = Ways::default();
         hear(&mut w, 1, "hall", 5, 2, &both(0));
         hear(&mut w, 2, "hall", 5, 1, &both(0));
-        assert_eq!(which(&w, 9, 5), 2);
+        assert_eq!(which(&w, 9, 5), 9, "the routes lead there by neither");
         // By the card that the routes lead out of, whichever is heard first.
         w.here.get_mut(&at(5)).unwrap().told[1].routed = true;
         assert_eq!(which(&w, 9, 5), 1);

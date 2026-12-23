@@ -22,7 +22,7 @@ use anyway_control_nmos::controller::sources::{Found, Limits, NotUsed, Sources, 
 use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::{TaiTime, Uuid};
-use anyway_control_nmos_net::controller::browse::{self, Choices, Door, LetIn, Look};
+use anyway_control_nmos_net::controller::browse::{self, Choices, Door, LetIn, Look, TakenForOne};
 use anyway_control_nmos_net::controller::client::Network;
 use anyway_control_nmos_net::controller::order::{Ordered, Place};
 use anyway_control_nmos_net::controller::reader::Reader;
@@ -167,7 +167,7 @@ pub struct Session {
     lines: Lines<BufReader<Stdin>>,
     person: bool,
     /// What a person was asked to choose, and has not yet.
-    asked: Vec<Asked>,
+    asked: Said,
 }
 
 /// A change in words, by the names a person knows.
@@ -307,7 +307,7 @@ impl Session {
             stopped: false,
             lines: BufReader::new(tokio::io::stdin()).lines(),
             person: std::io::stdin().is_terminal(),
-            asked: Vec::new(),
+            asked: Said::default(),
         })
     }
 
@@ -500,9 +500,15 @@ impl Session {
         }
     }
 
-    /// Says what a person has to choose, once for each time that it comes up.
-    /// `asked`: what was said, and is so still.
-    fn say_choices(&self, asked: &mut Vec<Asked>, person: bool) {
+    /// Says what a person has to choose, and what is taken for one, once for
+    /// each time that it comes up. `asked`: what was said, and is so still.
+    fn say_choices(&self, asked: &mut Said, person: bool) {
+        let one = self.taken_for_one();
+        for o in one.iter().filter(|o| !asked.1.contains(o)) {
+            println!("{}", one_words(o));
+        }
+        asked.1 = one;
+        let asked = &mut asked.0;
         let choices = self.look.as_ref().map(Look::choices).unwrap_or_default();
         let key = |c: &Choices| {
             let there = c.there.iter().map(|t| t.card.clone()).collect();
@@ -519,11 +525,17 @@ impl Session {
         *asked = keys;
     }
 
+    fn taken_for_one(&self) -> Vec<TakenForOne> {
+        let one = self.look.as_ref().map(Look::taken_for_one);
+        one.unwrap_or_default()
+    }
+
     /// The one that "y" is about: one that would take the place of the one
     /// that is away, with nothing else to choose.
     fn offered(&self) -> Option<(SocketAddr, String)> {
         let mut all = self
             .asked
+            .0
             .iter()
             .filter(|(_, away, there)| away.is_some() && there.len() == 1);
         let (addr, _, there) = all.next()?;
@@ -671,14 +683,8 @@ impl Session {
         for c in &choices {
             println!("{}", asks_words(c, false));
         }
-        let one = self.look.as_ref().map(Look::taken_for_one);
-        for o in one.unwrap_or_default() {
-            let cards = o.cards.join(" and ");
-            println!(
-                "note: {} is heard under one name on {cards}, and taken for one; it is called \
-                 through {}. If they are two networks: --card",
-                o.addr, o.using
-            );
+        for o in self.taken_for_one() {
+            println!("{}", one_words(&o));
         }
         if self.net.is_refused_a_card() {
             println!(
@@ -843,7 +849,7 @@ impl Session {
         let mut before = self.standings();
         let mut taken_over = self.taken_over();
         let until = secs.map(|s| Instant::now() + s);
-        let mut asked = Vec::new();
+        let mut asked = (Vec::new(), self.taken_for_one());
         loop {
             self.say_choices(&mut asked, false);
             let over = async {
@@ -1598,6 +1604,19 @@ fn not_put_back(left: &[journal::Change], early: &[Uuid]) -> String {
 /// An address, the card of the one that is away, and the cards of those that
 /// are there.
 type Asked = (SocketAddr, Option<String>, Vec<String>);
+
+/// What was said of that, and of those that are taken for one.
+type Said = (Vec<Asked>, Vec<TakenForOne>);
+
+fn one_words(o: &TakenForOne) -> String {
+    format!(
+        "note: {} is heard under one name on {}, and taken for one; it is called through {}. If \
+         they are two networks: --card",
+        o.addr,
+        o.cards.join(" and "),
+        o.using
+    )
+}
 
 /// How often it is looked whether a person has to choose.
 const ASKS: Duration = Duration::from_millis(500);
