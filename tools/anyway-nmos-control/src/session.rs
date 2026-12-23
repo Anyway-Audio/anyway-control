@@ -166,6 +166,15 @@ const NAMED: usize = 8;
 /// How many devices an undo looks at together.
 const LOOKS_AT_ONCE: usize = 32;
 
+/// What became of cancels. The others got no answer, or none that says so:
+/// they may still switch.
+#[derive(Default)]
+struct Cancels {
+    cancelled: Vec<Uuid>,
+    /// Before the cancel came.
+    switched: Vec<Uuid>,
+}
+
 /// How a take ended.
 #[derive(Clone, Copy, PartialEq)]
 enum End {
@@ -960,7 +969,7 @@ impl Session {
             .collect();
         if end == End::Stopped {
             let pending = take.undo().pending;
-            for id in self.cancel(pending, when, &names).await? {
+            for id in self.cancel(pending, when, &names).await?.cancelled {
                 may.remove(&id);
             }
         }
@@ -978,16 +987,16 @@ impl Session {
     }
 
     /// Cancels what is scheduled, says for each whether that arrived, and
-    /// gives those of which it did. Another Ctrl-C ends it at once, and says
+    /// gives those of which it did, and those that had switched. Another Ctrl-C ends it at once, and says
     /// what is still to happen.
     async fn cancel(
         &mut self,
         pending: Vec<Entry>,
         when: When,
         names: &HashMap<Uuid, Words>,
-    ) -> Result<Vec<Uuid>, String> {
+    ) -> Result<Cancels, String> {
         if pending.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Cancels::default());
         }
         println!("cancelling {}", pending.len());
         let (take, end) = self
@@ -1012,8 +1021,13 @@ impl Session {
             }
             println!("ended at once; `undo` in a new run cancels or puts back what it can");
         }
-        let cancelled = report.done.iter().map(|l| l.id);
-        Ok(cancelled.collect())
+        let switched = |l: &&Line| l.outcome == Outcome::AlreadySwitched;
+        Ok(Cancels {
+            cancelled: report.done.iter().map(|l| l.id).collect(),
+            switched: (report.not_done.iter().filter(switched))
+                .map(|l| l.id)
+                .collect(),
+        })
     }
 
     /// Carries out a take until it is over, or Ctrl-C was pressed `times`
@@ -1158,19 +1172,14 @@ impl Session {
         let mut good = true;
         let mut todo = journal.changes.clone();
         // Twice: a change may switch right before its cancel arrives.
+        let mut early: Vec<Uuid> = Vec::new();
         for pass in 0..2 {
             let looks = async { Ok(self.look_at(&todo).await) };
             let looks = self.unless_stopped(looks).await;
             // (What the first pass did is said above, one by one.)
             let looks = looks.map_err(|e| match pass {
                 0 => e,
-                _ => {
-                    let names: Vec<&str> = todo.iter().map(|c| c.on.as_str()).collect();
-                    format!(
-                        "stopped; switched before the cancel came, and not put back: {}",
-                        names.join(", ")
-                    )
-                }
+                _ => not_put_back(&todo, &early),
             })?;
             let mut settled: Vec<Uuid> = Vec::new();
             let (mut cancels, mut backs) = (Vec::new(), Vec::new());
@@ -1223,10 +1232,12 @@ impl Session {
                     due: self.start.elapsed() + left,
                 };
                 let all: Vec<Uuid> = cancels.iter().map(|e| e.item.id).collect();
-                let cancelled = self.cancel(cancels, when, &names).await?;
+                let ended = self.cancel(cancels, when, &names).await?;
+                early = ended.switched;
+                // (Looked at again: it has switched, or nobody knows.)
                 switched = all;
-                switched.retain(|id| !cancelled.contains(id));
-                settled.extend(cancelled);
+                switched.retain(|id| !ended.cancelled.contains(id));
+                settled.extend(ended.cancelled);
             }
             if !backs.is_empty() && !self.over {
                 // (Said the other way round: now what it had before.)
@@ -1421,6 +1432,20 @@ fn say(report: &Report, names: &HashMap<Uuid, Words>) {
     }
 }
 
+/// What an undo that was stopped in its second pass leaves: `early`, those
+/// that had switched before their cancel came.
+fn not_put_back(left: &[journal::Change], early: &[Uuid]) -> String {
+    let mut out = "stopped".to_string();
+    for c in left {
+        let words = match early.contains(&c.saved.id) {
+            true => "switched before the cancel came, and is not put back",
+            false => "did not answer the cancel, and may still switch",
+        };
+        out += &format!("; {} {words}", c.on);
+    }
+    out
+}
+
 /// "found by DNS server 192.0.2.10, last confirmed 5 min ago". Of one that
 /// announces itself and is there, nothing: that is the usual case.
 fn found_words(way: Way, ago: Option<Duration>) -> String {
@@ -1469,5 +1494,32 @@ fn plays(s: &Sources, receiver: &str) -> String {
                     .map_or(format!("sender {id}, in no list"), |s| format!("{s}"))
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_undo_that_is_stopped_says_what_it_leaves_and_no_more_than_it_knows() {
+        let change = |on: &str, id: u8| -> journal::Change {
+            let id = Uuid::new_v4([id; 16]);
+            let saved = serde_json::json!({"is_sender": false, "id": id,
+                "addr": "192.0.2.1:80", "version": "v1.1", "base": "/", "node": null,
+                "node_api": null, "before": "{}", "asked": "{}", "time": null});
+            journal::Change {
+                saved: serde_json::from_value(saved).unwrap(),
+                on: on.into(),
+                before: String::new(),
+                given: String::new(),
+            }
+        };
+        let left = [change("In 1 on Amp 1", 1), change("In 1 on Amp 2", 2)];
+        assert_eq!(
+            not_put_back(&left, &[left[0].saved.id]),
+            "stopped; In 1 on Amp 1 switched before the cancel came, and is not put back; \
+             In 1 on Amp 2 did not answer the cancel, and may still switch"
+        );
     }
 }

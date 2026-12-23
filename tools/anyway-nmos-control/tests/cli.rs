@@ -103,7 +103,20 @@ impl Hall {
     }
 
     fn spawn(&self, command: &[&str]) -> tokio::process::Child {
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_anyway-nmos-control"))
+        let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_anyway-nmos-control"));
+        #[cfg(unix)]
+        // SAFETY: between fork and exec only `signal` is called, which is
+        // async-signal-safe, with a signal and a handler that exist.
+        #[allow(unsafe_code)]
+        unsafe {
+            // A closed terminal ends it, also where the tests were started by
+            // `nohup`, which has it ignored in all that they start.
+            program.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        program
             .args(["--this-machine", "--registry", &self.registry.to_string()])
             .arg("--undo-folder")
             .arg(&self.folder)

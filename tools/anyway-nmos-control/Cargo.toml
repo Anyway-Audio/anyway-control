@@ -26,5 +26,9 @@ tokio = { version = "1.44", default-features = false, features = ["process"] }
 anyway-control-nmos = { path = "../../crates/anyway-control-nmos", features = ["registry"] }
 anyway-control-nmos-net = { path = "../../crates/anyway-control-nmos-net", features = ["registry"] }
 
+# To close the terminal of a program that a test started.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
 [[example]]
 name = "mock-node"
