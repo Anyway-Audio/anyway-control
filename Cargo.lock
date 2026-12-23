@@ -176,11 +176,15 @@ dependencies = [
 name = "anyway-control-nmos"
 version = "0.1.0-beta.7"
 dependencies = [
+ "anyway-http",
  "boon",
+ "futures-util",
  "regex",
  "serde",
  "serde_json",
  "sha1",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -224,6 +228,17 @@ dependencies = [
  "libc",
  "socket2 0.5.10",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "anyway-http"
+version = "0.1.0-beta.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d81002d1c6de87504759fd9ac08ee728961e984beec72a1c4684571843499eb"
+dependencies = [
+ "httparse",
+ "if-addrs",
+ "tokio",
 ]
 
 [[package]]

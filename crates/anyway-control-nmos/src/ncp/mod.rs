@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! IS-12, the NMOS Control Protocol, with no I/O: the MS-05-02 device
+//! IS-12, the NMOS Control Protocol, with no I/O (but in `net`, behind
+//! the feature `is12-net`): the MS-05-02 device
 //! model of a device whose Receivers and Senders are monitored
 //! (BCP-008-01 and BCP-008-02), and the JSON messages a controller sends
 //! it. docs/design/nmos-is12.md is the design.
@@ -20,6 +21,8 @@ mod device;
 pub mod message;
 pub mod model_files;
 pub mod monitor;
+#[cfg(feature = "is12-net")]
+pub mod net;
 
 pub use device::{Config, Device, Direction, Host, Monitored, NoLabels, SessionId};
 pub use message::ElementId;

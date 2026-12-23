@@ -5,7 +5,7 @@
 //! is a session of one [`Device`].
 //!
 //! The listener is the program's: it applies its peer filter, reads the
-//! request ([`http::read_request`]) and hands a WebSocket request to
+//! request (`anyway_http::io::read_unchecked`, say) and hands a WebSocket request to
 //! [`Ncp::upgrade`]. This module checks the path, the `Host` and the
 //! `Origin` as the registry's WebSocket does (browsers do not apply CORS
 //! to WebSockets, so the server must), holds its own limits on sessions
@@ -19,10 +19,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use anyway_control_nmos::api::Cors;
-use anyway_control_nmos::guard;
-use anyway_control_nmos::ncp::message::MAX_MESSAGE_BYTES;
-use anyway_control_nmos::ncp::{Access, Device, Host, SessionId, PATH};
+pub use anyway_http::head::UncheckedRequest;
+use anyway_http::head::{encode, reason, Response};
+pub use anyway_http::io::Pieces;
+use anyway_http::io::{write_all, WRITE_TIMEOUT};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -31,8 +31,11 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-use crate::http;
-use crate::peer::canonical;
+use super::message::MAX_MESSAGE_BYTES;
+use super::{Access, Device, Host, SessionId, PATH};
+use crate::api::Cors;
+use crate::guard;
+use crate::is05::NmosError;
 
 /// The messages that may wait for one session; one more and it is closed.
 pub const MAX_WAITING_MESSAGES: usize = 64;
@@ -93,6 +96,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic elsewhere does not stop the sessions: what is locked is a
     // set of values, each replaced whole.
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A whole refusal, with the NMOS error body, that ends the connection.
+fn refusal(status: u16) -> Vec<u8> {
+    let mut r = Response::new(status);
+    r.headers.push(("Content-Type", "application/json".into()));
+    r.body = serde_json::to_vec(&NmosError::new(status, reason(status))).unwrap_or_default();
+    encode(&r, true)
 }
 
 /// A session's place, given back when it is dropped.
@@ -156,7 +167,7 @@ impl Shared {
     }
 
     fn seat(&self, peer: IpAddr) -> Option<Seat<'_>> {
-        let peer = canonical(peer);
+        let peer = peer.to_canonical();
         let mut seats = lock(&self.seats);
         let all: usize = seats.values().sum();
         let mine = seats.get(&peer).copied().unwrap_or(0);
@@ -168,7 +179,7 @@ impl Shared {
     }
 
     /// The status to refuse a request with, or what its session may do.
-    fn check(&self, request: &http::Request, access: Access) -> Result<Access, u16> {
+    fn check(&self, request: &UncheckedRequest, access: Access) -> Result<Access, u16> {
         let path = request.target.split('?').next().unwrap_or("");
         if path.strip_suffix('/').unwrap_or(path) != PATH {
             return Err(404);
@@ -241,7 +252,7 @@ impl Ncp {
     pub async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut stream: S,
-        request: &http::Request,
+        request: &UncheckedRequest,
         peer: IpAddr,
         access: Access,
     ) {
@@ -252,7 +263,7 @@ impl Ncp {
         let (access, _seat) = match taken {
             Ok(t) => t,
             Err(status) => {
-                let _ = http::write_all(&mut stream, &http::refusal(status)).await;
+                let _ = write_all(&mut stream, &refusal(status)).await;
                 return;
             }
         };
@@ -261,7 +272,7 @@ impl Ncp {
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
             derive_accept_key(key.as_bytes())
         );
-        if !http::write_all(&mut stream, accept.as_bytes()).await {
+        if !write_all(&mut stream, accept.as_bytes()).await {
             return;
         }
         let mut config = WebSocketConfig::default();
@@ -298,11 +309,11 @@ impl Shared {
                 text = rx.recv() => {
                     let Some(text) = text else {
                         // Dropped for falling behind.
-                        let _ = tokio::time::timeout(http::WRITE_TIMEOUT, ws.close(None)).await;
+                        let _ = tokio::time::timeout(WRITE_TIMEOUT, ws.close(None)).await;
                         break;
                     };
                     let len = text.len();
-                    let sent = tokio::time::timeout(http::WRITE_TIMEOUT, ws.send(Message::text(text))).await;
+                    let sent = tokio::time::timeout(WRITE_TIMEOUT, ws.send(Message::text(text))).await;
                     waiting.fetch_sub(len, Ordering::Relaxed);
                     if !matches!(sent, Ok(Ok(()))) {
                         break;
@@ -330,7 +341,7 @@ impl Shared {
                     if heard.elapsed() > every * 2 + every / 2 {
                         break;
                     }
-                    let sent = tokio::time::timeout(http::WRITE_TIMEOUT, ws.send(Message::Ping(Vec::new().into()))).await;
+                    let sent = tokio::time::timeout(WRITE_TIMEOUT, ws.send(Message::Ping(Vec::new().into()))).await;
                     if !matches!(sent, Ok(Ok(()))) {
                         break;
                     }

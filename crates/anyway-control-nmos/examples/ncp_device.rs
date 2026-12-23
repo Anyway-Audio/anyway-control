@@ -6,12 +6,13 @@
 //! (docs/design/nmos-is12.md). Its statuses are made up, so it says
 //! nothing about a real device.
 //!
-//! `cargo run --example ncp_device --features is12 -- [PORT]`
+//! `cargo run --example ncp_device --features is12-net -- [PORT]`
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use anyway_control_nmos::api::Request;
 use anyway_control_nmos::api::{Api, Applied, Cors, Face, NodeResources, TransportFileAnswer};
 use anyway_control_nmos::id::{IdScheme, Uuid};
 use anyway_control_nmos::is04::{
@@ -23,14 +24,21 @@ use anyway_control_nmos::is05::{
     NmosError, ReceiverLeg, ReceiverStaged, SenderStaged, TransportFile,
 };
 use anyway_control_nmos::ncp::monitor::{Observation, Reading};
+use anyway_control_nmos::ncp::net::{Ncp, Options, Pieces};
 use anyway_control_nmos::ncp::{
     Access, Config, Device, Direction, Host, Monitored, CONTROL_NCP_V1_0, PATH,
 };
 use anyway_control_nmos::TaiTime;
-use anyway_control_nmos_net::ncp::{Ncp, Options};
-use anyway_control_nmos_net::{http, tai_now};
+use anyway_http::head::{encode, Response};
+use anyway_http::io::{read_unchecked, write_all};
 use serde_json::Map;
 use tokio::net::TcpListener;
+
+/// TAI: the system clock and 37 s.
+fn tai_now() -> TaiTime {
+    let utc = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    TaiTime::from_duration(utc + Duration::from_secs(37))
+}
 
 /// Nothing is connected to: the Node API alone is served.
 struct NoConnections;
@@ -199,20 +207,36 @@ async fn main() -> std::io::Result<()> {
         let (stream, peer) = listener.accept().await?;
         let (ncp, api) = (ncp.clone(), api.clone());
         tokio::spawn(async move {
-            let mut stream = http::Pieces::new(stream);
+            let mut stream = Pieces::new(stream);
             let mut carry = Vec::new();
-            while let Ok(request) = http::read_request(&mut stream, &mut carry).await {
+            while let Ok(request) = read_unchecked(&mut stream, &mut carry).await {
                 if Ncp::is_for(&request.target) {
                     ncp.upgrade(stream, &request, peer.ip(), Access::Administer)
                         .await;
                     return;
                 }
                 let answer = match api.lock() {
-                    Ok(mut a) => a.handle(&request.as_api(), tai_now(), &mut NoConnections),
+                    Ok(mut a) => {
+                        let mut r =
+                            Request::new(&request.method, &request.target).with_body(&request.body);
+                        r.host = request.host.as_deref();
+                        r.origin = request.origin.as_deref();
+                        r.content_type = request.content_type.as_deref();
+                        r.request_headers = request.request_headers.as_deref();
+                        a.handle(&r, tai_now(), &mut NoConnections)
+                    }
                     Err(_) => return,
                 };
-                let bytes = http::encode(&answer, request.close);
-                if !http::write_all(&mut stream, &bytes).await || request.close {
+                let bytes = encode(
+                    &Response {
+                        status: answer.status,
+                        headers: answer.headers,
+                        body: answer.body,
+                        send_body: answer.send_body,
+                    },
+                    request.close,
+                );
+                if !write_all(&mut stream, &bytes).await || request.close {
                     return;
                 }
             }

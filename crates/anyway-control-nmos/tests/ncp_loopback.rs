@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Chase Fiore
 
-//! IS-12 sessions over loopback TCP (feature `is12`): the handshake's
+//! IS-12 sessions over loopback TCP (feature `is12-net`): the handshake's
 //! refusals, the limits, commands and notifications.
 
 use std::net::SocketAddr;
@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use anyway_control_nmos::api::Cors;
 use anyway_control_nmos::ncp::monitor::{Observation, Reading};
+use anyway_control_nmos::ncp::net::{Ncp, Options, Pieces};
 use anyway_control_nmos::ncp::{Access, Config, Device, Direction, Monitored, NoLabels, PATH};
 use anyway_control_nmos::Uuid;
-use anyway_control_nmos_net::http;
-use anyway_control_nmos_net::ncp::{Ncp, Options};
+use anyway_http::io::read_unchecked;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -41,10 +41,8 @@ async fn start(options: Options, access: Access) -> (SocketAddr, Ncp) {
             let (stream, peer) = listener.accept().await.unwrap();
             let ncp = serving.clone();
             tokio::spawn(async move {
-                let mut stream = http::Pieces::new(stream);
-                let request = http::read_request(&mut stream, &mut Vec::new())
-                    .await
-                    .unwrap();
+                let mut stream = Pieces::new(stream);
+                let request = read_unchecked(&mut stream, &mut Vec::new()).await.unwrap();
                 ncp.upgrade(stream, &request, peer.ip(), access).await;
             });
         }

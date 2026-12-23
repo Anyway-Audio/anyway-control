@@ -34,9 +34,6 @@ default = []
 # connections of its subscriptions. Brings the AMWA schemas (and their
 # validator) in through anyway-control-nmos's feature of the same name.
 registry = ["anyway-control-nmos/registry", "dep:tokio-tungstenite", "dep:futures-util"]
-# Module ncp: IS-12 WebSocket sessions on a listener's upgraded
-# connections.
-is12 = ["anyway-control-nmos/is12", "dep:tokio-tungstenite", "dep:futures-util"]
 # Module announce: the registry's _nmos-register._tcp and _nmos-query._tcp
 # advertisements by multicast DNS.
 announce = ["registry", "dep:anyway-dns"]
@@ -44,20 +41,10 @@ announce = ["registry", "dep:anyway-dns"]
 [dev-dependencies]
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 serde_json = "1.0.157"
-futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
-tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 
 [[test]]
 name = "registry_loopback"
 required-features = ["registry"]
-
-[[test]]
-name = "ncp_loopback"
-required-features = ["is12"]
-
-[[example]]
-name = "ncp_device"
-required-features = ["is12"]
 
 [package.metadata.docs.rs]
 all-features = true

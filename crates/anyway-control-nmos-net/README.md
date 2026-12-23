@@ -22,10 +22,6 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
   ping for two intervals, is closed: the client of a persistent subscription
   connects again and is sent the whole state; one of a non-persistent
   subscription makes a new subscription first.
-- **IS-12 sessions** (feature `is12`, `ncp::Ncp`): the WebSocket sessions of
-  the status monitors, on a connection the program's own listener read an
-  upgrade request from. At most 16, 4 from one address; one that does not
-  read (64 messages or 4 MiB waiting) or answers no ping is closed.
 - **DNS-SD** (feature `announce`): the registry's `_nmos-register._tcp`,
   `_nmos-query._tcp` and legacy `_nmos-registration._tcp` advertisements by
   multicast DNS, through `anyway-dns`. Only when the program asks for it.

@@ -6,7 +6,8 @@
 How an Anyway device tells any NMOS controller whether each of its
 Receivers and Senders works. Written 2026-12-22. The model and the
 messages are `anyway-control-nmos`'s module `ncp` (feature `is12`, no
-I/O); the WebSocket is `anyway-control-nmos-net`'s module `ncp`.
+I/O); the WebSocket is
+`ncp::net` (feature `is12-net`), the crate's only I/O.
 
 ## Specifications followed
 

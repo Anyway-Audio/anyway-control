@@ -29,6 +29,15 @@ sha1 = { version = "0.11", default-features = false }
 # Rust, MIT OR Apache-2.0.
 boon = { version = "0.6.1", optional = true }
 
+# Module ncp::net (feature is12-net) only: the WebSocket sessions.
+# Anyway Base's HTTP: the request read, refusals, writes under a time.
+anyway-http = { version = "0.1.0-beta.10", features = ["tokio"], optional = true }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "rt", "sync", "time"], optional = true }
+# The WebSocket protocol, handshake only: no client connect, no TLS. MIT.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
+# send and next on the WebSocket stream.
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"], optional = true }
+
 [features]
 default = []
 # Module registry: the IS-04 Registration API and Query API with no I/O,
@@ -38,6 +47,9 @@ registry = ["dep:boon"]
 # monitors with no I/O, and the AMWA class and datatype descriptors
 # compiled in.
 is12 = []
+# Module ncp::net: the sessions over WebSocket, with tokio. The one part of
+# this crate that does I/O; no other feature turns it on.
+is12-net = ["is12", "dep:anyway-http", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
 
 [dev-dependencies]
 # A JSON Schema validator (draft-04 to 2020-12) in Rust, MIT OR Apache-2.0:
@@ -47,6 +59,8 @@ boon = "0.6.1"
 # Runs the multicast pattern this crate advertises, to check it admits
 # what the hand-written check admits (tests/multicast_pattern.rs).
 regex = "1.13.2"
+# The sessions' test and example (feature is12-net).
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
 
 [[test]]
 name = "registry"
@@ -55,6 +69,14 @@ required-features = ["registry"]
 [[test]]
 name = "ncp"
 required-features = ["is12"]
+
+[[test]]
+name = "ncp_loopback"
+required-features = ["is12-net"]
+
+[[example]]
+name = "ncp_device"
+required-features = ["is12-net"]
 
 # As the other published crates.
 [package.metadata.docs.rs]
