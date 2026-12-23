@@ -221,21 +221,21 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.8"
+version = "0.1.0-beta.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f43eca76942f92c689595a59ddc77b10e8f7c0690bfe58deb50c37e8b513ea6"
+checksum = "468f90727f60f2e54b335b6d5bf7d8fcbad60b23223c5d6cf9f010964a8ce66f"
 dependencies = [
  "if-addrs",
  "libc",
- "socket2 0.5.10",
- "windows-sys 0.61.2",
+ "socket2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.10"
+version = "0.1.0-beta.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d81002d1c6de87504759fd9ac08ee728961e984beec72a1c4684571843499eb"
+checksum = "4aaea736db4ba89826afb85b2eb7cd2aa0ac266bb924fcb4b73165f426f91812"
 dependencies = [
  "httparse",
  "if-addrs",
@@ -254,9 +254,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-trust"
-version = "0.1.0-beta.10"
+version = "0.1.0-beta.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "527067d4b251b5177563df14f1e357e8c21ec9ef4f39422861a817482c0cf094"
+checksum = "2e6a5637ed61f2377cbf9ad96d3a07a219748c9def0021087a5413315ee9347c"
 dependencies = [
  "base64ct",
  "hmac",
@@ -1493,16 +1493,6 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "socket2"
-version = "0.5.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e22376abed350d73dd1cd119b57ffccad95b4e585a7cda43e286245ce23c0678"
-dependencies = [
- "libc",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "socket2"
 version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
@@ -1654,7 +1644,7 @@ dependencies = [
  "mio",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2 0.6.7",
+ "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
 ]

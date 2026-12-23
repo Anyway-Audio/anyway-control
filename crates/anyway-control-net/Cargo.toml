@@ -37,7 +37,7 @@ if-addrs = { version = "=0.16.0", optional = true }
 # or MIT.
 # Keys, pairing and the store of approved peers, from Anyway Base: a range,
 # as anyway-dns.
-anyway-trust = { version = "0.1.0-beta.10", optional = true }
+anyway-trust = { version = "0.1.0-beta.11", optional = true }
 # The device's part of that store.
 serde = { version = "1.0.230", features = ["derive"], optional = true }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"], optional = true }
