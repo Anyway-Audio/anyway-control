@@ -9,6 +9,9 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Fixed** (`anyway-control-nmos`): `registration::Registrar` after a `409`. The Node is unregistered at the API version the registry's `Location` names and registered again at v1.3, as IS-04 requires, and so is any resource below it; before, it was never unregistered. Give the header with the new `Registrar::answer_at`; without it a `409` counts as a failure, as before.
+- **Fixed** (`anyway-control-nmos`): the wait between rounds of failure grows, to 64 s, for every refusal, until everything is registered. It went back to 1 s after any answer that was not a `5xx`, so a single registry that answered `409` was asked about 4,800 times in an hour.
+
 ## 0.1.0-beta.11 (2026-12-23), IS-12 status monitoring, IS-08 channel mapping, IS-09 system settings, the controller's side of NMOS (a library, no network client yet)
 
 The nine crates on crates.io move to `0.1.0-beta.11` together, each requiring the others at exactly that version. `anyway-dns`, `anyway-http` and `anyway-trust`, crates of Anyway Base, are now required at `0.1.0-beta.11`.
