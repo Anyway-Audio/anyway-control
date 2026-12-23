@@ -50,6 +50,10 @@ struct Rig {
     /// For each socket: the most bytes of its first message, of a later
     /// one, and whether the first has come.
     message_limits: BTreeMap<SocketId, (usize, usize, bool)>,
+    /// The network is down: no call is answered, no socket opens.
+    lose: bool,
+    /// How long the registry takes over each HTTP answer.
+    slow: Duration,
 }
 
 fn resources() -> Vec<(&'static str, Value)> {
@@ -90,6 +94,8 @@ fn rig_with(api: Api, config: Config) -> Rig {
         no_subscriptions: false,
         calls: Vec::new(),
         message_limits: BTreeMap::new(),
+        lose: false,
+        slow: Duration::ZERO,
     }
 }
 
@@ -183,6 +189,12 @@ impl Rig {
                 limit,
                 ..
             } => {
+                if self.lose {
+                    let now = self.mono();
+                    self.m
+                        .answer(now, id, Outcome::Failed(Failure::NoConnection));
+                    return;
+                }
                 let now = self.tick();
                 let mut req = Request::new(method, &target).with_host(HOST);
                 let body = body.unwrap_or_default();
@@ -214,6 +226,7 @@ impl Rig {
                         })
                     }
                 };
+                self.advance(self.slow);
                 let now = self.mono();
                 self.m.answer(now, id, outcome);
             }
@@ -229,6 +242,7 @@ impl Rig {
                 let now = self.tick();
                 let mono = self.mono();
                 match self.r.websocket_target(&target) {
+                    _ if self.lose => self.m.closed(mono, socket, Closed::Other),
                     Some(subscription) => {
                         let (connection, out) = self.r.connect(subscription, now).unwrap();
                         self.sockets.insert(socket, connection);
@@ -243,6 +257,27 @@ impl Rig {
                     self.r.disconnect(connection);
                 }
             }
+        }
+    }
+
+    /// The network goes down: every socket ends.
+    fn cut(&mut self) {
+        self.lose = true;
+        let now = self.mono();
+        for (socket, connection) in std::mem::take(&mut self.sockets) {
+            self.r.disconnect(connection);
+            self.m.closed(now, socket, Closed::Other);
+        }
+    }
+
+    /// The registry begins again, holding nothing.
+    fn restart(&mut self, salt: u8) {
+        let mut rc = registry::Config::new(Uuid::new_v4([salt; 16]));
+        rc.expiry = Duration::from_secs(86_400);
+        self.r = Registry::new(rc).unwrap();
+        let now = self.mono();
+        for (socket, _) in std::mem::take(&mut self.sockets) {
+            self.m.closed(now, socket, Closed::Other);
         }
     }
 
@@ -1876,4 +1911,456 @@ fn a_registry_without_paging_is_read_whole_by_full_walks_only() {
     let (_, target) = http(&mut m, then);
     assert!(target.contains("/devices?"), "{target}");
     assert_eq!((m.len(), m.too_large()), (3, 1));
+}
+
+// The review of 12-22 (third), its probes as tests.
+
+fn status(status: u16) -> Outcome {
+    Outcome::Answer(HttpAnswer {
+        status,
+        paging_until: None,
+        body: Vec::new(),
+    })
+}
+
+/// A registry mirror that has been told there are no subscriptions.
+fn polled_with(config: Config) -> Mirror {
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    let (id, _) = http(&mut m, Duration::ZERO);
+    m.answer(Duration::ZERO, id, status(501));
+    m
+}
+
+/// Answers every call due at `now`: `nodes` as the Nodes in one page,
+/// nothing of the other kinds, `newest` as the newest update of every
+/// kind, and 404 to a read by ID.
+fn answer_walk(m: &mut Mirror, now: Duration, nodes: &[Value], newest: &str) {
+    while let Some(call) = m.poll(now) {
+        let Call::Http { id, target, .. } = call else {
+            continue;
+        };
+        if target.contains("paging.order=update&paging.limit=1") {
+            m.answer(now, id, page(json!([]), newest));
+        } else if !target.contains('?') {
+            m.answer(now, id, status(404));
+        } else if target.contains("/nodes?") && target.ends_with("paging.since=0:0") {
+            m.answer(now, id, page(json!(nodes), "5:0"));
+        } else {
+            m.answer(now, id, page(json!([]), "5:0"));
+        }
+    }
+}
+
+#[test]
+fn a_pinned_resource_that_cannot_be_read_does_not_stop_the_mirror() {
+    // 1a: 409 (our own registry's answer for one registered at another
+    // version), or any other no, is passed over.
+    for refusal in [409u16, 400, 500, 301] {
+        let mut m = polled_with(Config::default());
+        m.set_pinned(&[(Kind::Sender, id_of(&thing(7)))]);
+        let now = Duration::ZERO;
+        let (id, target) = http(&mut m, now);
+        assert!(target.contains("/senders/"), "{target}");
+        m.answer(now, id, status(refusal));
+        answer_walk(&mut m, now, &[thing(1)], "9:0");
+        assert_eq!(m.freshness(), Freshness::Live, "{refusal}");
+        assert_eq!(m.len(), 1);
+    }
+    // No answer at all to it: the walk goes on, and it is asked again
+    // later.
+    let mut m = polled_with(Config::default());
+    m.set_pinned(&[(Kind::Sender, id_of(&thing(7)))]);
+    let (id, _) = http(&mut m, secs(0));
+    m.answer(secs(0), id, Outcome::Failed(Failure::Timeout));
+    answer_walk(&mut m, secs(0), &[thing(1)], "9:0");
+    assert_eq!(m.freshness(), Freshness::Live);
+    assert!(m.wake_at(secs(1)).is_some_and(|at| at <= secs(5)));
+    let (_, target) = http(&mut m, secs(5));
+    assert!(target.contains("/senders/"), "{target}");
+}
+
+#[test]
+fn a_shorter_list_of_pins_loses_no_call() {
+    // 1b: the list shrinks between an answer and the next poll, and
+    // while a read by ID is out.
+    let pins: Vec<(Kind, Uuid)> = (1..=3).map(|n| (Kind::Node, id_of(&thing(n)))).collect();
+    for shrink_while_out in [false, true] {
+        let mut m = polled_with(Config::default());
+        m.set_pinned(&pins);
+        let now = Duration::ZERO;
+        let (id, _) = http(&mut m, now);
+        if shrink_while_out {
+            m.set_pinned(&pins[..1]);
+            m.answer(now, id, ok(thing(1)));
+        } else {
+            m.answer(now, id, ok(thing(1)));
+            m.set_pinned(&pins[..1]);
+        }
+        // Something is always due, or out, until the walk is done.
+        assert_eq!(m.wake_at(now), Some(now));
+        answer_walk(&mut m, now, &[thing(1), thing(2)], "9:0");
+        assert_eq!(m.freshness(), Freshness::Live, "{shrink_while_out}");
+        assert_eq!(m.len(), 2);
+        assert!(m.wake_at(now).is_some(), "the next walk has its time");
+    }
+}
+
+#[test]
+fn a_read_by_id_takes_only_the_id_asked_for() {
+    // 5: the answer carries another resource.
+    let mut m = polled_with(Config::default());
+    m.set_pinned(&[(Kind::Node, id_of(&thing(1)))]);
+    let (id, _) = http(&mut m, secs(0));
+    m.answer(secs(0), id, ok(thing(2)));
+    assert_eq!((m.len(), m.malformed()), (0, 1));
+}
+
+#[test]
+fn a_walk_has_one_deadline_and_a_byte_cap() {
+    // 2: every call is answered within its own time, and the walk never
+    // ends. It ends: stale, when its one deadline has passed.
+    let mut config = Config::default();
+    config.page_limit = 1;
+    config.max_pages = 1_000_000;
+    let mut m = polled_with(config.clone());
+    answer_walk(&mut m, secs(0), &[thing(1)], "9:0");
+    assert_eq!(m.freshness(), Freshness::Live);
+    let begun = secs(40);
+    let mut now = begun;
+    let mut n = 0u32;
+    let mut calls = 0;
+    while m.freshness() == Freshness::Live {
+        let Some(Call::Http { id, target, .. }) = m.poll(now) else {
+            now = m.wake_at(now).expect("something is due");
+            continue;
+        };
+        calls += 1;
+        assert!(calls < 1_000, "the walk never ended");
+        now += Duration::from_millis(4_900);
+        if target.contains("paging.limit=1&paging.since") {
+            // One more Node on every page, each a little later.
+            n += 1;
+            m.answer(now, id, page(json!([thing(n)]), &format!("{}:0", 10 + n)));
+        } else {
+            m.answer(now, id, page(json!([]), "9:0"));
+        }
+    }
+    assert!(
+        matches!(
+            m.freshness(),
+            Freshness::Stale {
+                reason: StaleReason::WalkTooLong,
+                ..
+            }
+        ),
+        "{:?}",
+        m.freshness()
+    );
+    assert!(now <= begun + config.walk_timeout + secs(5), "{now:?}");
+    // A deadline that comes while a call is out is a time to wake at.
+    // And the bytes of one walk are bounded.
+    let mut config = Config::default();
+    config.walk_bytes = 300;
+    let mut m = polled_with(config);
+    let things: Vec<Value> = (1..=6).map(thing).collect();
+    answer_walk(&mut m, secs(0), &things, "9:0");
+    assert!(
+        matches!(
+            m.freshness(),
+            Freshness::Stale {
+                reason: StaleReason::WalkTooLarge,
+                ..
+            }
+        ),
+        "{:?}",
+        m.freshness()
+    );
+}
+
+#[test]
+fn a_polled_mirror_says_as_of_when() {
+    let mut m = polled_with(Config::default());
+    assert_eq!(m.as_of(secs(0)).changes, None);
+    answer_walk(&mut m, secs(3), &[thing(1)], "9:0");
+    let as_of = m.as_of(secs(4));
+    assert_eq!(
+        (as_of.changes, as_of.deletions),
+        (Some(secs(3)), Some(secs(3)))
+    );
+    // An ask for what changed: changes as of then, deletions as before.
+    answer_walk(&mut m, secs(9), &[thing(1)], "9:0");
+    let as_of = m.as_of(secs(10));
+    assert_eq!(
+        (as_of.changes, as_of.deletions),
+        (Some(secs(9)), Some(secs(3)))
+    );
+    // A walk that takes its time: as of when it began, not when it
+    // ended (what changed meanwhile, behind the page being read, it did
+    // not see).
+    let begun = secs(60);
+    let mut now = begun;
+    while let Some(Call::Http { id, .. }) = m.poll(now) {
+        now += secs(1);
+        m.answer(now, id, page(json!([]), "9:0"));
+    }
+    assert!(now > begun + secs(5));
+    let as_of = m.as_of(now);
+    assert_eq!((as_of.changes, as_of.deletions), (Some(begun), Some(begun)));
+    // A subscribed mirror that is live: now, less the rate asked of the
+    // subscription.
+    let (m, _) = live_with(Config::default(), &[thing(1)]);
+    let late = secs(10) - Duration::from_millis(100);
+    assert_eq!(m.as_of(secs(10)).changes, Some(late));
+}
+
+#[test]
+fn an_update_that_is_not_taken_marks_the_copy_outdated() {
+    // 3: full, and the update is larger than what is held.
+    let small = thing(1);
+    let mut config = Config::default();
+    config.max_bytes = small.to_string().len() + 10;
+    let (mut m, sockets) = live_with(config, core::slice::from_ref(&small));
+    let id = id_of(&small);
+    assert!(m.is_confirmed(Kind::Node, id));
+    let _ = m.take_events();
+    let mut grown = small.clone();
+    grown["description"] = json!("x".repeat(100));
+    let update = |post: &Value| {
+        grain(vec![
+            json!({"path": small["id"], "pre": small, "post": post}),
+        ])
+    };
+    m.grain(secs(2), sockets[0], &update(&grown));
+    let e = m.get(Kind::Node, id).unwrap();
+    assert!(e.outdated && !e.text.contains("xxx"));
+    assert!(
+        !m.is_confirmed(Kind::Node, id),
+        "an old copy is not the registry's"
+    );
+    assert_eq!(m.take_events().changes, [(Kind::Node, id, Change::Changed)]);
+    assert_eq!(m.left_out(), 1);
+    // The same update again is no second event.
+    m.grain(secs(2), sockets[0], &update(&grown));
+    assert_eq!(m.take_events().changes, []);
+    // One that fits is taken, and the mark goes.
+    m.grain(secs(3), sockets[0], &update(&small));
+    assert!(m.is_confirmed(Kind::Node, id));
+    assert_eq!(m.take_events().changes, [(Kind::Node, id, Change::Changed)]);
+    // The same for an update over the bound for one resource.
+    let mut config = Config::default();
+    config.max_resource_bytes = 200;
+    let (mut m, sockets) = live_with(config, core::slice::from_ref(&small));
+    grown["description"] = json!("x".repeat(300));
+    m.grain(secs(2), sockets[0], &update(&grown));
+    assert!(m.get(Kind::Node, id).unwrap().outdated);
+    assert!(!m.is_confirmed(Kind::Node, id));
+    assert_eq!(m.too_large(), 1);
+}
+
+#[test]
+fn a_second_loss_does_not_end_the_grace_time_early() {
+    // 4a: a new registry comes up empty, the link drops again, and the
+    // next first Grains are from "the same instance".
+    let things = [thing(1), thing(2)];
+    let mut m = Mirror::new(source(Api::Query), Config::default(), 5);
+    let sockets = sync_nodes(&mut m, secs(1), &things, Some("a1"));
+    m.closed(secs(10), sockets[0], Closed::Other);
+    let sockets = sync_nodes(&mut m, secs(12), &[], Some("b2"));
+    let until = m.unconfirmed().unwrap().until;
+    assert_eq!(until, secs(42));
+    m.closed(secs(13), sockets[0], Closed::Other);
+    sync_nodes(&mut m, secs(15), &[], Some("b2"));
+    while m.poll(secs(15)).is_some() {}
+    assert_eq!(m.len(), 2, "they wait out their time");
+    assert_eq!(m.unconfirmed().unwrap().until, until);
+    while m.poll(secs(41)).is_some() {}
+    assert_eq!(m.len(), 2);
+    while m.poll(secs(42)).is_some() {}
+    assert_eq!(m.len(), 0);
+}
+
+#[test]
+fn a_polled_registry_that_began_again_between_two_walks_is_a_loss() {
+    // 4b: no call failed. The newest update went backwards.
+    let mut m = polled_with(Config::default());
+    answer_walk(&mut m, secs(0), &[thing(1), thing(2)], "9:0");
+    assert_eq!((m.len(), m.freshness()), (2, Freshness::Live));
+    let next = secs(0) + m.last_walk().unwrap().next_in;
+    answer_walk(&mut m, next, &[], "2:0");
+    assert_eq!(m.freshness(), Freshness::Live);
+    assert_eq!(m.len(), 2, "kept for the grace time");
+    let unconfirmed = m.unconfirmed().unwrap();
+    assert_eq!((unconfirmed.count, unconfirmed.until), (2, next + secs(30)));
+    assert!(!m.is_confirmed(Kind::Node, id_of(&thing(1))));
+    // One comes back; the other goes when the time ends.
+    answer_walk(&mut m, next + secs(29), &[thing(1)], "3:0");
+    answer_walk(&mut m, next + secs(31), &[thing(1)], "3:0");
+    assert!(m.get(Kind::Node, id_of(&thing(1))).is_some());
+    assert!(m.get(Kind::Node, id_of(&thing(2))).is_none());
+}
+
+#[test]
+fn what_is_pinned_while_live_and_full_is_read_at_once() {
+    // 5: subscribed and full; the pin comes after the sync.
+    let things: Vec<Value> = (1..=6).map(thing).collect();
+    let mut config = Config::default();
+    config.max_resources = 3;
+    let (mut m, _) = live_with(config, &things);
+    assert_eq!(m.len(), 3);
+    let six = id_of(&thing(6));
+    m.set_pinned(&[(Kind::Node, six), (Kind::Node, id_of(&thing(1)))]);
+    assert_eq!(m.wake_at(secs(2)), Some(secs(2)));
+    let (id, target) = http(&mut m, secs(2));
+    assert_eq!(target, format!("/x-nmos/query/v1.3/nodes/{six}"));
+    m.answer(secs(2), id, ok(thing(6)));
+    assert!(m.get(Kind::Node, six).is_some());
+    // What is held already is not asked for.
+    assert_eq!(m.poll(secs(2)), None);
+    assert_eq!(m.freshness(), Freshness::Live);
+}
+
+#[test]
+fn pins_have_a_byte_cap_of_their_own() {
+    // 5: 256 pins of the largest resource are four times a small
+    // device's whole budget.
+    let things: Vec<Value> = (1..=4)
+        .map(|n| {
+            let mut t = thing(n);
+            t["description"] = json!("d".repeat(200));
+            t
+        })
+        .collect();
+    let one = things[0].to_string().len();
+    let mut config = Config::small();
+    config.max_resources = 1;
+    config.pinned_bytes = 2 * one;
+    let mut m = Mirror::new(source(Api::Query), config, 5);
+    let pins: Vec<(Kind, Uuid)> = things[1..].iter().map(|t| (Kind::Node, id_of(t))).collect();
+    m.set_pinned(&pins);
+    sync_nodes(&mut m, secs(1), &things, None);
+    // One by the budget, two pinned over it, and the third pin is over
+    // the pins' own cap: left out, and said.
+    assert_eq!((m.len(), m.pinned_left_out()), (3, 1));
+    assert!(m.bytes() <= 3 * one);
+    assert_eq!(Config::small().pinned_bytes, 1 << 20);
+    assert_eq!(Config::default().pinned_bytes, 8 << 20);
+}
+
+/// Whenever a resource is shown as live and confirmed, it is what the
+/// registry held at some moment no older than the mirror says
+/// ([`Mirror::as_of`]), under delays, losses, restarts, refusals (full,
+/// too large) and pins, subscribed and polled.
+#[test]
+fn what_is_shown_as_live_and_confirmed_was_the_registrys_truth_within_the_stated_age() {
+    const N: usize = 12;
+    let id = |n: usize| -> Uuid { format!("5a5a5a5a-0000-4000-8000-{n:012x}").parse().unwrap() };
+    for seed in 1..=40u64 {
+        let polled = seed % 2 == 0;
+        let mut config = Config::default();
+        config.max_resources = resources().len() + 9;
+        config.max_resource_bytes = 2_500;
+        let mut b = rig_with(Api::Query, config);
+        b.no_subscriptions = polled;
+        b.register_all();
+        b.settle();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        // For each Source: when it became what (its label), or nothing.
+        let mut history: Vec<Vec<(Duration, Option<String>)>> =
+            vec![vec![(Duration::ZERO, None)]; N];
+        let mut checked = 0;
+        for step in 0..400 {
+            let n = (next() % N as u64) as usize;
+            let present = history[n].last().unwrap().1.is_some();
+            match next() % 16 {
+                0..=4 if !b.lose => {
+                    let label = format!("s{n} at {step}");
+                    // Now and then one too large for the mirror.
+                    let data = if next() % 5 == 0 {
+                        let mut s = heavy(n as u32, 3_000);
+                        s["label"] = json!(label);
+                        s
+                    } else {
+                        numbered(n as u32, &label)
+                    };
+                    b.post("source", &data);
+                    history[n].push((b.mono(), Some(label)));
+                }
+                5 | 6 if present && !b.lose => {
+                    b.delete("sources", &id(n).to_string());
+                    history[n].push((b.mono(), None));
+                }
+                7 => b.slow = Duration::from_millis(next() % 400),
+                8 if next() % 3 == 0 => {
+                    if b.lose {
+                        b.lose = false;
+                    } else {
+                        b.cut();
+                    }
+                }
+                9 if next() % 6 == 0 && !b.lose => {
+                    // The registry begins again; its Nodes come back at
+                    // once, and the Sources as the steps bring them.
+                    b.restart(step as u8);
+                    for h in &mut history {
+                        if h.last().unwrap().1.is_some() {
+                            h.push((b.mono(), None));
+                        }
+                    }
+                    b.register_all();
+                }
+                10 => {
+                    let pins: Vec<(Kind, Uuid)> = (0..next() % 4)
+                        .map(|_| (Kind::Source, id((next() % N as u64) as usize)))
+                        .collect();
+                    b.m.set_pinned(&pins);
+                }
+                _ => b.pass(Duration::from_millis(next() % 4_000)),
+            }
+            b.settle();
+            // The invariant.
+            if b.m.freshness() != Freshness::Live {
+                continue;
+            }
+            let now = b.mono();
+            let as_of = b.m.as_of(now);
+            let (changes, deletions) = (as_of.changes.unwrap(), as_of.deletions.unwrap());
+            for (n, h) in history.iter().enumerate() {
+                let Some(e) = b.m.get(Kind::Source, id(n)) else {
+                    continue;
+                };
+                if !b.m.is_confirmed(Kind::Source, id(n)) {
+                    continue;
+                }
+                checked += 1;
+                let truth = h.iter().enumerate().any(|(i, (_, what))| {
+                    // It was this until `end`. That is no older than
+                    // the changes are said to be; or it has been
+                    // removed since (a polled mirror cannot be told of a
+                    // change to what is gone), and is no older than the
+                    // removals are said to be.
+                    let end = h.get(i + 1).map_or(Duration::MAX, |a| a.0);
+                    let removed_since = h[i + 1..].iter().any(|a| a.1.is_none());
+                    what.as_deref() == Some(&*e.label)
+                        && (end >= changes || (removed_since && end >= deletions))
+                });
+                assert!(
+                    truth,
+                    "seed {seed} step {step} (polled {polled}): Source {n} is shown as {:?}, live and \
+                     confirmed, as of {changes:?} and {deletions:?} at {now:?}; it was {h:?}",
+                    e.label
+                );
+            }
+        }
+        assert!(checked > 100, "seed {seed}: the run checked {checked}");
+    }
+}
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
 }

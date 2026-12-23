@@ -40,7 +40,8 @@ passed in, and answers come back as values.
 - **A controller's mirror** (feature `controller`,
   `controller::mirror::Mirror`): a copy of what a registry's Query API,
   or one Node's Node API, holds, kept current by subscriptions or by
-  reading it again, and said to be stale when it is not. No I/O: it
+  reading it again, and said to be stale when it is not, with how old
+  what it holds may be (`Mirror::as_of`). No I/O: it
   gives out the calls to make and is given their answers. Everything a
   source sends is bounded (`controller::mirror::Config`).
 

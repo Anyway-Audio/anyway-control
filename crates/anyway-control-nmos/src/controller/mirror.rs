@@ -84,8 +84,9 @@
 //!
 //! [`Config::small`] holds far less than a large registry does, so such
 //! a mirror is often full and says so. What its owner uses itself is
-//! pinned ([`Mirror::set_pinned`]): never left out because the mirror is
-//! full, and read first, by ID, in every full walk. The six first
+//! pinned ([`Mirror::set_pinned`]): not left out because the mirror is
+//! full (up to [`Config::pinned_bytes`] of its own), read by ID at once
+//! when a live mirror does not hold it, and first in every full walk. The six first
 //! Grains are asked for one at a time, so only one is ever in memory.
 //!
 //! # What the source cannot do
@@ -199,6 +200,16 @@ pub struct Config {
     /// The most resources looked at for removal in one [`Mirror::poll`]
     /// (default 1,024): the rest at the next.
     pub sweep_budget: usize,
+    /// The most bytes of pinned resources taken over the budget
+    /// (default 8 MiB; 1 MiB small). A pinned resource past it is left
+    /// out and counted ([`Mirror::pinned_left_out`]).
+    pub pinned_bytes: usize,
+    /// The time for one whole walk of a polled source (default 5 min):
+    /// past it the walk has failed, and the mirror is stale.
+    pub walk_timeout: Duration,
+    /// The most bytes of answers in one walk (default 256 MiB; 16 MiB
+    /// small): past it the walk has failed.
+    pub walk_bytes: usize,
 }
 
 impl Default for Config {
@@ -226,6 +237,9 @@ impl Default for Config {
             max_update_rate_ms: 100,
             label_chars: 64,
             sweep_budget: 1_024,
+            pinned_bytes: 8 << 20,
+            walk_timeout: Duration::from_secs(300),
+            walk_bytes: 256 << 20,
         }
     }
 }
@@ -244,6 +258,8 @@ impl Config {
             sync_grain_bytes: 1 << 20,
             grain_bytes: 256 << 10,
             max_events: 1_024,
+            pinned_bytes: 1 << 20,
+            walk_bytes: 16 << 20,
             ..Config::default()
         }
     }
@@ -398,6 +414,10 @@ pub enum StaleReason {
     PagingStuck,
     /// One kind had more pages than [`Config::max_pages`].
     TooManyPages,
+    /// A walk took longer than [`Config::walk_timeout`].
+    WalkTooLong,
+    /// A walk's answers were more than [`Config::walk_bytes`].
+    WalkTooLarge,
     /// The mirror changed from subscribing to polling, and has not yet
     /// read everything again.
     ChangingToPolling,
@@ -454,7 +474,23 @@ pub struct Entry {
     pub label: Box<str>,
     /// Its `version`, if it has one that reads.
     pub version: Option<TaiTime>,
+    /// The source holds a newer copy that was not taken: it is larger
+    /// than [`Config::max_resource_bytes`], or the mirror is full. What
+    /// is here is old, and must not be shown as current.
+    pub outdated: bool,
     seen: u64,
+}
+
+/// How old what a mirror holds may be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsOf {
+    /// Every change the source made before this time is held (but for
+    /// what is left out, or outdated). `None`: never read whole.
+    pub changes: Option<Duration>,
+    /// Everything the source removed before this time is gone here (or
+    /// waits, not confirmed). A polled mirror sees a removal only in a
+    /// full walk, so this is the older of the two.
+    pub deletions: Option<Duration>,
 }
 
 /// What happened to a resource since the caller last asked.
@@ -526,9 +562,6 @@ impl Sub {
 /// What one call of a walk asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
-    /// One pinned resource, by ID, before anything else of a full walk:
-    /// its place in the list of them.
-    Pinned(usize),
     /// The newest update time of a kind, before a full walk of it: from
     /// there the asks for what changed go on.
     Cursor,
@@ -616,6 +649,15 @@ pub struct Mirror {
     instance_before: Option<Box<str>>,
     /// What its owner uses: never left out for fullness, read first.
     pinned: Vec<(Kind, Uuid)>,
+    /// Pinned resources to read by ID, the one being read, and when
+    /// the next may be asked for after one failed.
+    pin_queue: VecDeque<(Kind, Uuid)>,
+    pin_call: Option<(CallId, Kind, Uuid)>,
+    pin_retry: Duration,
+    pinned_left_out: usize,
+    /// When the last finished walk began: any, and a full one.
+    as_of_changes: Option<Duration>,
+    as_of_full: Option<Duration>,
     /// When a later Grain was last too large.
     grain_over: Option<Duration>,
     queue: VecDeque<Call>,
@@ -842,6 +884,12 @@ impl Mirror {
             instance: None,
             instance_before: None,
             pinned: Vec::new(),
+            pin_queue: VecDeque::new(),
+            pin_call: None,
+            pin_retry: Duration::ZERO,
+            pinned_left_out: 0,
+            as_of_changes: None,
+            as_of_full: None,
             grain_over: None,
             queue: VecDeque::new(),
             next_id: 1,
@@ -935,13 +983,80 @@ impl Mirror {
     /// Says which resources this mirror's owner uses itself (the Senders
     /// a device receives from, and what they hang on): at most
     /// [`MAX_PINNED`], the rest of the list is dropped. A pinned resource
-    /// is never left out because the mirror is full (it is taken over
-    /// the budget, by at most the bound for one resource each), and in a
-    /// polled registry it is read by ID before any page of a full walk.
+    /// is not left out because the mirror is full: it is taken over the
+    /// budget, up to [`Config::pinned_bytes`] for all of them together
+    /// (one past that is left out and counted:
+    /// [`Mirror::pinned_left_out`]). Of a registry, one that a live
+    /// mirror does not hold when it is pinned (or holds outdated) is
+    /// read by ID at once, and all of them are read by ID before any
+    /// page of a full walk.
     pub fn set_pinned(&mut self, pinned: &[(Kind, Uuid)]) {
         self.pinned = pinned.iter().copied().take(MAX_PINNED).collect();
         self.pinned.sort_unstable();
         self.pinned.dedup();
+        let pinned = &self.pinned;
+        self.pin_queue.retain(|p| pinned.binary_search(p).is_ok());
+        // Before the first whole sync, and while stale, the sync to come
+        // brings them (a pinned resource is taken as it is met).
+        if self.source.api != Api::Query || self.freshness != Freshness::Live {
+            return;
+        }
+        for at in 0..self.pinned.len() {
+            let (kind, id) = self.pinned[at];
+            let held = self.store[kind.index()]
+                .get(&id)
+                .is_some_and(|e| !e.outdated);
+            if !held {
+                self.queue_pin(kind, id);
+            }
+        }
+    }
+
+    fn queue_pin(&mut self, kind: Kind, id: Uuid) {
+        let asked = self.pin_call.is_some_and(|(_, k, i)| (k, i) == (kind, id));
+        if !asked && !self.pin_queue.contains(&(kind, id)) {
+            self.pin_queue.push_back((kind, id));
+        }
+    }
+
+    /// How many times a pinned resource was not taken (the pinned are
+    /// over [`Config::pinned_bytes`] together, or it is larger than
+    /// [`Config::max_resource_bytes`]), since the last sync or full walk
+    /// began. Not zero means: something its owner uses is not held, or
+    /// is held outdated.
+    pub fn pinned_left_out(&self) -> usize {
+        self.pinned_left_out
+    }
+
+    /// How old what is held may be, at `now`. A subscribed mirror that
+    /// is live holds what the source has sent: `now`, less
+    /// [`Config::max_update_rate_ms`] (and what is on its way). A polled mirror holds what its last finished walks read:
+    /// the times they began.
+    pub fn as_of(&self, now: Duration) -> AsOf {
+        match (self.mode, self.freshness) {
+            (Mode::Subscribed, Freshness::Live) => {
+                // The registry may hold a change back for as long as the
+                // rate asked of the subscription.
+                let rate = Duration::from_millis(self.config.max_update_rate_ms.into());
+                let at = Some(now.saturating_sub(rate));
+                AsOf {
+                    changes: at,
+                    deletions: at,
+                }
+            }
+            (Mode::Subscribed, Freshness::Stale { since, .. }) => AsOf {
+                changes: since,
+                deletions: since,
+            },
+            (Mode::Subscribed, Freshness::Syncing) => AsOf {
+                changes: None,
+                deletions: None,
+            },
+            (Mode::Polled(_), _) => AsOf {
+                changes: self.as_of_changes,
+                deletions: self.as_of_full,
+            },
+        }
     }
 
     /// The `source_id` of the Query API instance whose Grains the mirror
@@ -973,13 +1088,14 @@ impl Mirror {
     }
 
     /// Whether a resource held is one the source's last sync or full
-    /// walk held (or one that changed since). Not so while a sync is
-    /// under way, and for what [`Mirror::unconfirmed`] counts.
+    /// walk held (or one that changed since), as the source has it. Not
+    /// so while a sync is under way, for what [`Mirror::unconfirmed`]
+    /// counts, and for a copy that is [`Entry::outdated`].
     pub fn is_confirmed(&self, kind: Kind, id: Uuid) -> bool {
         let i = kind.index();
         self.store[i]
             .get(&id)
-            .is_some_and(|e| e.seen == self.generation[i])
+            .is_some_and(|e| e.seen == self.generation[i] && !e.outdated)
     }
 
     /// The changes since this was last called.
@@ -1045,27 +1161,50 @@ impl Mirror {
         }
         let i = kind.index();
         let generation = self.generation[i];
+        // What the owner uses itself is not left out for fullness, up
+        // to a bound of its own for all of it together.
+        let pinned = self.pinned.binary_search(&(kind, id)).is_ok();
+        let pinned_held: usize = if pinned {
+            self.pinned
+                .iter()
+                .filter(|p| **p != (kind, id))
+                .filter_map(|(k, p)| self.store[k.index()].get(p))
+                .map(|e| e.text.len())
+                .sum()
+        } else {
+            0
+        };
         let held = self.store[i].get_mut(&id);
         let old = held.as_ref().map_or(0, |e| e.text.len());
+        let same = held.as_ref().is_some_and(|e| *e.text == *raw);
         let too_large = raw.len() > self.config.max_resource_bytes;
-        // What the owner uses itself is never left out for fullness.
-        let pinned = self.pinned.binary_search(&(kind, id)).is_ok();
         let room = self.bytes - old + raw.len() <= self.config.max_bytes
             && (old > 0 || self.count < self.config.max_resources);
-        let fits = !too_large && (room || pinned);
+        let over = pinned && pinned_held + raw.len() > self.config.pinned_bytes;
+        let fits = same || (!too_large && (room || (pinned && !over)));
         if !fits {
-            // What was held of it stays, marked as seen: it is still
-            // there, and an old copy is better than none.
+            // What was held of it stays, marked as seen (it is still
+            // there) and as outdated: an old copy is better than none,
+            // and it is not the source's.
+            let mut newly = false;
             if let Some(e) = held {
                 if e.seen != generation {
                     e.seen = generation;
                     self.confirmed[i] += 1;
                 }
+                newly = !e.outdated;
+                e.outdated = true;
+            }
+            if newly {
+                self.note(kind, id, Change::Changed);
             }
             if too_large {
                 self.too_large += 1;
             } else {
                 self.left_out += 1;
+            }
+            if pinned {
+                self.pinned_left_out += 1;
             }
             return;
         }
@@ -1076,11 +1215,14 @@ impl Mirror {
                     e.seen = generation;
                     self.confirmed[i] += 1;
                 }
-                if *e.text != *raw {
+                let was_outdated = std::mem::take(&mut e.outdated);
+                if !same {
                     e.label = label;
                     e.version = head.version;
                     e.text = raw.into();
                     self.bytes = self.bytes - old + raw.len();
+                }
+                if !same || was_outdated {
                     self.note(kind, id, Change::Changed);
                 }
             }
@@ -1092,6 +1234,7 @@ impl Mirror {
                     label,
                     version: head.version,
                     text: raw.into(),
+                    outdated: false,
                     seen: generation,
                 };
                 self.store[i].insert(id, entry);
@@ -1157,13 +1300,15 @@ impl Mirror {
             .filter(|h| h.sweep.kind == kind)
             .map(|h| (h.since, h.until))
             .max_by_key(|(_, until)| *until);
+        // And so it is for a reading of the same instance while some
+        // still wait: what waits keeps its deadline.
         let held = match (self.lost, latest) {
             (Some(since), _) if wait => Some(Held {
                 sweep: sweep.clone(),
                 since,
                 until: None,
             }),
-            (None, Some((since, until))) => Some(Held {
+            (_, Some((since, until))) => Some(Held {
                 sweep: sweep.clone(),
                 since,
                 until,
@@ -1261,6 +1406,9 @@ impl Mirror {
             *sub = Sub::Idle;
         }
         self.walk = None;
+        if let Some((_, kind, id)) = self.pin_call.take() {
+            self.pin_queue.push_front((kind, id));
+        }
     }
 
     fn stale(&mut self, now: Duration, reason: StaleReason) {
@@ -1332,6 +1480,12 @@ impl Mirror {
                 sooner(*deadline);
             }
         }
+        if let Some(walk) = &self.walk {
+            sooner(walk.started + self.config.walk_timeout);
+        }
+        if self.pin_call.is_none() && !self.pin_queue.is_empty() {
+            sooner(self.pin_retry.max(self.retry_at.unwrap_or(now)).max(now));
+        }
         match self.retry_at {
             Some(retry) => sooner(retry),
             None => match self.mode {
@@ -1347,7 +1501,9 @@ impl Mirror {
                             sooner(self.next_changes);
                         }
                     }
-                    Some(walk) if walk.call.is_none() => sooner(now),
+                    Some(walk) if walk.call.is_none() && self.pin_call.is_none() => {
+                        sooner(now);
+                    }
                     Some(_) => {}
                 },
             },
@@ -1376,9 +1532,70 @@ impl Mirror {
             }
             self.retry_at = None;
         }
+        // One deadline for a whole walk, however each call does.
+        if self
+            .walk
+            .as_ref()
+            .is_some_and(|w| now >= w.started + self.config.walk_timeout)
+        {
+            self.fail(now, StaleReason::WalkTooLong);
+            return self.queue.pop_front();
+        }
+        if let Some(call) = self.poll_pin(now) {
+            return Some(call);
+        }
         match self.mode {
             Mode::Subscribed => self.poll_subscribed(),
             Mode::Polled(_) => self.poll_walk(now),
+        }
+    }
+
+    /// The next pinned resource to read by ID, one at a time.
+    fn poll_pin(&mut self, now: Duration) -> Option<Call> {
+        if self.pin_call.is_some() || now < self.pin_retry {
+            return None;
+        }
+        let (kind, id) = self.pin_queue.pop_front()?;
+        let call = CallId(self.id());
+        self.pin_call = Some((call, kind, id));
+        Some(Call::Http {
+            id: call,
+            method: "GET",
+            target: format!("/x-nmos/query/v1.3/{}/{id}", kind.plural()),
+            body: None,
+            limit: self.config.max_resource_bytes,
+            timeout: self.config.call_timeout,
+        })
+    }
+
+    /// A pinned resource was read by ID, or was not.
+    fn pin_answer(&mut self, now: Duration, kind: Kind, id: Uuid, outcome: Outcome) {
+        match outcome {
+            Outcome::Answer(a) if a.status == 200 => {
+                if a.body.len() > self.config.max_resource_bytes {
+                    self.too_large += 1;
+                    self.pinned_left_out += 1;
+                } else if let Ok(text) = core::str::from_utf8(&a.body) {
+                    // Under the ID asked for, and no other.
+                    self.upsert(kind, text.trim(), Some(id));
+                } else {
+                    self.malformed += 1;
+                }
+            }
+            // Not there (404), not to be had at this version (409), or
+            // any other no: its page or its Grain says what there is.
+            Outcome::Answer(_) => {}
+            Outcome::TooLarge { .. } | Outcome::Failed(Failure::TooLarge) => {
+                self.too_large += 1;
+                self.pinned_left_out += 1;
+            }
+            // No answer: asked again, later, after the others.
+            Outcome::Failed(_) => {
+                if self.pinned.binary_search(&(kind, id)).is_ok() {
+                    self.pin_queue.push_back((kind, id));
+                }
+                self.pin_retry = now + self.config.poll_min;
+            }
         }
     }
 
@@ -1399,6 +1616,7 @@ impl Mirror {
             self.left_out = 0;
             self.too_large = 0;
             self.malformed = 0;
+            self.pinned_left_out = 0;
         }
         let kind = Kind::ALL[i];
         let id = CallId(self.id());
@@ -1436,17 +1654,11 @@ impl Mirror {
         }
     }
 
-    /// How a walk begins: a full walk of a registry reads what is pinned
-    /// first.
-    fn opening_step(&self, full: bool) -> Step {
-        if full && self.source.api == Api::Query && !self.pinned.is_empty() {
-            Step::Pinned(0)
-        } else {
-            self.first_step(full)
-        }
-    }
-
     fn poll_walk(&mut self, now: Duration) -> Option<Call> {
+        // One pinned resource is being read by ID: the pages wait.
+        if self.pin_call.is_some() {
+            return None;
+        }
         if self.walk.is_none() {
             let full = if now >= self.next_full {
                 true
@@ -1459,13 +1671,14 @@ impl Mirror {
                 self.left_out = 0;
                 self.too_large = 0;
                 self.malformed = 0;
+                self.pinned_left_out = 0;
                 self.begin(Kind::ALL[0]);
             }
             self.walk = Some(Walk {
                 full,
                 started: now,
                 kind: 0,
-                step: self.opening_step(full),
+                step: self.first_step(full),
                 since: if full {
                     TaiTime::ZERO
                 } else {
@@ -1477,6 +1690,16 @@ impl Mirror {
                 calls: 0,
                 call: None,
             });
+            if full && self.source.api == Api::Query {
+                // What is pinned is read first, by ID, before any page.
+                for at in 0..self.pinned.len() {
+                    let (kind, id) = self.pinned[at];
+                    self.queue_pin(kind, id);
+                }
+                if let Some(call) = self.poll_pin(now) {
+                    return Some(call);
+                }
+            }
         }
         let id = CallId(self.id());
         let walk = self.walk.as_mut()?;
@@ -1488,10 +1711,6 @@ impl Mirror {
         let kind = Kind::ALL[walk.kind];
         let order = if walk.full { "create" } else { "update" };
         let target = match (self.source.api, kind, walk.step) {
-            (_, _, Step::Pinned(at)) => {
-                let (kind, id) = self.pinned.get(at).copied()?;
-                format!("/x-nmos/query/v1.3/{}/{id}", kind.plural())
-            }
             (Api::Node, Kind::Node, _) => "/x-nmos/node/v1.3/self".to_string(),
             (Api::Node, _, _) => format!("/x-nmos/node/v1.3/{}", kind.plural()),
             (Api::Query, _, Step::Cursor) => format!(
@@ -1520,6 +1739,9 @@ impl Mirror {
     pub fn answer(&mut self, now: Duration, id: CallId, outcome: Outcome) {
         if let Some(i) = self.subs.iter().position(|s| *s == Sub::Posting(id)) {
             self.subscribed(now, i, outcome);
+        } else if let Some((_, kind, pin)) = self.pin_call.filter(|(c, ..)| *c == id) {
+            self.pin_call = None;
+            self.pin_answer(now, kind, pin, outcome);
         } else if self.walk.as_ref().is_some_and(|w| w.call == Some(id)) {
             self.page(now, outcome);
         }
@@ -1579,17 +1801,13 @@ impl Mirror {
             self.too_large += 1;
             return self.next_kind(now, false);
         }
-        if let Step::Pinned(at) = walk.step {
-            // One resource, too large: it is met again in its page.
-            walk.step = Step::Pinned(at + 1);
-            return self.after_pinned();
-        }
         if walk.step == Step::Cursor {
             // One resource was asked for, for the head only. No head, no
             // paging: see `page`.
-            self.cursors[walk.kind] = paging_until.and_then(|u| u.parse::<TaiTime>().ok());
             walk.step = Step::Page;
-            return;
+            let at = walk.kind;
+            let newest = paging_until.and_then(|u| u.parse::<TaiTime>().ok());
+            return self.cursor(now, at, newest);
         }
         walk.pages += 1;
         if walk.pages >= self.config.max_pages {
@@ -1627,17 +1845,6 @@ impl Mirror {
             Outcome::Failed(failure) => return self.fail(now, StaleReason::Call(failure)),
             Outcome::Answer(answer) => answer,
         };
-        let pinned = matches!(self.walk.as_ref().map(|w| w.step), Some(Step::Pinned(_)));
-        if answer.status == 404 && pinned {
-            // What was pinned is not there: its page will say so too.
-            if let Some(walk) = self.walk.as_mut() {
-                walk.call = None;
-                if let Step::Pinned(at) = walk.step {
-                    walk.step = Step::Pinned(at + 1);
-                }
-            }
-            return self.after_pinned();
-        }
         if answer.status != 200 {
             return self.fail(now, StaleReason::Status(answer.status));
         }
@@ -1649,28 +1856,23 @@ impl Mirror {
         };
         walk.call = None;
         walk.bytes += answer.body.len();
+        if walk.bytes > self.config.walk_bytes {
+            return self.fail(now, StaleReason::WalkTooLarge);
+        }
         let kind = Kind::ALL[walk.kind];
         let until = answer.paging_until.map(|u| u.parse::<TaiTime>());
-        if let Step::Pinned(at) = walk.step {
-            walk.step = Step::Pinned(at + 1);
-            if let Some((kind, _)) = self.pinned.get(at).copied() {
-                if let Ok(text) = core::str::from_utf8(&answer.body) {
-                    self.upsert(kind, text.trim(), None);
-                }
-            }
-            return self.after_pinned();
-        }
         if walk.step == Step::Cursor {
             // Only the head is wanted: the newest update there is. With
             // no such head the registry does not page: there is nowhere
             // to go on from, and no ask for what changed.
-            self.cursors[walk.kind] = match until {
+            let newest = match until {
                 Some(Ok(until)) => Some(until),
                 Some(Err(_)) => return self.fail(now, StaleReason::BadAnswer),
                 None => None,
             };
             walk.step = Step::Page;
-            return;
+            let at = walk.kind;
+            return self.cursor(now, at, newest);
         }
         walk.pages += 1;
         let (since, pages, full, at) = (walk.since, walk.pages, walk.full, walk.kind);
@@ -1719,16 +1921,18 @@ impl Mirror {
         self.next_kind(now, true);
     }
 
-    /// The pinned resources are read one after another; then the walk
-    /// itself begins.
-    fn after_pinned(&mut self) {
-        let first = self.first_step(true);
-        let pinned = self.pinned.len();
-        if let Some(walk) = self.walk.as_mut() {
-            if matches!(walk.step, Step::Pinned(at) if at >= pinned) {
-                walk.step = first;
-            }
+    /// The newest update time of a kind, read before a full walk of it.
+    /// One older than the last walk's (or none where there was one) is
+    /// a registry that began again between two walks: a loss, though no
+    /// call failed, and what this walk does not hold waits out the
+    /// grace time. (A registry whose newest resource was removed looks
+    /// the same, and its removals are seen that much later.)
+    fn cursor(&mut self, now: Duration, kind: usize, newest: Option<TaiTime>) {
+        let back = self.cursors[kind].is_some_and(|old| newest.is_none_or(|new| new < old));
+        if back {
+            self.lost.get_or_insert(now);
         }
+        self.cursors[kind] = newest;
     }
 
     /// The walk has done with a kind. `read`: all of it was read, so
@@ -1765,12 +1969,14 @@ impl Mirror {
         }
         // The walk is over.
         let took = now.saturating_sub(walk.started);
-        let (bytes, calls) = (walk.bytes, walk.calls);
+        let (bytes, calls, started) = (walk.bytes, walk.calls, walk.started);
         self.walk = None;
         self.next_changes = now + self.config.poll_min;
+        self.as_of_changes = Some(started);
         if !full {
             return;
         }
+        self.as_of_full = Some(started);
         // The next full walk begins after an interval that grows with
         // what this one cost, counted from now: they never overlap.
         let least = match self.source.api {
