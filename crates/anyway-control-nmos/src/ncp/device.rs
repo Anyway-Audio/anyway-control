@@ -33,6 +33,8 @@ const SENDER_CLASS: &[i64] = &[1, 2, 2, 2];
 
 const USER_LABEL: ElementId = ElementId::new(1, 6);
 const ENABLED: ElementId = ElementId::new(2, 1);
+/// `members` of a block.
+const MEMBERS: ElementId = ElementId::new(2, 2);
 const DELAY: ElementId = ElementId::new(3, 3);
 const AUTO_RESET: ElementId = ElementId::new(4, 14);
 
@@ -151,7 +153,11 @@ pub struct Device {
     /// What controllers changed, in words, for the program's own record.
     notes: Vec<Note>,
     /// The notifications made since they were last given out.
-    changes: Vec<(u32, ElementId, Value)>,
+    /// One for each property, the last; none for the members of a block,
+    /// which are read once, when they are told.
+    changes: Vec<(u32, ElementId, Option<Value>)>,
+    /// Where each is in `changes`.
+    changed_at: BTreeMap<(u32, ElementId), usize>,
 }
 
 fn role_of(what: &Monitored) -> String {
@@ -179,6 +185,7 @@ impl Device {
             max_message: MAX_MESSAGE_BYTES,
             outgoing: Vec::new(),
             changes: Vec::new(),
+            changed_at: BTreeMap::new(),
         }
     }
 
@@ -213,7 +220,7 @@ impl Device {
         }
     }
 
-    /// The bytes of results in one answer, [`MAX_RESPONSE_BYTES`] unless
+    /// The bytes of results in one answer, 256 KiB unless
     /// told: a command past it is not carried out. The result that passes
     /// it is still given whole, so an answer may be larger by one result.
     pub fn set_max_response(&mut self, bytes: usize) {
@@ -268,7 +275,7 @@ impl Device {
             }
         }
         for block in moved {
-            self.changed(block, ElementId::new(2, 2), self.members(block, false));
+            self.change(block, MEMBERS, None);
         }
     }
 
@@ -424,7 +431,17 @@ impl Device {
     }
 
     fn changed(&mut self, oid: u32, property: ElementId, value: Value) {
-        self.changes.push((oid, property, value));
+        self.change(oid, property, Some(value));
+    }
+
+    fn change(&mut self, oid: u32, property: ElementId, value: Option<Value>) {
+        match self.changed_at.get(&(oid, property)) {
+            Some(&i) => self.changes[i].2 = value,
+            None => {
+                self.changed_at.insert((oid, property), self.changes.len());
+                self.changes.push((oid, property, value));
+            }
+        }
     }
 
     /// Turns the changes into one notification message for each session
@@ -434,9 +451,11 @@ impl Device {
         if changes.is_empty() {
             return;
         }
+        self.changed_at.clear();
         let told: Vec<(u32, String)> = changes
             .into_iter()
             .map(|(oid, property, value)| {
+                let value = value.unwrap_or_else(|| self.members(oid, false));
                 let v = json!({
                     "oid": oid,
                     "eventId": { "level": 1, "index": 1 },
@@ -889,7 +908,7 @@ impl Device {
                 };
                 self.changed(oid, USER_LABEL, json!(label));
                 if let Some(block) = self.owner(oid) {
-                    self.changed(block, ElementId::new(2, 2), self.members(block, false));
+                    self.change(block, MEMBERS, None);
                 }
                 Ok(())
             }

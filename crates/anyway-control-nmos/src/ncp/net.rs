@@ -14,9 +14,12 @@
 //! to find one that has gone.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::poll_fn;
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant};
 
 pub use anyway_http::head::UncheckedRequest;
@@ -24,7 +27,7 @@ use anyway_http::head::{encode, reason, Response};
 pub use anyway_http::io::Pieces;
 use anyway_http::io::{write_all, WRITE_TIMEOUT};
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
@@ -152,24 +155,45 @@ impl End {
     }
 }
 
+/// How the server ended a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ended {
+    why: End,
+    /// The bytes that had waited for it.
+    bytes: usize,
+    /// In the middle of a message: no reason can follow it.
+    midway: bool,
+}
+
 /// What the task of a session is told, apart from its messages.
 #[derive(Default)]
 struct Signal {
     /// There are messages.
     wake: Notify,
-    /// The server ended the session: why, and what had waited for it.
+    /// The server ended the session.
     gone: Notify,
-    end: OnceLock<(End, usize)>,
+    end: OnceLock<Ended>,
 }
 
 /// What waits for one session. Dropped, its messages are gone at once,
 /// whatever its task is doing.
 struct Queue {
     peer: IpAddr,
-    messages: VecDeque<String>,
-    /// The bytes of `messages`, and of the message being written.
+    /// The first is the one being written: it stays here until it is, so
+    /// that it goes with the rest when the session is ended.
+    messages: VecDeque<Waiting>,
+    /// The bytes of the texts in `messages`.
     bytes: usize,
     signal: Arc<Signal>,
+}
+
+/// A message that waits, as the frame to write.
+struct Waiting {
+    frame: Vec<u8>,
+    /// The length of its text.
+    text: usize,
+    /// The bytes of `frame` that are written.
+    written: usize,
 }
 
 /// The queues of the sessions, and the bytes in all of them.
@@ -186,15 +210,17 @@ impl Queues {
             return false;
         };
         self.bytes -= q.bytes;
-        let _ = q.signal.end.set((why, q.bytes));
+        let _ = q.signal.end.set(Ended {
+            why,
+            bytes: q.bytes,
+            midway: q.messages.front().is_some_and(|m| m.written > 0),
+        });
         q.signal.gone.notify_one();
         true
     }
 
     /// Takes a message for a session, within the limits.
-    fn push(&mut self, id: SessionId, mut text: String, options: &Options) {
-        // What is counted is what is held.
-        text.shrink_to_fit();
+    fn push(&mut self, id: SessionId, text: String, options: &Options) {
         let len = text.len();
         let Some(q) = self.of.get(&id) else { return };
         if q.messages.len() >= MAX_WAITING_MESSAGES
@@ -215,26 +241,59 @@ impl Queues {
         if let Some(q) = self.of.get_mut(&id) {
             q.bytes += len;
             self.bytes += len;
-            q.messages.push_back(text);
+            q.messages.push_back(Waiting {
+                frame: text_frame(&text),
+                text: len,
+                written: 0,
+            });
             q.signal.wake.notify_one();
         }
     }
 
-    /// The next message of a session, counted until it is `written`.
-    fn next(&mut self, id: SessionId) -> Option<String> {
-        let q = self.of.get_mut(&id)?;
-        let text = q.messages.pop_front();
+    /// Writes the first message of a session, from where it waits: none if
+    /// the session is ended, before or meanwhile.
+    fn poll_write<S: AsyncWrite + Unpin>(
+        &mut self,
+        id: SessionId,
+        stream: &mut S,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<std::io::Result<()>>> {
+        let Some(q) = self.of.get_mut(&id) else {
+            return Poll::Ready(None);
+        };
+        let Some(first) = q.messages.front_mut() else {
+            return Poll::Ready(Some(Ok(())));
+        };
+        let mut stream = Pin::new(stream);
+        while first.written < first.frame.len() {
+            match ready!(stream
+                .as_mut()
+                .poll_write(cx, &first.frame[first.written..]))
+            {
+                Ok(0) => return Poll::Ready(Some(Err(std::io::ErrorKind::WriteZero.into()))),
+                Ok(n) => first.written += n,
+                Err(e) => return Poll::Ready(Some(Err(e))),
+            }
+        }
+        if let Err(e) = ready!(stream.poll_flush(cx)) {
+            return Poll::Ready(Some(Err(e)));
+        }
+        self.written(id);
+        Poll::Ready(Some(Ok(())))
+    }
+
+    /// Lets go of the first message of a session.
+    fn written(&mut self, id: SessionId) {
+        let Some(q) = self.of.get_mut(&id) else {
+            return;
+        };
+        if let Some(first) = q.messages.pop_front() {
+            q.bytes -= first.text;
+            self.bytes -= first.text;
+        }
         if !q.messages.is_empty() {
             // The next one gets a turn of its own, beside what comes in.
             q.signal.wake.notify_one();
-        }
-        text
-    }
-
-    fn written(&mut self, id: SessionId, len: usize) {
-        if let Some(q) = self.of.get_mut(&id) {
-            q.bytes -= len;
-            self.bytes -= len;
         }
     }
 }
@@ -271,42 +330,39 @@ fn refusal(status: u16) -> Vec<u8> {
 /// The bounds of a session's WebSocket. A message one byte over the
 /// model's limit is answered with an error by the model; one far over ends
 /// the connection. The library writes only control frames; the messages go
-/// out by [`write_text`].
+/// out from the queue ([`Queues::poll_write`]), when nothing of the
+/// library's waits: each control frame is flushed before anything else is
+/// done.
 fn websocket_config(options: &Options) -> WebSocketConfig {
     WebSocketConfig::default()
         .read_buffer_size(READ_BUFFER_BYTES)
         .write_buffer_size(0)
         .max_write_buffer_size(1024)
-        .max_message_size(Some(options.max_message_bytes + OVER_BYTES))
-        .max_frame_size(Some(options.max_message_bytes + OVER_BYTES))
+        .max_message_size(Some(options.max_message_bytes.saturating_add(OVER_BYTES)))
+        .max_frame_size(Some(options.max_message_bytes.saturating_add(OVER_BYTES)))
 }
 
-/// Writes a text message as one frame (RFC 6455 section 5.2), from where it
-/// is counted. The library would copy it to a buffer of its own first, and
-/// keep a buffer of that size for as long as the session lives. Nothing of
-/// the library's is waiting when this is called: each control frame is
-/// flushed before anything else is done.
-async fn write_text<S: AsyncWrite + Unpin>(stream: &mut S, text: &str) -> std::io::Result<()> {
+/// A text message as one frame (RFC 6455 section 5.2), header and text
+/// together: written apart, the text would wait for the peer to confirm the
+/// header, 40 ms, on a socket without `TCP_NODELAY`.
+fn text_frame(text: &str) -> Vec<u8> {
     let len = text.len();
-    let mut start = Vec::with_capacity(1024);
-    start.push(0x81);
+    // No room to spare: what is counted is what is held.
+    let mut frame = Vec::with_capacity(len + 10);
+    frame.push(0x81);
     match (u8::try_from(len), u16::try_from(len)) {
-        (Ok(n @ ..=125), _) => start.push(n),
+        (Ok(n @ ..=125), _) => frame.push(n),
         (_, Ok(n)) => {
-            start.push(126);
-            start.extend(n.to_be_bytes());
+            frame.push(126);
+            frame.extend(n.to_be_bytes());
         }
         _ => {
-            start.push(127);
-            start.extend((len as u64).to_be_bytes());
+            frame.push(127);
+            frame.extend((len as u64).to_be_bytes());
         }
     }
-    // The header and what fits beside it in one write.
-    let (first, rest) = text.as_bytes().split_at(len.min(1024 - start.len()));
-    start.extend(first);
-    stream.write_all(&start).await?;
-    stream.write_all(rest).await?;
-    stream.flush().await
+    frame.extend(text.as_bytes());
+    frame
 }
 
 /// How far over [`Options::max_message_bytes`] a message is still read, to
@@ -624,6 +680,12 @@ impl Ncp {
     /// 503) or upgrades it and serves the session until either side ends
     /// it. `access` is what the program lets this peer do; a browser page
     /// that may only read gets [`Access::Read`] whatever it says.
+    ///
+    /// Set `TCP_NODELAY` on a socket before it is given here: without it the
+    /// end of a long answer, and a message right after another, can wait for
+    /// the peer to confirm what went before (40 ms and more). The session's
+    /// queue is locked while `stream` is written to, so its `poll_write` must
+    /// not call this [`Ncp`].
     pub async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut stream: S,
@@ -723,22 +785,17 @@ impl Shared {
             tokio::select! {
                 _ = signal.gone.notified() => break,
                 _ = signal.wake.notified() => {
-                    let next = lock(&self.queues).next(session.id);
-                    let Some(text) = next else { continue };
-                    let len = text.len();
+                    let write = poll_fn(|cx| {
+                        lock(&self.queues).poll_write(session.id, ws.get_mut(), cx)
+                    });
                     let sent = tokio::select! {
-                        sent = tokio::time::timeout(WRITE_TIMEOUT, write_text(ws.get_mut(), &text)) => sent,
-                        // Ended in the middle of a message: what is left of
-                        // it is let go now, and no reason can follow it.
-                        _ = signal.gone.notified() => {
-                            cut = true;
-                            break;
-                        }
+                        sent = tokio::time::timeout(WRITE_TIMEOUT, write) => sent,
+                        _ = signal.gone.notified() => break,
                     };
                     match sent {
-                        Ok(Ok(())) => lock(&self.queues).written(session.id, len),
-                        // The connection failed.
-                        Ok(Err(_)) => break,
+                        Ok(Some(Ok(()))) => {}
+                        // Ended meanwhile, or the connection failed.
+                        Ok(None | Some(Err(_))) => break,
                         Err(_) => {
                             lock(&self.queues).end(session.id, End::Behind);
                             cut = true;
@@ -817,14 +874,14 @@ impl Shared {
                 }
             }
         }
-        let Some(&(end, bytes)) = signal.end.get() else {
+        let Some(&end) = signal.end.get() else {
             return;
         };
-        if !cut {
-            let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.close(Some(end.close()))).await;
+        if !cut && !end.midway {
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.close(Some(end.why.close()))).await;
         }
         drop(ws);
-        if let Some(what) = end.note(bytes) {
+        if let Some(what) = end.why.note(end.bytes) {
             self.note(peer, About::Limit, &what);
         }
     }
@@ -867,17 +924,84 @@ mod tests {
         assert!(self::ncp(1).0.seat(ip(1)).is_some());
     }
 
+    /// A stream that counts what it is offered, and takes at most `room`
+    /// bytes in all.
+    struct Offered {
+        writes: usize,
+        taken: Vec<u8>,
+        room: usize,
+    }
+
+    impl AsyncWrite for Offered {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            let n = buf.len().min(self.room - self.taken.len());
+            if n == 0 {
+                return Poll::Pending;
+            }
+            self.writes += 1;
+            self.taken.extend(&buf[..n]);
+            Poll::Ready(Ok(n))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
     #[tokio::test]
-    async fn a_text_frame_of_every_length_form_is_read_back() {
-        for len in [0, 1, 125, 126, 1019, 1020, 1021, 65_535, 65_536, 100_000] {
+    async fn a_message_is_one_write_of_one_frame() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        for len in [1, 125, 126, 1019, 1020, 1021, 65_535, 65_536, 100_000] {
             let text = "x".repeat(len);
+            let (mut q, _) = queues(1);
+            q.push(SessionId(1), text.clone(), &Options::default());
+            let mut to = Offered {
+                writes: 0,
+                taken: Vec::new(),
+                room: usize::MAX,
+            };
+            let done = q.poll_write(SessionId(1), &mut to, &mut cx);
+            assert!(matches!(done, Poll::Ready(Some(Ok(())))));
+            assert_eq!((to.writes, q.bytes), (1, 0), "{len}");
             let (mut a, b) = tokio::io::duplex(200_000);
-            write_text(&mut a, &text).await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut a, &to.taken)
+                .await
+                .unwrap();
             drop(a);
             let mut ws = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
             let read = ws.next().await.unwrap().unwrap();
             assert_eq!(read, Message::text(text), "{len}");
         }
+    }
+
+    #[test]
+    fn a_session_ended_in_the_middle_of_a_message_holds_nothing_of_it() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let (mut q, signals) = queues(2);
+        q.push(SessionId(1), "x".repeat(5000), &Options::default());
+        let mut to = Offered {
+            writes: 0,
+            taken: Vec::new(),
+            room: 1000,
+        };
+        assert!(q.poll_write(SessionId(1), &mut to, &mut cx).is_pending());
+        // Counted whole until it is written, and gone with the session.
+        assert_eq!(q.bytes, 5000);
+        q.end(SessionId(1), End::Full);
+        assert_eq!(q.bytes, 0);
+        assert!(signals[0].end.get().unwrap().midway);
+        let next = q.poll_write(SessionId(1), &mut to, &mut cx);
+        assert!(matches!(next, Poll::Ready(None)));
+        // Ended between two messages, it can be told why.
+        q.push(SessionId(2), "x".into(), &Options::default());
+        q.end(SessionId(2), End::Full);
+        assert!(!signals[1].end.get().unwrap().midway);
     }
 
     /// Queues of sessions 1 to `n`, each of its own address.
@@ -907,7 +1031,7 @@ mod tests {
         };
         let text = |n: usize| "x".repeat(n);
         let (mut q, signals) = queues(4);
-        let end = |i: usize| signals[i - 1].end.get().map(|e| e.0);
+        let end = |i: usize| signals[i - 1].end.get().map(|e| e.why);
         q.push(SessionId(1), text(300), &options);
         q.push(SessionId(2), text(400), &options);
         q.push(SessionId(3), text(250), &options);
@@ -920,9 +1044,8 @@ mod tests {
         assert_eq!((q.bytes, end(3)), (400, Some(End::Behind)));
         // Nothing waits for 4 but 100: larger than its limit, taken only
         // with nothing waiting, and counted until it is written.
-        assert_eq!(q.next(SessionId(4)).map(|t| t.len()), Some(100));
         assert_eq!(q.bytes, 400);
-        q.written(SessionId(4), 100);
+        q.written(SessionId(4));
         q.push(SessionId(4), text(700), &options);
         assert_eq!((q.bytes, end(4), end(1)), (1000, None, None));
         // Larger than all there is room for: nobody else pays but in turn.
@@ -931,13 +1054,19 @@ mod tests {
         let (mut q, signals) = queues(1);
         q.push(SessionId(1), text(1001), &options);
         assert_eq!((q.bytes, q.of.len()), (0, 0));
-        assert_eq!(signals[0].end.get(), Some(&(End::Full, 0)));
+        assert_eq!(
+            signals[0].end.get().map(|e| (e.why, e.bytes)),
+            Some((End::Full, 0))
+        );
         // Too many messages, however short.
         let (mut q, signals) = queues(1);
         for _ in 0..=MAX_WAITING_MESSAGES {
             q.push(SessionId(1), String::new(), &options);
         }
-        assert_eq!(signals[0].end.get(), Some(&(End::Behind, 0)));
+        assert_eq!(
+            signals[0].end.get().map(|e| (e.why, e.bytes)),
+            Some((End::Behind, 0))
+        );
     }
 
     #[test]

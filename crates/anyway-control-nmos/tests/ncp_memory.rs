@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use anyway_control_nmos::ncp::message::{parse, MAX_COMMANDS, MAX_GROWTH};
 use anyway_control_nmos::ncp::net::{Ncp, Options, UncheckedRequest};
-use anyway_control_nmos::ncp::{Access, Config, Device, NoLabels, PATH};
+use anyway_control_nmos::ncp::{
+    Access, Config, Device, Direction, Host, Monitored, NoLabels, PATH,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 struct Counting;
@@ -104,8 +106,9 @@ fn most(o: &Options, model: &Model) -> usize {
     // may the text that fragments are put together in, beside the one it
     // grew out of.
     let reading = 5 * (o.max_message_bytes + 1024);
-    // The buffers for reading and for control frames, and the task.
-    let session = reading + 8 * 1024;
+    // The buffers for reading and for control frames, the task, and the
+    // places of the messages that wait.
+    let session = reading + 12 * 1024;
     // One message at a time is carried out: its values, and the text a
     // string is unescaped into.
     let values = (MAX_GROWTH + 4) * o.max_message_bytes;
@@ -113,9 +116,13 @@ fn most(o: &Options, model: &Model) -> usize {
     // the other commands, in a text that doubles; and that result as values,
     // at most all descriptors.
     let answer = 3 * (o.max_response_bytes + model.result + MAX_COMMANDS * 150);
-    // A notification for every session before any is queued, and what it is
-    // made of.
-    let notifications = (sessions + 6) * model.notification;
+    // The commands one message can hold: 4 maps and 6 commas at least.
+    let commands = MAX_COMMANDS.min(MAX_GROWTH * o.max_message_bytes / 3520);
+    // What they change is told in one message: what was sent, in as many
+    // notifications, and at most one with the members of the block.
+    let changes = model.notification + o.max_message_bytes + commands * 200;
+    // That for every session before any is queued, and what it is made of.
+    let notifications = (sessions + 6) * changes;
     sessions * session
         + o.max_waiting_total
         + values
@@ -303,11 +310,90 @@ async fn every_session_at_its_limits_stays_in_the_budget() {
             result,
             notification,
         };
+        for receivers in [16, 128] {
+            let (peak, list) = many_changes(&options, receivers);
+            let its = Model {
+                descriptors: 0,
+                result: 0,
+                notification: list,
+            };
+            // Everything but what waits for the sessions, which here is not
+            // in their queues.
+            let bound = most(&options, &its) - options.max_waiting_total;
+            assert!(peak <= bound, "{what}, {receivers}: {peak} of {bound}");
+        }
         let (peak, waited, bound) = filled(options, &model).await;
         println!("{what}: {peak} bytes at most, {waited} waiting of {total}; never over {bound}");
-        assert!(bound < budget * 1024 * 1024, "{what}: {bound}");
+        // The budgets are for the usual build of serde_json: `preserve_order`
+        // makes its values larger, and the sum with them.
+        if size_of::<serde_json::Value>() == 32 {
+            assert!(bound < budget * 1024 * 1024, "{what}: {bound}");
+        }
         assert!(peak <= bound, "{what}: {peak} of {bound}");
         // By the size of the messages, not by any clock: within one of each.
         assert!(waited > total * 9 / 10, "filled: {waited} of {total}");
     }
+}
+
+/// Keeps every label.
+struct Labels;
+
+impl Host for Labels {
+    fn keep_label(&mut self, _: &[String], _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// As many changes of one Receiver's label as one message takes, each of
+/// which changes its block's list of members too, with `sessions` that are
+/// told: the most memory it takes, and the longest list.
+fn many_changes(o: &Options, receivers: u32) -> (usize, usize) {
+    let mut device = Device::new(Config::default(), "Desk");
+    device.set_max_message(o.max_message_bytes);
+    device.set_max_response(o.max_response_bytes);
+    let monitors: Vec<Monitored> = (0..receivers)
+        .map(|n| Monitored {
+            id: format!("5c5c5c5c-0000-4000-8000-{n:012x}").parse().unwrap(),
+            direction: Direction::Receiver,
+            label: format!("Out {n}"),
+        })
+        .collect();
+    device.set_monitors(&monitors);
+    let all: Vec<_> = (0..o.max_sessions).map(|_| device.connect()).collect();
+    for s in &all {
+        let subscribe = r#"{"messageType":3,"subscriptions":[4,100]}"#;
+        device.receive(*s, subscribe, Access::Administer, &mut Labels);
+    }
+    let taken = device.take_outgoing();
+    assert!(taken[0].1.contains("[4,100]"), "{}", taken[0].1);
+    let message = |n: usize| {
+        let set = |i| {
+            format!(
+                r#"{{"handle":1,"oid":100,"methodId":{{"level":1,"index":2}},"arguments":{{"id":{{"level":1,"index":6}},"value":"{i}"}}}}"#
+            )
+        };
+        let sets: Vec<String> = (0..n).map(set).collect();
+        format!(r#"{{"messageType":0,"commands":[{}]}}"#, sets.join(","))
+    };
+    let n = (1..=MAX_COMMANDS)
+        .rev()
+        .find(|&n| parse(&message(n), o.max_message_bytes).is_ok())
+        .unwrap();
+    let text = message(n);
+    let before = LIVE.load(SeqCst);
+    PEAK.store(before, SeqCst);
+    device.receive(all[0], &text, Access::Administer, &mut Labels);
+    let told = device.take_outgoing();
+    let peak = PEAK.load(SeqCst) - before;
+    // One answer, and one message for each session with the last label and
+    // the members once.
+    assert_eq!(told.len(), 1 + all.len());
+    let last = &told[1].1;
+    assert_eq!(last.matches("propertyId").count(), 2, "{last}");
+    assert!(last.contains(&format!("\"userLabel\":\"{}\"", n - 1)));
+    println!(
+        "{n} labels, {receivers} Receivers, {} told: {peak}",
+        all.len()
+    );
+    (peak, last.len())
 }

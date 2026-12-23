@@ -18,7 +18,10 @@ pub const MAX_COMMANDS: usize = 256;
 /// What a message may take in memory while it is read, for each byte of the
 /// longest one: JSON grows, `{"":0}` to about 100 times its length. 256
 /// commands of the usual shape are within it at [`MAX_MESSAGE_BYTES`].
-pub const MAX_GROWTH: usize = 16;
+///
+/// 16; 36 in a program that turns on serde_json's `preserve_order`, whose
+/// values are larger.
+pub const MAX_GROWTH: usize = size_of::<Value>() / 2;
 
 const COMMAND: i64 = 0;
 const SUBSCRIPTION: i64 = 3;
@@ -111,9 +114,22 @@ impl Unreadable {
     }
 }
 
-/// At least the bytes `text` takes once read, on a 64-bit machine: a map
-/// allocates a node of 632 bytes for its first entry and one more for every
-/// 5 at worst, an array 4 values of 32 bytes and then doubles.
+const VALUE: usize = size_of::<Value>();
+/// The first node of a map, and each further entry's share of the nodes.
+const MAP: usize = 640;
+const ENTRY: usize = if VALUE > 32 {
+    3 * (VALUE + 32) + 32
+} else {
+    160
+};
+
+/// At least the bytes `text` takes while it is read, on a 64-bit machine: a
+/// map allocates a node of 632 bytes for its first entry and has at least 5
+/// in each node after that; an array has 4 values of 32 bytes and then
+/// doubles, beside the half it grew out of. serde_json's `preserve_order`,
+/// which any crate of a program can turn on, makes a value 72 bytes and a map
+/// a hash table beside a list that doubles; the size of a value tells it.
+/// What the allocator adds of its own is not counted.
 fn weight(text: &str) -> usize {
     let (mut sum, mut quoted, mut escaped) = (text.len(), false, false);
     for b in text.bytes() {
@@ -127,9 +143,9 @@ fn weight(text: &str) -> usize {
                 quoted = true;
                 0
             }
-            b'{' => 640,
-            b'[' => 128,
-            b',' => 160,
+            b'{' => MAP,
+            b'[' => 4 * VALUE,
+            b',' => ENTRY,
             _ => 0,
         };
     }
