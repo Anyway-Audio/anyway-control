@@ -42,7 +42,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 default = []
 # Module registry: the IS-04 Registration API and Query API with no I/O,
 # and the AMWA IS-04 schemas of v1.0 to v1.3 compiled in.
-registry = ["dep:boon"]
+registry = ["dep:boon", "serde_json/raw_value"]
 # Module ncp: IS-12 (the NMOS Control Protocol) and the BCP-008 status
 # monitors with no I/O, and the AMWA class and datatype descriptors
 # compiled in.
@@ -60,10 +60,14 @@ boon = "0.6.1"
 # what the hand-written check admits (tests/multicast_pattern.rs).
 regex = "1.13.2"
 # The sessions' test and example (feature is12-net).
-tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util", "time"] }
 
 [[test]]
 name = "registry"
+required-features = ["registry"]
+
+[[test]]
+name = "registry_memory"
 required-features = ["registry"]
 
 [[test]]

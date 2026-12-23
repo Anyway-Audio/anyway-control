@@ -147,11 +147,11 @@ or Windows while the address stays.
 
 | | |
 |---|---|
-| A message from a controller | 64 KiB (413 above, closed above 128 KiB); 256 commands |
+| A message from a controller | 64 KiB (413 above, closed at 1 KiB more); 256 commands; at most 16 times its limit in memory once read, 413 above: 256 commands of the usual shape and a subscription to about 6,000 objects are within it |
 | One answer | 256 KiB of results and the one that passes it; commands after it answer 413, are not carried out, and are told to be sent again in a message of their own. One command is always answered whole: 4,000 monitors asked for recursively are over 512 KiB in one answer |
 | Sessions | 16; 4 from one address. With all 16 taken, a newcomer whose address would have fewer gets the place of the oldest session of the address with the most. The last 2 places are for this computer (loopback); a quarter of a table of less than 8 |
 | Pings and pongs | 1,000 in a second, then the session is closed |
-| Waiting for one controller | 64 messages or 4 MiB, then it is closed; 5 s for one write, the answer to a ping included, before anything more is read |
+| Waiting for one controller | 64 messages or 4 MiB, then it is closed, but what changed at once is one message for this; 5 s for one write, the answer to a ping included, before anything more is read |
 | Waiting for all controllers | 12 MiB, never passed: the one with the most waiting is closed first |
 | A silent peer | Pinged every 20 s, closed after 50 s |
 
@@ -229,10 +229,25 @@ delay and one grace are over.
 **Memory**, by a counting allocator, on a 64-bit machine. The model holds
 2.8 KB for each Receiver with a message in all four statuses, and about
 0.35 MB once for the descriptors, when a controller first asks for them.
-With every session open, none reading, and each sending large questions
-(`tests/ncp_memory.rs`, which fails past the budget): 23.5 MB at most with
-the default limits (budget 32 MB); 2.3 MB with 4 sessions, 256 KiB for each,
-1 MiB for all and answers of 64 KiB (budget 3 MB).
+The most the sessions can hold is worked out from the limits
+(`most` in `tests/ncp_memory.rs`, which fails past the budget): 28.0 MB with
+the default limits (budget 32 MiB); 2.6 MB with 4 sessions, 128 KiB for each,
+512 KiB for all, answers of 64 KiB and messages of 8 KiB (budget 3 MiB). A
+program that turns on serde_json's `preserve_order` has larger values: 29.5 MB
+and 3.1 MB, within the same budgets. The
+sum takes notifications of 20 KB and 8 KB. A program with longer names,
+labels or lists of members adds more than their length: a list takes about 7
+times its text while it is answered (4,000 monitors: 679 KB of text, 4.7 MB),
+a notification of it 8 times, and a
+subscription 24 KB for each session that watches 4,000 objects. Many changes
+in one message are told once for each property, the last, with a block's
+members read once, in notification messages closed at 16 KiB and made for one
+session after another. 256 resets of 256 Receivers (9 properties each) with 16
+sessions take 0.5 MB beside the 5.4 MB that then wait. With everything full at
+once 16.7 MB and 1.0 MB were measured. A message is weighed before it is read as JSON:
+64 KiB of `{"":0}` took 6.4 MB. What is sent is written from the queue that
+counts it, header and text in one write, and goes with the queue when the
+session is ended.
 
 **Answers.** The largest answer to the testing tool in IS-12-01 was 30 KB
 (the datatypes) of 697 answers, 893 when invasive, and none was cut. How

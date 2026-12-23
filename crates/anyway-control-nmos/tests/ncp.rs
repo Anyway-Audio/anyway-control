@@ -543,6 +543,9 @@ fn a_message_that_cannot_be_read_is_an_error_and_does_nothing() {
         (commands(vec![set(json!(1)), json!(null)]), 400),
         (commands(vec![set(json!(1)); MAX_COMMANDS + 1]), 413),
         (" ".repeat(MAX_MESSAGE_BYTES + 1), 413),
+        // Short, but 100 times as large once read.
+        (commands(vec![json!({"": [{"": 0}]}); 6_000]), 413),
+        (commands(vec![json!(0); 20_000]), 413),
     ] {
         let out = b.text(&text);
         let head: String = text.chars().take(80).collect();
@@ -763,6 +766,34 @@ fn a_session_is_told_of_what_it_subscribed_to_and_nothing_else() {
     // The whole list each time: none ends it.
     b.text(&subscribe(json!([])));
     assert!(see(&mut b, &observation(), 90).is_empty());
+}
+
+/// A program that takes the messages late: a change is told by what was
+/// subscribed to when it was made known, whatever is subscribed to since.
+#[test]
+fn changes_are_told_by_the_subscriptions_of_their_time() {
+    let mut b = Bench::new();
+    let say = |b: &mut Bench, text: &str| {
+        b.device
+            .receive(b.session, text, Access::Read, &mut NoLabels);
+    };
+    say(&mut b, r#"{"messageType":3,"subscriptions":[2]}"#);
+    b.device.set_name("One");
+    say(&mut b, r#"{"messageType":3,"subscriptions":[]}"#);
+    b.device.set_name("Two");
+    say(&mut b, r#"{"messageType":3,"subscriptions":[2]}"#);
+    b.device.set_name("Three");
+    let kinds: Vec<(Value, bool)> = b
+        .device
+        .take_outgoing()
+        .iter()
+        .map(|(_, t)| {
+            let v: Value = serde_json::from_str(t).unwrap();
+            (v["messageType"].clone(), t.contains("Two"))
+        })
+        .collect();
+    let told = |n: i32| (json!(n), false);
+    assert_eq!(kinds, [told(4), told(2), told(4), told(4), told(2)]);
 }
 
 #[test]

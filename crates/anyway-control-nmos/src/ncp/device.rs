@@ -6,13 +6,14 @@
 //! the sessions that read them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use super::catalogue::{object, Catalogue};
-use super::message::{parse, Call, ElementId, Incoming};
+use super::message::{parse, Call, ElementId, Incoming, MAX_MESSAGE_BYTES};
 use super::monitor::{Monitor, Observation, DEFAULT_DELAY, MAX_AGE, MAX_DELAY};
 use super::{Access, Status, MS_05_02_VERSION};
 use crate::id::Uuid;
@@ -32,6 +33,8 @@ const SENDER_CLASS: &[i64] = &[1, 2, 2, 2];
 
 const USER_LABEL: ElementId = ElementId::new(1, 6);
 const ENABLED: ElementId = ElementId::new(2, 1);
+/// `members` of a block.
+const MEMBERS: ElementId = ElementId::new(2, 2);
 const DELAY: ElementId = ElementId::new(3, 3);
 const AUTO_RESET: ElementId = ElementId::new(4, 14);
 
@@ -117,6 +120,20 @@ impl Host for NoLabels {
     }
 }
 
+/// The size a notification message is closed at: the next notification
+/// begins another, so that many changes are never held whole in the text for
+/// one session. One that is larger by itself is a message of its own.
+const NOTIFICATIONS_BYTES: usize = 16 * 1024;
+
+/// What waits to be taken from the model.
+enum Out {
+    /// A message for one session.
+    To(SessionId, String),
+    /// Notifications, each with its object, for whoever is subscribed. The
+    /// messages are made when they are taken, one session after another.
+    Told(Vec<(u32, Box<str>)>),
+}
+
 /// One controller's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(pub u64);
@@ -145,11 +162,16 @@ pub struct Device {
     sessions: BTreeMap<SessionId, BTreeSet<u32>>,
     next_session: u64,
     max_response: usize,
-    outgoing: Vec<(SessionId, String)>,
+    max_message: usize,
+    outgoing: Vec<Out>,
     /// What controllers changed, in words, for the program's own record.
     notes: Vec<Note>,
     /// The notifications made since they were last given out.
-    changes: Vec<(u32, ElementId, Value)>,
+    /// One for each property, the last; none for the members of a block,
+    /// which are read once, when they are told.
+    changes: Vec<(u32, ElementId, Option<Value>)>,
+    /// Where each is in `changes`.
+    changed_at: BTreeMap<(u32, ElementId), usize>,
 }
 
 fn role_of(what: &Monitored) -> String {
@@ -174,8 +196,10 @@ impl Device {
             sessions: BTreeMap::new(),
             next_session: 1,
             max_response: MAX_RESPONSE_BYTES,
+            max_message: MAX_MESSAGE_BYTES,
             outgoing: Vec::new(),
             changes: Vec::new(),
+            changed_at: BTreeMap::new(),
         }
     }
 
@@ -210,11 +234,19 @@ impl Device {
         }
     }
 
-    /// The bytes of results in one answer, [`MAX_RESPONSE_BYTES`] unless
+    /// The bytes of results in one answer, 256 KiB unless
     /// told: a command past it is not carried out. The result that passes
     /// it is still given whole, so an answer may be larger by one result.
     pub fn set_max_response(&mut self, bytes: usize) {
         self.max_response = bytes;
+    }
+
+    /// The longest message taken from a controller, [`MAX_MESSAGE_BYTES`]
+    /// unless told. One that is longer, or that would take more than
+    /// [`MAX_GROWTH`](super::message::MAX_GROWTH) times as much in memory,
+    /// is answered with an error and not carried out.
+    pub fn set_max_message(&mut self, bytes: usize) {
+        self.max_message = bytes;
     }
 
     /// The Receivers and Senders there are now. One that stays keeps its
@@ -230,6 +262,7 @@ impl Device {
             .collect();
         let mut moved = BTreeSet::new();
         for oid in gone {
+            self.settle();
             if let Some(w) = self.monitors.remove(&oid) {
                 moved.insert(block_of(w.what.direction));
             }
@@ -257,7 +290,7 @@ impl Device {
             }
         }
         for block in moved {
-            self.changed(block, ElementId::new(2, 2), self.members(block, false));
+            self.change(block, MEMBERS, None);
         }
     }
 
@@ -352,7 +385,8 @@ impl Device {
     pub fn disconnect(&mut self, session: SessionId) {
         self.flush();
         self.sessions.remove(&session);
-        self.outgoing.retain(|(s, _)| *s != session);
+        self.outgoing
+            .retain(|o| !matches!(o, Out::To(s, _) if *s == session));
     }
 
     /// Takes a message from a session. Its answer, and the notifications
@@ -364,69 +398,128 @@ impl Device {
         }
         // What changed before this message is told before its answer.
         self.flush();
-        let answer = match parse(text) {
+        let answer = match parse(text, self.max_message) {
             Err(e) => e.to_text(),
             Ok(Incoming::Subscription(oids)) => {
                 let valid: BTreeSet<u32> = oids.into_iter().filter(|&o| self.exists(o)).collect();
+                // What is told already is for what was subscribed to then.
+                self.settle();
                 let text = json!({ "messageType": 4, "subscriptions": &valid }).to_string();
                 self.sessions.insert(session, valid);
                 text
             }
             Ok(Incoming::Commands(commands)) => {
-                let mut size = 0;
-                let responses: Vec<String> = commands
-                    .into_iter()
-                    .map(|c| {
-                        let result = if size >= self.max_response {
-                            refuse(
-                                Status::BufferOverflow,
-                                "answer full, not carried out: send it again in a message of its own",
-                            )
-                        } else {
-                            c.call
-                                .map_err(|why| (Status::BadCommandFormat, why))
-                                .and_then(|call| self.call(&call, access, host))
-                        };
-                        let result = match result {
-                            Ok(None) => json!({ "status": 200 }),
-                            Ok(Some(v)) => object([("status", json!(200)), ("value", v)]),
-                            Err((s, why)) => json!({ "status": s.code(), "errorMessage": why }),
-                        };
-                        let text = format!("{{\"handle\":{},\"result\":{result}}}", c.handle);
-                        size += text.len();
-                        text
-                    })
-                    .collect();
-                format!(
-                    "{{\"messageType\":1,\"responses\":[{}]}}",
-                    responses.join(",")
-                )
+                // Into one text: what is held twice is one result.
+                let mut text = String::from("{\"messageType\":1,\"responses\":[");
+                let start = text.len();
+                for c in commands {
+                    let result = if text.len() - start >= self.max_response {
+                        refuse(
+                            Status::BufferOverflow,
+                            "answer full, not carried out: send it again in a message of its own",
+                        )
+                    } else {
+                        c.call
+                            .map_err(|why| (Status::BadCommandFormat, why))
+                            .and_then(|call| self.call(&call, access, host))
+                    };
+                    let result = match result {
+                        Ok(None) => json!({ "status": 200 }),
+                        Ok(Some(v)) => object([("status", json!(200)), ("value", v)]),
+                        Err((s, why)) => json!({ "status": s.code(), "errorMessage": why }),
+                    };
+                    if text.len() > start {
+                        text.push(',');
+                    }
+                    // Writing to a String does not fail.
+                    let _ = write!(text, "{{\"handle\":{},\"result\":{result}}}", c.handle);
+                }
+                text.push_str("]}");
+                text
             }
         };
-        self.outgoing.push((session, answer));
+        self.outgoing.push(Out::To(session, answer));
         self.flush();
     }
 
     /// The texts to send, in order.
     pub fn take_outgoing(&mut self) -> Vec<(SessionId, String)> {
+        let mut all = Vec::new();
+        self.each_outgoing(|session, text, _| all.push((session, text)));
+        all
+    }
+
+    /// Gives `take` the texts to send, in order, one made at a time; with
+    /// whether it goes on with the notifications of the one before it for
+    /// that session.
+    pub(crate) fn each_outgoing(&mut self, mut take: impl FnMut(SessionId, String, bool)) {
         self.flush();
-        std::mem::take(&mut self.outgoing)
+        for out in std::mem::take(&mut self.outgoing) {
+            let told = match out {
+                Out::To(session, text) => {
+                    take(session, text, false);
+                    continue;
+                }
+                Out::Told(told) => told,
+            };
+            for (session, subscribed) in &self.sessions {
+                let mut mine = told
+                    .iter()
+                    .filter(|(oid, _)| subscribed.contains(oid))
+                    .map(|(_, t)| t)
+                    .peekable();
+                let mut goes_on = false;
+                while let Some(first) = mine.next() {
+                    let mut text = String::from("{\"messageType\":2,\"notifications\":[");
+                    text.push_str(first);
+                    while let Some(next) =
+                        mine.next_if(|t| text.len() + t.len() < NOTIFICATIONS_BYTES)
+                    {
+                        text.push(',');
+                        text.push_str(next);
+                    }
+                    text.push_str("]}");
+                    take(*session, text, goes_on);
+                    goes_on = true;
+                }
+            }
+        }
+    }
+
+    /// Makes the messages of the notifications that wait, for a program that
+    /// has not taken them, before subscriptions change.
+    fn settle(&mut self) {
+        if self.outgoing.iter().any(|o| matches!(o, Out::Told(_))) {
+            let all = self.take_outgoing();
+            self.outgoing = all.into_iter().map(|(s, t)| Out::To(s, t)).collect();
+        }
     }
 
     fn changed(&mut self, oid: u32, property: ElementId, value: Value) {
-        self.changes.push((oid, property, value));
+        self.change(oid, property, Some(value));
     }
 
-    /// Turns the changes into one notification message for each session
-    /// that is subscribed to any of them.
+    fn change(&mut self, oid: u32, property: ElementId, value: Option<Value>) {
+        match self.changed_at.get(&(oid, property)) {
+            Some(&i) => self.changes[i].2 = value,
+            None => {
+                self.changed_at.insert((oid, property), self.changes.len());
+                self.changes.push((oid, property, value));
+            }
+        }
+    }
+
+    /// Turns the changes into notifications.
     fn flush(&mut self) {
         let changes = std::mem::take(&mut self.changes);
         if changes.is_empty() {
             return;
         }
-        let told: Vec<(u32, String)> = changes
+        self.changed_at.clear();
+        let told = changes
             .into_iter()
             .map(|(oid, property, value)| {
+                let value = value.unwrap_or_else(|| self.members(oid, false));
                 let v = json!({
                     "oid": oid,
                     "eventId": { "level": 1, "index": 1 },
@@ -437,23 +530,10 @@ impl Device {
                         "sequenceItemIndex": null,
                     },
                 });
-                (oid, v.to_string())
+                (oid, v.to_string().into_boxed_str())
             })
             .collect();
-        for (session, subscribed) in &self.sessions {
-            let mine: Vec<&str> = told
-                .iter()
-                .filter(|(oid, _)| subscribed.contains(oid))
-                .map(|(_, t)| t.as_str())
-                .collect();
-            if !mine.is_empty() {
-                let text = format!(
-                    "{{\"messageType\":2,\"notifications\":[{}]}}",
-                    mine.join(",")
-                );
-                self.outgoing.push((*session, text));
-            }
-        }
+        self.outgoing.push(Out::Told(told));
     }
 
     // ---- The objects. ----
@@ -876,7 +956,7 @@ impl Device {
                 };
                 self.changed(oid, USER_LABEL, json!(label));
                 if let Some(block) = self.owner(oid) {
-                    self.changed(block, ElementId::new(2, 2), self.members(block, false));
+                    self.change(block, MEMBERS, None);
                 }
                 Ok(())
             }
