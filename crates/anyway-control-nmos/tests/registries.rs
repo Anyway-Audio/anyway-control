@@ -72,7 +72,6 @@ const ELSEWHERE: Option<NotUsed> = Some(NotUsed::AnotherNetwork);
 #[test]
 fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     let mut b = Registries::default();
-    b.is_in(s(0), "studio", true);
     b.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
     b.review(s(2), &|a| a == at(1));
     assert_eq!(listed(&b), [(at(1), None)]);
@@ -90,7 +89,7 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     // The hotel. While the old connection lasts it goes on, and no new one
     // is made; then it is only shown.
     b.review(s(90_002), &|a| a == at(1));
-    b.is_in(s(90_003), "hotel", true);
+    b.moved(s(90_003), true);
     assert_eq!(listed(&b), [(at(1), None)]);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     assert_eq!(b.unconfirmed_since(at(1)), Some(s(90_003)));
@@ -99,21 +98,20 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     // Where this computer has lost its address, it does not go on: not even
     // for the seconds in which it still seems to answer.
     let mut c = Registries::default();
-    c.is_in(s(0), "studio", true);
     c.found(s(1), "hall", SERVER, said("Hall", &[at(1)]));
     c.review(s(2), &|a| a == at(1));
-    c.is_in(s(3), "hotel", false);
+    c.moved(s(3), false);
     assert_eq!(listed(&c), [(at(1), ELSEWHERE)]);
     c.review(s(4), &|a| a == at(1));
     assert_eq!(listed(&c), [(at(1), ELSEWHERE)]);
-    // Let in, or back, its answers count again.
+    // Let in, its answers count again.
     assert!(c.let_in(at(1)));
     c.review(s(5), &|a| a == at(1));
-    c.is_in(s(6), "train", true);
+    c.moved(s(6), true);
     assert_eq!(listed(&c), [(at(1), None)]);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
     assert_eq!(b.label(at(1)), Some("Hall"));
-    assert_eq!((b.way(at(1)), b.network()), (Some(SERVER), "hotel"));
+    assert_eq!(b.way(at(1)), Some(SERVER));
     // The hotel's server knows nothing of it, or says so: that is no word
     // on the studio's.
     b.in_doubt(s(90_050), "hall");
@@ -127,10 +125,13 @@ fn a_laptop_goes_from_the_studio_to_a_hotel_and_back() {
     assert!(b.let_in(at(1)) && !b.let_in(at(7)));
     assert_eq!(listed(&b), [(at(1), None), (at(2), None)]);
     assert_eq!(b.host(at(1).ip()), Host::ByDns);
-    b.is_in(s(200_010), "train", true);
+    b.moved(s(200_010), true);
     assert_eq!(listed(&b), [(at(1), ELSEWHERE), (at(2), ELSEWHERE)]);
-    // Back: as it was, before the server has said a word.
-    b.is_in(s(200_020), "studio", true);
+    // Back. The same address is no proof that this is the studio: it is not
+    // called before the server has named it again.
+    b.moved(s(200_020), true);
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
+    b.found(s(200_021), "hall", SERVER, said("Hall", &[at(1)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
     assert_eq!(b.host(at(1).ip()), Host::ByDns);
     // The studio's own server says that it is gone.
@@ -145,9 +146,9 @@ fn the_new_networks_own_word_counts() {
     // The same address there is another registry's; and the very same one is
     // reached through a VPN.
     let mut b = Registries::default();
-    b.is_in(s(0), "studio", true);
+    b.moved(s(0), true);
     b.found(s(1), "hall.studio", SERVER, said("Hall", &[at(1), at(2)]));
-    b.is_in(s(2), "van", true);
+    b.moved(s(2), true);
     b.found(s(3), "desk.van", SERVER, said("Desk", &[at(1)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), ELSEWHERE)]);
     assert_eq!(b.host(at(1).ip()), Host::ByDns);
@@ -155,6 +156,12 @@ fn the_new_networks_own_word_counts() {
     b.found(s(4), "hall.studio", SERVER, said("Hall", &[at(1), at(2)]));
     assert_eq!(listed(&b), [(at(1), None), (at(2), None)]);
     assert_eq!(b.not_the_same(at(1), &[at(2), at(3)]), [at(3)]);
+    // A person's word is on the one address that was given.
+    b.moved(s(5), true);
+    assert!(b.let_in(at(2)));
+    assert_eq!(listed(&b), [(at(1), ELSEWHERE), (at(2), None)]);
+    assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
+    assert_eq!(b.host(at(2).ip()), Host::ByDns);
 }
 
 #[test]
@@ -178,7 +185,7 @@ fn what_answers_is_not_taken_away_and_what_is_kept_is_bounded() {
     assert_eq!(listed(&b), []);
 
     b.found(s(6_000), "good", SERVER, said("", &[at(1)]));
-    b.is_in(s(6_001), "other", true);
+    b.moved(s(6_001), true);
     b.review(s(6_002), &|a| a == at(1));
     for n in 0..200u8 {
         b.found(s(7_000), &n.to_string(), SERVER, said("", &[at(n.max(2))]));
@@ -219,27 +226,33 @@ fn a_public_address_is_a_persons_to_name() {
 fn one_that_announces_itself_is_held_to_the_same() {
     // The same laptop, and a registry on the studio's own switch.
     let mut b = Registries::default();
-    b.is_in(s(0), "studio", true);
+    b.moved(s(0), true);
     b.found(s(1), "hall", Way::Multicast, said("Hall", &[at(1)]));
     assert_eq!(
         (b.host(at(1).ip()), b.way(at(1))),
         (Host::Here, Some(Way::Multicast))
     );
     b.review(s(2), &|a| a == at(1));
-    // A lease that is renewed: gone for a moment, and the same again.
-    b.is_in(s(3), "", false);
+    // The cable was out for a moment, and the address is the same again: that
+    // is no proof. It goes on when it announces itself again.
+    b.moved(s(3), false);
     assert_eq!(b.host(at(1).ip()), Host::Elsewhere);
-    b.is_in(s(4), "studio", false);
+    b.moved(s(4), false);
     b.review(s(5), &|a| a == at(1));
+    assert_eq!(
+        (listed(&b), b.host(at(1).ip())),
+        (vec![(at(1), ELSEWHERE)], Host::Elsewhere)
+    );
+    b.found(s(6), "hall", Way::Multicast, said("Hall", &[at(1)]));
+    b.review(s(7), &|a| a == at(1));
     assert_eq!(
         (listed(&b), b.host(at(1).ip())),
         (vec![(at(1), None)], Host::Here)
     );
-    b.found(s(6), "hall", Way::Multicast, said("Hall", &[at(1)]));
     assert_eq!(b.unconfirmed_since(at(1)), None);
 
     // The hotel: its goodbye, or an interface that went, is no word on it.
-    b.is_in(s(10), "hotel", false);
+    b.moved(s(10), false);
     b.lost(s(10), "hall");
     b.lost_all(s(11), |way| way == Way::Multicast);
     b.review(s(12), &|a| a == at(1));
@@ -259,7 +272,7 @@ fn one_that_announces_itself_is_held_to_the_same() {
 
     // Back in the studio, where it says goodbye: gone, but for the two
     // minutes that one that is started again has.
-    b.is_in(s(9_010), "studio", false);
+    b.moved(s(9_010), false);
     b.found(s(9_011), "hall", Way::Multicast, said("Hall", &[at(1)]));
     b.review(s(9_012), &|a| a == at(1));
     b.lost_all(s(9_013), |way| way == Way::Multicast);
@@ -484,8 +497,7 @@ fn whatever_happens_nobody_is_called_in_another_network() {
             (x >> 20) % n
         };
         let mut b = Registries::default();
-        let (mut now, mut here) = (s(1), 0);
-        b.is_in(now, "net 0", true);
+        let (mut now, mut here) = (s(1), 0u64);
         // Where each address was found or let in last, by a reading of our own.
         let mut good: std::collections::BTreeSet<(u64, u8)> = Default::default();
         let mut live: Option<u8> = None;
@@ -497,9 +509,9 @@ fn whatever_happens_nobody_is_called_in_another_network() {
             let way = [SERVER, Way::Multicast][below(2) as usize];
             match below(9) {
                 0 => {
-                    here = below(3);
+                    here += 1;
                     let last = below(2) == 0;
-                    b.is_in(now, &format!("net {here}"), last);
+                    b.moved(now, last);
                     live = live.filter(|_| last);
                 }
                 1 | 2 => {
@@ -521,7 +533,10 @@ fn whatever_happens_nobody_is_called_in_another_network() {
             for n in 1..=6 {
                 let host = b.host(at(n).ip());
                 let may = good.contains(&(here, n));
-                assert!(host < Host::Here || may, "seed {seed}: {n} in {here}");
+                assert!(
+                    host < Host::Here || may,
+                    "seed {seed}: {n} after {here} moves"
+                );
                 let row = list.iter().find(|f| f.addr == at(n));
                 assert_eq!(row.is_some(), host != Host::Unknown, "seed {seed}");
                 if let Some(row) = row {
@@ -541,4 +556,17 @@ fn whatever_happens_nobody_is_called_in_another_network() {
             assert!(list.len() <= 6);
         }
     }
+}
+
+#[test]
+fn a_server_that_says_for_development_takes_away_none_that_is_in_use() {
+    let mut b = Registries::default();
+    b.found(s(1), "hall\n2", Way::Multicast, said("Hall", &[at(1)]));
+    b.review(s(2), &|a| a == at(1));
+    b.found(s(3), "hall", SERVER, with_priority("Test", &[at(1)], 100));
+    assert_eq!(ranked(&b, s(4)), [(at(1), 10)]);
+    assert_eq!(b.label(at(1)), Some("Hall"));
+    // Of two that can be used the server's word counts.
+    b.found(s(5), "hall", SERVER, with_priority("Hall", &[at(1)], 50));
+    assert_eq!(ranked(&b, s(6)), [(at(1), 50)]);
 }

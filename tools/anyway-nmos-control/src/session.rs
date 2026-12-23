@@ -8,7 +8,7 @@ use std::future::Future;
 use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyway_control_nmos::controller::connect::{
@@ -24,6 +24,7 @@ use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::{TaiTime, Uuid};
 use anyway_control_nmos_net::controller::browse::{self, Door, Look};
 use anyway_control_nmos_net::controller::client::Network;
+use anyway_control_nmos_net::controller::order::{Ordered, Place};
 use anyway_control_nmos_net::controller::reader::Reader;
 use anyway_control_nmos_net::controller::taker::{carry_out_until, Live};
 use anyway_control_nmos_net::controller::transport::{HttpCall, HttpEnd, Transport};
@@ -56,8 +57,8 @@ one with spaces):
                             the devices' own PTP clocks. There is no default:
                             it must be longer than the slowest device needs
   allow PREFIX              call devices in this prefix too (10.2.3.0/24)
-  use ADDRESS:PORT          a registry that was found in another network is this
-                            one here, too
+  use ADDRESS:PORT          the registry there is the one that was found before
+                            this computer was moved
   undo                      put back what the last take or connect changed, or
                             cancel it if its time has not come; not what
                             somebody else has changed since. In a new run of the
@@ -69,16 +70,30 @@ says for each whether that arrived. A second one ends the program at once.";
 
 /// How long no more Nodes must have been found for a list to be whole.
 const NO_MORE_NODES: Duration = Duration::from_secs(2);
+/// How long a registry that has never answered is asked again before it is
+/// said to be out of reach.
+const ASKED_AGAIN: Duration = Duration::from_secs(4);
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
-/// Whether an address may be called, looked up once in a second: a list
-/// asks for the same few a thousand times.
+/// Whom this program calls.
 struct Allowed {
-    filter: Mutex<PeerFilter>,
-    /// What the DNS servers say of an address, here or in another network.
+    /// The person's rules, and what they said a moment ago (they look at the
+    /// interfaces, and a list asks for every device). One lock for both.
+    rules: Ordered<Rules>,
+    /// What was found, here or before this computer was moved.
     door: Door,
     this_machine: bool,
-    known: Mutex<(Instant, HashMap<IpAddr, bool>)>,
+    /// `--no-local-subnets`: the `--allow` prefixes and the registries of
+    /// `--registry`, and nothing else.
+    by_hand_only: bool,
+    /// The registries of `--registry`: a person's word, wherever they are.
+    named: Vec<IpAddr>,
+}
+
+struct Rules {
+    filter: PeerFilter,
+    since: Instant,
+    known: HashMap<IpAddr, bool>,
 }
 
 impl Allowed {
@@ -86,16 +101,16 @@ impl Allowed {
         if ip.is_loopback() && !self.this_machine {
             return false;
         }
-        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        if known.0.elapsed() > Duration::from_secs(1) || known.1.len() > 10_000 {
-            *known = (Instant::now(), HashMap::new());
+        let mut rules = self.rules.lock();
+        if rules.since.elapsed() > Duration::from_secs(1) || rules.known.len() > 10_000 {
+            (rules.since, rules.known) = (Instant::now(), HashMap::new());
         }
-        let filter = &self.filter;
-        let by_filter = || {
-            let filter = filter.lock().unwrap_or_else(PoisonError::into_inner);
-            filter.admits(ip)
-        };
-        *known.1.entry(ip).or_insert_with(by_filter)
+        if let Some(known) = rules.known.get(&ip) {
+            return *known;
+        }
+        let admits = rules.filter.admits(ip);
+        rules.known.insert(ip, admits);
+        admits
     }
 
     /// A device: never at the address of a registry of another network.
@@ -103,17 +118,24 @@ impl Allowed {
         self.admits(ip) && self.door.may_call(ip) != Some(false)
     }
 
-    /// Any connection: to a registry that this network's DNS server names,
-    /// too.
+    /// Any connection: also to a registry that a person named, and to one
+    /// that this network's DNS server names, unless only what was allowed by
+    /// hand is called.
     fn may_connect(&self, ip: IpAddr) -> bool {
-        self.door.may_call(ip).unwrap_or_else(|| self.admits(ip))
+        if self.named.contains(&canonical(ip)) && (self.this_machine || !ip.is_loopback()) {
+            return true;
+        }
+        match self.door.may_call(ip) {
+            Some(true) if !self.by_hand_only => true,
+            Some(false) => false,
+            _ => self.admits(ip),
+        }
     }
 
     fn allow(&self, prefix: Prefix) {
-        let mut filter = self.filter.lock().unwrap_or_else(PoisonError::into_inner);
-        filter.allow.push(prefix);
-        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known.1.clear();
+        let mut rules = self.rules.lock();
+        rules.filter.allow.push(prefix);
+        rules.known.clear();
     }
 }
 
@@ -195,14 +217,21 @@ impl Session {
                 "no folder is known to keep what an undo needs: --undo-folder, or --no-undo-file",
             )?),
         };
+        let filter = PeerFilter {
+            local_subnets: !args.no_local_subnets,
+            allow: args.allow.clone(),
+        };
+        let rules = Rules {
+            filter,
+            since: Instant::now(),
+            known: HashMap::new(),
+        };
         let allowed = Arc::new(Allowed {
-            filter: Mutex::new(PeerFilter {
-                local_subnets: !args.no_local_subnets,
-                allow: args.allow.clone(),
-            }),
+            rules: Ordered::new(Place::Rules, rules),
             door: Door::default(),
             this_machine: args.this_machine,
-            known: Mutex::new((Instant::now(), HashMap::new())),
+            by_hand_only: args.no_local_subnets,
+            named: args.registry.iter().map(|a| canonical(a.ip())).collect(),
         });
         let mut client = {
             let allowed = Arc::clone(&allowed);
@@ -301,7 +330,10 @@ impl Session {
 
     /// Ends when Ctrl-C is pressed.
     pub async fn interrupted(&self) {
-        self.pressed_times(*self.pressed.borrow() + 1).await;
+        // (Read in a statement of its own: held while this waits, it would
+        // keep whoever counts the presses from counting this one.)
+        let before = *self.pressed.borrow();
+        self.pressed_times(before + 1).await;
     }
 
     /// Whether it was pressed during the last command.
@@ -339,6 +371,7 @@ impl Session {
     /// Does a command. `false`: something of it was not done.
     pub async fn act(&mut self, words: &[String]) -> Result<bool, String> {
         self.before = *self.pressed.borrow();
+        crate::interrupt::a_command_begins();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["list"] => {
@@ -411,7 +444,7 @@ impl Session {
                         "no registry at {addr} was found; name it with --registry"
                     ));
                 }
-                println!("{addr} is used here too, until this computer is in another network");
+                println!("{addr} is used, until this computer is moved or its link is down again");
                 Ok(true)
             }
             ["help"] => {
@@ -441,13 +474,18 @@ impl Session {
             let n = self.reader.with(|s| s.mirrors().count());
             (self.reader.wants_nodes() && self.look.is_some()).then_some(n)
         };
+        let begun = Instant::now();
         let wait = async {
             let (mut found, mut since) = (nodes(), Instant::now());
             loop {
                 if nodes() != found {
                     (found, since) = (nodes(), Instant::now());
                 }
-                if is_ready() && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
+                // (One that has not answered yet is asked again: a busy one,
+                // or a busy computer, is not one that is out.)
+                let early = begun.elapsed() < ASKED_AGAIN;
+                let none = early && self.out_of_reach().is_some() && self.has_nothing();
+                if is_ready() && !none && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
                     return;
                 }
                 // (Whether time or a change ends this wait is all one.)
@@ -456,11 +494,7 @@ impl Session {
         };
         if tokio::time::timeout(self.wait, wait).await.is_ok() {
             // A registry that never answered has given no list to look in.
-            let empty = self.reader.with(|s| {
-                let all = s.iter(Kind::Sender).chain(s.iter(Kind::Receiver));
-                { all }.next().is_none()
-            });
-            let away = self.out_of_reach().filter(|_| empty);
+            let away = self.out_of_reach().filter(|_| self.has_nothing());
             return away.map_or(Ok(()), Err);
         }
         let any = self.reader.with(|s| s.mirrors().next().is_some());
@@ -471,6 +505,14 @@ impl Session {
                 "no registry and no Node was found in {} s; name one with --registry",
                 self.wait.as_secs()
             )
+        })
+    }
+
+    /// Whether no sender and no receiver is listed.
+    fn has_nothing(&self) -> bool {
+        self.reader.with(|s| {
+            let all = s.iter(Kind::Sender).chain(s.iter(Kind::Receiver));
+            { all }.next().is_none()
         })
     }
 
@@ -505,12 +547,13 @@ impl Session {
                 }
                 Standing::StandingBy => "standing by".to_string(),
                 Standing::NotUsed(NotUsed::NotPrivate) => {
-                    "not used: a DNS server names it at a public address; name it yourself with \
-                     --registry"
+                    "not used: a DNS server names it, and its address is not one of a private \
+                     network; name it yourself with --registry"
                         .to_string()
                 }
                 Standing::NotUsed(NotUsed::AnotherNetwork) => format!(
-                    "found in another network, not called here; if it is this one: use {}",
+                    "found before this computer was moved or its link was down, and not again: not \
+                     called; if it is this one: use {}",
                     found.addr
                 ),
                 Standing::NotUsed(why) => format!("not used ({why:?})"),

@@ -228,6 +228,10 @@ printf 'allow 10.77.0.0/24\nconnect "Far amp/In 1" Mic\n' | control >"$work/6c" 
 has "$work/6c" "1 of 1 done" "allowed, they are"
 control --no-dns --wait 6 list >"$work/6d" 2>&1
 lacks "$work/6d" "10.77.0.5" "with --no-dns no server is asked"
+control --no-local-subnets --allow 192.0.2.0/24 --wait 4 list >"$work/6e" 2>&1
+has "$work/6e" 'registry "Hall" at 10.77.0.5:8010: out of reach' "with --no-local-subnets a DNS server's word calls nobody"
+control --registry 10.77.0.5:8010 list >"$work/6f" 2>&1
+has "$work/6f" 'registry 10.77.0.5:8010: read, live' "one that a person names is read in whatever subnet"
 
 # 7. The laptop goes to a hotel: the same subnet, and a stranger at the
 # registry's address. It is shown, with when it was last confirmed, and not
@@ -268,7 +272,7 @@ on 1 ip route add default via 192.0.2.20
 printf 'nameserver 192.0.2.10\nsearch studio.example\n' >"$work/resolv.conf"
 wait "$laptop"
 cat "$work/7"
-has "$work/7" "registry \"Hall\" at 10.77.0.5:8010: found in another network, not called here; if it is this one: use 10.77.0.5:8010 (found by DNS server 192.0.2.10, last confirmed" "in the hotel it is shown as found elsewhere"
+has "$work/7" "registry \"Hall\" at 10.77.0.5:8010: found before this computer was moved or its link was down, and not again: not called; if it is this one: use 10.77.0.5:8010 (found by DNS server 192.0.2.10, last confirmed" "in the hotel it is shown as found elsewhere"
 lacks "$work/stranger1" CALLED "and the stranger at its address is not called"
 has "$work/stranger" CALLED "until a person says that it is this one"
 tail -n 8 "$work/7" >"$work/7b"
@@ -316,7 +320,7 @@ wait "$laptop"
 cat "$work/8"
 head -n 1 "$work/8" >"$work/8a"
 has "$work/8a" 'at 192.0.2.5:8010: read, live' "a registry that announces itself is read in the studio"
-has "$work/8" "at 192.0.2.5:8010: found in another network, not called here; if it is this one: use 192.0.2.5:8010 (last confirmed" "in the hotel it is shown as found elsewhere, in the same words"
+has "$work/8" "at 192.0.2.5:8010: found before this computer was moved or its link was down, and not again: not called; if it is this one: use 192.0.2.5:8010 (last confirmed" "in the hotel it is shown as found elsewhere, in the same words"
 lacks "$work/stranger8b" CALLED "and the stranger at its address is not called"
 has "$work/stranger8" CALLED "until a person says that it is this one"
 tail -n 3 "$work/8" >"$work/8c"
@@ -355,6 +359,79 @@ done
 [ "$(grep -c 'Registered("10.77.0.5:8010")' "$work/tour")" -gt "$registered" ] &&
     ok "back in the studio it registers by itself" || bad "back in the studio it registers by itself"
 cat "$work/tour"
+umount /etc/resolv.conf
+
+# 10. The same laptop with one fixed address for every show, and no DNS server:
+# nothing but the cable tells the hotel from the studio. It is out for some
+# seconds; then for a moment only, which shows by the link's own count.
+mount --bind "$work/empty" /etc/resolv.conf
+computer 50 switch 10.77.0.50/24
+computer 51 switch 10.77.0.6/24
+on 51 "$bin/anyway-nmos-registry" --listen 10.77.0.6:8010 --announce --priority 1 >"$work/registry10" 2>&1 &
+computer 32 hotel 10.77.0.6/24
+on 32 python3 -I - >"$work/stranger10" <<'P' &
+import socket
+s = socket.create_server(("10.77.0.6", 8010))
+while True:
+    c, peer = s.accept()
+    print("CALLED by", peer[0], flush=True)
+    c.close()
+P
+replug() { # SWITCH SECONDS
+    ip link set port50 down
+    ip link set port50 master "$1"
+    sleep "$2"
+    ip link set port50 up
+}
+sleep 2
+{
+    echo list
+    sleep 20
+    echo list
+    sleep 10
+    echo list
+    sleep 9
+    echo list
+    sleep 9
+    echo list
+} | on 50 unshare --mount sh -c 'mount -t sysfs sysfs /sys && exec "$@"' sh \
+    timeout 90 "$bin/anyway-nmos-control" --undo-folder "$work/undo50" --wait 5 >"$work/10" 2>&1 &
+laptop=$!
+sleep 8
+replug hotel 6
+sleep 9
+cp "$work/10" "$work/10b"
+replug switch 6
+sleep 7
+replug hotel 0.1
+sleep 9
+replug switch 0.1
+wait "$laptop"
+cat "$work/10"
+fixed='registry "[^"]*" at 10.77.0.6:8010:'
+grep "$fixed" "$work/10" | sed 's/^.*8010: //; s/,.*//; s/ before.*//' | tr '\n' ' ' >"$work/10c"
+has "$work/10c" "read found read found read" "with a fixed address: read in the studio, not in the hotel, and again when back, by itself"
+lacks "$work/stranger10" CALLED "and the stranger at the registry's address is not called, not once"
+umount /etc/resolv.conf
+
+# 11. 800 receivers, a registry that is found, and one list after another for a
+# minute, while the search goes on: nothing waits for ever.
+mount --bind "$work/empty" /etc/resolv.conf
+for n in 11 12 13 14; do node "$n" "Rack $n" --receivers 200 --register 192.0.2.5:8010; done
+sleep 8
+{
+    until=$((SECONDS + 60))
+    while [ "$SECONDS" -lt "$until" ]; do echo list; sleep 0.1; done
+} | on 1 timeout 150 "$bin/anyway-nmos-control" --undo-folder "$work/undo" >"$work/11" 2>&1
+ended=$?
+lists=$(grep -c '^registry .*192.0.2.5:8010: read, live' "$work/11")
+receivers=$(grep -c '^receiver ' "$work/11")
+if [ "$ended" = 0 ] && [ "$lists" -ge 50 ] && [ "$receivers" -ge $((lists * 700)) ]; then
+    ok "800 receivers listed for a minute: $lists lists, $receivers lines"
+else
+    bad "800 receivers for a minute: exit $ended, $lists lists, $receivers lines"
+    grep -v '^receiver ' "$work/11" | tail -n 5
+fi
 umount /etc/resolv.conf
 
 if [ "$fail" = 1 ]; then tail -n 5 "$work"/node* "$work/registry"; fi

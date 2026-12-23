@@ -404,6 +404,25 @@ async fn a_closed_terminal_leaves_what_an_undo_needs() {
 /// cancel is answered.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_ctrl_c_ends_it_whatever_hangs() {
+    let h = hall().await;
+    let mut child = h.spawn(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    // Nobody reads what it prints: once the pipe is full it hangs there, in
+    // the middle of a command, with the lock of its output held.
+    let much = "help\n".repeat(200);
+    let _ = tokio::time::timeout(Duration::from_secs(3), stdin.write_all(much.as_bytes())).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    ctrl_c(&child);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(child.try_wait().unwrap().is_none(), "it does hang");
+    ctrl_c(&child);
+    let end = tokio::time::timeout(Duration::from_secs(6), child.wait());
+    assert!(!end.await.expect("it ends").unwrap().success());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_ctrl_c_ends_it_and_says_what_is_still_to_happen() {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let h = hall().await;
