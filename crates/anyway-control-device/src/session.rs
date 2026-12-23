@@ -3,7 +3,6 @@
 
 use crate::{Grant, Role};
 use alloc::vec::Vec;
-use anyway_control_ocp1::heartbeat::Due as Beat;
 use anyway_control_ocp1::{encode_pdu, Framer, Heartbeat, KeepAlive, Pdu};
 
 /// One controller's connection: the bytes it sent that do not yet form a
@@ -19,6 +18,10 @@ pub(crate) struct Session {
     /// anything was last queued: the timer the controller's connection
     /// keeps too.
     heartbeat: Heartbeat,
+    /// When a read of this session's own connection, begun at that time,
+    /// last found nothing waiting; `None` while the host does not say
+    /// ([`Device::read_empty`]), when silence is judged by the clock alone.
+    empty_at: Option<u64>,
 }
 
 /// Why a PDU was not queued.
@@ -50,6 +53,7 @@ impl Session {
             out: Vec::new(),
             grant,
             heartbeat: Heartbeat::new(None, now),
+            empty_at: None,
         }
     }
 
@@ -114,11 +118,32 @@ impl Session {
         self.heartbeat.next_due()
     }
 
-    /// What is due at `now`: closing first, then a keep-alive.
+    /// A read of the session's own connection, begun at `at`, found nothing
+    /// waiting.
+    pub(crate) fn read_empty(&mut self, at: u64) {
+        self.empty_at = Some(self.empty_at.map_or(at, |e| e.max(at)));
+    }
+
+    /// Whether silence from `deadline` on is shown: a read of the session's
+    /// own connection, begun at or after `deadline`, found nothing. True
+    /// whenever the host does not report its reads (silence is then judged
+    /// by the clock alone).
+    pub(crate) fn silence_shown(&self, deadline: u64) -> bool {
+        self.empty_at.is_none_or(|at| at >= deadline)
+    }
+
+    /// What is due at `now`: closing first, then a keep-alive. Silence closes
+    /// a session only once it is shown ([`Session::silence_shown`]): a
+    /// server that was slow to read what its controller sent must read
+    /// before it judges.
     pub(crate) fn tick(&self, now: u64) -> Due {
-        match (self.heartbeat.due(now), self.heartbeat.interval()) {
-            (Beat::Silent, _) => Due::Close,
-            (Beat::Send, Some(k)) => Due::KeepAlive(k),
+        if let Some(at) = self.heartbeat.silent_at() {
+            if now >= at && self.silence_shown(at) {
+                return Due::Close;
+            }
+        }
+        match (self.heartbeat.send_at(), self.heartbeat.interval()) {
+            (Some(at), Some(k)) if now >= at => Due::KeepAlive(k),
             _ => Due::Nothing,
         }
     }
