@@ -1967,6 +1967,15 @@ struct Hall {
     most: usize,
     /// When each was first called.
     first: BTreeMap<usize, Duration>,
+    /// When the Sender's file was asked for.
+    files: Vec<Duration>,
+}
+
+/// A file is asked for twice in half a second by nobody.
+fn not_too_often(files: &[Duration]) {
+    for two in files.windows(2) {
+        assert!(two[1] - two[0] >= Duration::from_millis(500), "{two:?}");
+    }
 }
 
 impl Hall {
@@ -2021,7 +2030,10 @@ impl Hall {
         for _ in 0..100_000 {
             while let Some(call) = take.poll(now) {
                 let after = match numbers.get(&call.addr) {
-                    None => Some(Duration::from_millis(5)),
+                    None => {
+                        self.files.push(now);
+                        Some(Duration::from_millis(5))
+                    }
                     Some(n) => {
                         self.first.entry(*n).or_insert(now);
                         if call.method == "PATCH" && takes(*n).is_some() {
@@ -2037,6 +2049,7 @@ impl Hall {
             let devices: BTreeSet<_> = out.iter().map(|(_, c, _)| c.addr).collect();
             self.most = self.most.max(devices.len());
             if take.is_done() {
+                not_too_often(&self.files);
                 return now;
             }
             let next = out
@@ -2075,6 +2088,7 @@ impl Hall {
             on: BTreeMap::new(),
             most: 0,
             first: BTreeMap::new(),
+            files: Vec::new(),
         }
     }
 }
@@ -2124,6 +2138,10 @@ fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
     let due = start + Duration::from_millis(4_500);
     let when = When::At { tai: tai(due), due };
     let dead = |n: usize| (n >= 100).then_some(Duration::from_millis(20));
+    let known = |s: &Silent, now| {
+        let is = |n: &usize| s.contains(now, Hall::addr(*n).ip());
+        (0..300).filter(is).count()
+    };
     let make = || Take::new(Hall::entries(300), when, None, &Config::default(), &still).unwrap();
     let mut hall = Hall::new(300);
     let mut take = make();
@@ -2131,20 +2149,20 @@ fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
     assert_eq!(take.report().done.len(), 200);
     // The next one knows them: they cost the others nothing.
     let mut silent = Silent::new();
-    silent.learn(&take);
-    assert_eq!(silent.len(), 100);
+    silent.learn(start, &take);
+    assert_eq!(known(&silent, start), 100);
     let due = start + secs(1);
     let when = When::At { tai: tai(due), due };
     let mut hall = Hall::new(300);
     let mut take = Take::new(Hall::entries(300), when, None, &Config::default(), &still)
         .unwrap()
-        .silent_last(&|ip| silent.contains(ip));
+        .silent_last(&|ip| silent.contains(start, ip));
     hall.run(&mut take, start, Some(due), &dead);
     assert_eq!(take.report().done.len(), 200);
     // Most of the hundred were not asked before the time came: what is
     // known of them stays.
-    silent.learn(&take);
-    assert_eq!(silent.len(), 100);
+    silent.learn(start, &take);
+    assert_eq!(known(&silent, start), 100);
     // Ten are back, and are no longer put last after that.
     let back = |n: usize| (!(10..100).contains(&n)).then_some(Duration::from_millis(20));
     let mut hall = Hall::new(300);
@@ -2156,21 +2174,27 @@ fn a_hundred_dead_devices_at_the_front_hold_up_nobody_for_long() {
         &still,
     )
     .unwrap()
-    .silent_last(&|ip| silent.contains(ip));
+    .silent_last(&|ip| silent.contains(start, ip));
     hall.run(&mut take, start, None, &back);
-    silent.learn(&take);
-    assert_eq!((take.report().done.len(), silent.len()), (210, 90));
+    silent.learn(start, &take);
+    assert_eq!((take.report().done.len(), known(&silent, start)), (210, 90));
+    // One is heard elsewhere; and none is held to be dead for ever.
+    silent.heard(Hall::addr(50).ip());
+    assert_eq!(known(&silent, start + secs(299)), 89);
+    assert_eq!(known(&silent, start + secs(300)), 0);
 }
 
 /// One device of many Receivers, each answer of which takes `takes`; the
-/// Sender's device takes `file`. Gives how many are active in the end,
-/// when it was, and the oldest question that a change went out on.
+/// Sender's device takes `file`; `None`: it says nothing. Gives how many
+/// are active in the end, when it was, the oldest question that a change
+/// went out on, and how often a file was asked for at most.
 fn slow_device(
     count: usize,
+    senders: u8,
     bulk: bool,
-    takes: Duration,
+    takes: Option<Duration>,
     file: Duration,
-) -> (usize, Duration, Duration) {
+) -> (usize, Duration, Duration, usize) {
     let control = node().control();
     let ids: Vec<Uuid> = (0..count)
         .map(|n| {
@@ -2182,18 +2206,23 @@ fn slow_device(
     let mut o = Operation::new(
         control,
         Side::Receiver,
-        ids.iter().map(|id| connect(*id)).collect(),
+        ids.iter()
+            .zip((0..senders).cycle())
+            .map(|(id, k)| Item::connect(*id, saw_at(100 + k), SDP))
+            .collect(),
         When::Now,
         CallId(0),
         Config::default(),
-        &still,
+        &|id| (100..100 + senders).map(saw_at).find(|s| s.sender == id),
     )
     .unwrap();
     let start = secs(1);
     let mut now = start;
-    let mut on: BTreeSet<String> = BTreeSet::new();
+    let mut on: BTreeMap<String, Value> = BTreeMap::new();
     let mut asked: BTreeMap<String, Duration> = BTreeMap::new();
     let mut oldest = Duration::ZERO;
+    let mut files: BTreeMap<SocketAddr, Vec<Duration>> = BTreeMap::new();
+    let own = control_addr();
     let mut out: Vec<(Duration, Call)> = Vec::new();
     while !o.is_done() && now < start + secs(600) {
         while let Some(call) = o.poll(now) {
@@ -2209,22 +2238,24 @@ fn slow_device(
                         change(i["id"].as_str().unwrap());
                     }
                 }
-                _ if call.addr != host_addr() => {
+                _ if call.addr == own => {
                     asked.insert(of(&call.target), now);
                 }
-                _ => {}
+                _ => files.entry(call.addr).or_default().push(now),
             }
-            let time = if call.addr == host_addr() {
+            let time = if call.addr != own {
                 file
             } else {
-                takes
+                takes.unwrap_or(call.timeout)
             };
             out.push((now + time, call));
         }
         if o.is_done() {
             break;
         }
-        let next = out.iter().map(|(at, _)| *at).chain(o.wake_at(now)).min();
+        let wake = o.wake_at(now);
+        assert!(wake.is_none_or(|at| at > now), "it would spin at {now:?}");
+        let next = out.iter().map(|(at, _)| *at).chain(wake).min();
         now = next.expect("not over, and nothing is awaited");
         let Some(at) = out.iter().position(|(at, _)| *at <= now) else {
             continue;
@@ -2233,7 +2264,8 @@ fn slow_device(
         let id = call.target.split('/').nth_back(1).unwrap().to_owned();
         let yes = |body| Reply::Answer { status: 200, body };
         let reply = match call.method {
-            _ if call.addr == host_addr() => host_answer(&call),
+            _ if call.addr != own => yes(SDP.as_bytes().to_vec()),
+            _ if takes.is_none() => Reply::Failed(Failure::Timeout),
             "POST" if !bulk => Reply::Answer {
                 status: 404,
                 body: Vec::new(),
@@ -2241,21 +2273,40 @@ fn slow_device(
             "POST" => {
                 let items: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
                 let each = items.as_array().unwrap().iter().map(|i| {
-                    on.insert(i["id"].as_str().unwrap().to_owned());
+                    on.insert(
+                        i["id"].as_str().unwrap().to_owned(),
+                        i["params"]["sender_id"].clone(),
+                    );
                     json!({"id": i["id"], "code": 200})
                 });
                 yes(Value::from_iter(each).to_string().into_bytes())
             }
             "PATCH" => {
-                on.insert(id);
+                let body: Value = serde_json::from_slice(call.body.as_ref().unwrap()).unwrap();
+                on.insert(id, body["sender_id"].clone());
                 yes(Vec::new())
             }
-            _ => yes(Hall::shows(on.contains(&id))),
+            _ => {
+                let shows = Hall::shows(on.contains_key(&id));
+                let mut shows: Value = serde_json::from_slice(&shows).unwrap();
+                shows["sender_id"] = on.get(&id).cloned().unwrap_or(Value::Null);
+                yes(shows.to_string().into_bytes())
+            }
         };
         o.answer(now, call.id, reply);
     }
     let active = o.outcomes().filter(|(_, o)| o.is_shown()).count();
-    (active, now - start, oldest)
+    files.values().for_each(|f| not_too_often(f));
+    (
+        active,
+        now - start,
+        oldest,
+        files.values().map(Vec::len).max().unwrap_or(0),
+    )
+}
+
+fn control_addr() -> SocketAddr {
+    node().addr
 }
 
 #[test]
@@ -2263,24 +2314,65 @@ fn a_slow_device_of_many_receivers_is_done_all_the_same() {
     // The review of 5058ad3: 40 Receivers at 1.3 s an answer got no
     // change in 45 s; the reads took every place, and grew old.
     let ms = Duration::from_millis;
-    for bulk in [true, false] {
+    for (bulk, senders) in [(true, 1), (false, 1), (true, 40), (false, 40)] {
         for (takes, file) in [
+            (1_300, 2),
             (1_300, 5),
             (1_300, 1_300),
             (900, 1_600),
             (3_000, 700),
             (5, 1_300),
+            (5, 2),
+            (300, 2),
         ] {
-            let (active, took, oldest) = slow_device(40, bulk, ms(takes), ms(file));
+            let (active, took, oldest, files) =
+                slow_device(40, senders, bulk, Some(ms(takes)), ms(file));
             println!(
-                "bulk {bulk}, {takes} ms, file {file} ms: {active} in {took:?}, oldest {oldest:?}"
+                "bulk {bulk}, {senders} senders, {takes} ms, file {file} ms: {active} in {took:?}, oldest \
+                 {oldest:?}, {files} reads of the file"
             );
+            // About once for each round of reads, and no more.
+            assert!(files <= 45, "{files}");
             assert_eq!(active, 40, "{bulk} {takes} {file}");
             assert!(took <= secs(45) || takes > 1_300, "{took:?}");
             // As old as it must be, and no older.
             assert!(oldest <= ms(1_000).max(ms(takes + 250)), "{oldest:?}");
         }
     }
+}
+
+#[test]
+fn a_dead_device_is_found_dead_once_and_its_senders_are_left_alone() {
+    // The review of c85c15f: 110,001 reads of the Sender's file in 70 s;
+    // and each Receiver of the device waited for in turn.
+    for count in [1, 8, 40] {
+        let (active, took, _, files) = slow_device(count, 1, true, None, Duration::from_millis(2));
+        assert_eq!((active, took, files), (0, secs(5), 1), "{count}");
+    }
+}
+
+#[test]
+fn a_file_that_many_devices_need_is_read_for_all_of_them() {
+    // 300 devices, one Sender: `Hall::run` sees that nobody asks twice in
+    // half a second.
+    let quick = |_: usize| Some(Duration::from_millis(20));
+    let mut hall = Hall::new(300);
+    let mut take = Take::new(
+        Hall::entries(300),
+        When::Now,
+        None,
+        &Config::default(),
+        &still,
+    )
+    .unwrap();
+    let end = hall.run(&mut take, secs(1), None, &quick);
+    assert!(take.report().all_done());
+    println!(
+        "300 devices in {:?}, {} reads",
+        end - secs(1),
+        hall.files.len()
+    );
+    assert!(hall.files.len() <= 4, "{:?}", hall.files);
 }
 
 #[test]

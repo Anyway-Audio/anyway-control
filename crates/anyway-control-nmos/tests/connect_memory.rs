@@ -352,7 +352,9 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
         "272 silent devices, {calls} calls out: {made} bytes before the first, {asked} with all"
     );
     assert_eq!(calls, 2 * (16 + 256));
-    assert!(asked < made + (64 << 10), "{asked}");
+    // (A quarter of a kB each: the list by which the devices of a Take
+    // share the reads of a Sender's file.)
+    assert!(asked < made + (96 << 10), "{asked}");
     drop(take);
 
     // A Take of 300 Receivers on as many devices, and its undo.

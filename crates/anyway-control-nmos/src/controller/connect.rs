@@ -63,6 +63,7 @@
 
 use core::fmt;
 use core::time::Duration;
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 
 use serde::de::DeserializeOwned;
@@ -1458,6 +1459,8 @@ struct Slot {
     /// under way: its outcome once that read is in.
     changed: Option<Outcome>,
     manifest: Manifest,
+    /// Its Sender's file, in the operation's list.
+    file: Option<usize>,
     /// When `/active`, and the Sender's transport file, were last read,
     /// and how often they had to be read again.
     active_read: Check,
@@ -1494,9 +1497,23 @@ impl Check {
     }
 }
 
+/// The least time between two reads of one Sender's transport file,
+/// whatever asks for it.
+pub const FILE_EVERY: Duration = Duration::from_millis(500);
+
+/// The reads of one Sender's file: when the last was asked for, and its
+/// call while it is out.
+#[derive(Clone, Copy, Debug, Default)]
+struct FileRead {
+    asked: Option<Duration>,
+    out: Option<CallId>,
+}
+
 /// How often the reads before a request are made again because they had
-/// grown old. A device so slow gets nothing.
-const MAX_AGAIN: u8 = 5;
+/// grown old. With many Receivers on a slow device an item may lose its
+/// turn some times over, though every read is answered: enough for that,
+/// and an end for what can never be young enough.
+const MAX_AGAIN: u8 = 20;
 
 impl Slot {
     /// Whether a read of this item is under way.
@@ -1519,16 +1536,23 @@ impl Slot {
         })
     }
 
+    /// Where the Sender's transport file is.
+    fn link(&self) -> Option<&Admitted> {
+        self.item.shown.as_ref()?.manifest.as_ref()
+    }
+
     /// Until when its reads are good: of `/active`, and of the Sender's
     /// file if that is read.
-    fn good_until(&self, config: &Config) -> (Duration, Option<Duration>) {
+    /// `device`: how long the device's last answer took, for an item whose
+    /// own `/active` was not read yet.
+    fn good_until(&self, device: Duration, config: &Config) -> (Duration, Option<Duration>) {
         let (active, file) = (&self.active_read, &self.manifest_read);
         // `/active` is the last to be read again, so that nothing makes
         // it older than its own answer; the file then waits for it.
         let read = self.manifest == Manifest::Same;
         (
             active.good_until(active.took, config),
-            read.then(|| file.good_until(file.took + active.took, config)),
+            read.then(|| file.good_until(file.took + active.took.max(device), config)),
         )
     }
 
@@ -1678,6 +1702,9 @@ pub struct Operation {
     /// Whether the device itself answered: `None` until a call to it has
     /// ended, and `Some(true)` from its first answer on.
     device_answers: Option<bool>,
+    /// The Senders' files, one for each place there is one
+    /// ([`Slot::file`]).
+    files: Vec<FileRead>,
     /// How long the device's last read before a request took.
     device_took: Duration,
     /// Since when nothing has been heard of its calls.
@@ -1716,6 +1743,7 @@ impl Operation {
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut slots = Vec::with_capacity(items.len());
+        let mut links: BTreeMap<Admitted, usize> = BTreeMap::new();
         for mut item in items {
             if !seen.insert(item.id) {
                 return Err(OperationFault::Duplicate(item.id));
@@ -1776,6 +1804,7 @@ impl Operation {
                 back: None,
                 changed: None,
                 manifest,
+                file: None,
                 active_read: Check::default(),
                 manifest_read: Check::default(),
                 again: 0,
@@ -1793,6 +1822,10 @@ impl Operation {
                     },
                 );
             }
+            slot.file = slot.link().cloned().map(|link| {
+                let next = links.len();
+                *links.entry(link).or_insert(next)
+            });
             slots.push(slot);
         }
         let mut op = Operation {
@@ -1808,6 +1841,7 @@ impl Operation {
             no_bulk: false,
             started: false,
             device_answers: None,
+            files: vec![FileRead::default(); links.len()],
             device_took: Duration::ZERO,
             quiet_since: Duration::ZERO,
             list_age: None,
@@ -1987,7 +2021,7 @@ impl Operation {
             .iter()
             .filter(|s| s.ready_since().is_some())
             .map(|s| {
-                let (active, file) = s.good_until(&self.config);
+                let (active, file) = s.good_until(self.device_took, &self.config);
                 file.map_or(active, |f| f.min(active))
             })
             .min()?;
@@ -2005,18 +2039,68 @@ impl Operation {
         Some(match slot.manifest {
             // Its device answered before in this time.
             Manifest::Out(_) => (file.asked + file.took).saturating_sub(self.device_took),
-            // Asked for before that: `took` tells how long it will be.
-            Manifest::Needed if !file.took.is_zero() => Duration::MAX,
+            // To be asked for: `took` tells how long that will be, and no
+            // sooner than a file is read again.
+            Manifest::Needed if !file.took.is_zero() => {
+                (self.file_from(slot) + file.took).saturating_sub(self.device_took)
+            }
             _ => Duration::ZERO,
         })
+    }
+
+    /// Whether an item's file, if it was read, will still be good when an
+    /// `/active` asked for now is in.
+    fn file_lasts(&self, slot: &Slot, now: Duration) -> bool {
+        let until = slot.good_until(self.device_took, &self.config).1;
+        until.is_none_or(|until| now + self.device_took <= until)
+    }
+
+    /// How many items wait for a file before their `/active` is asked for.
+    fn waiting_for_files(&self) -> usize {
+        let waits = |s: &&Slot| {
+            s.phase == Phase::Before(None)
+                && s.changed.is_none()
+                && !s.manifest_read.took.is_zero()
+                && matches!(s.manifest, Manifest::Needed | Manifest::Out(_))
+        };
+        self.slots.iter().filter(waits).count()
+    }
+
+    /// The item whose `/active` is asked for next. One whose Sender's file
+    /// would be old by the time `/active` is in needs that first, and
+    /// another has its turn: only now that there is a place, since for a
+    /// later one it would be old again; and for no more items at a time
+    /// than files may be read.
+    fn next_active(&mut self, now: Duration) -> Option<usize> {
+        let mut waiting = self.waiting_for_files();
+        for i in 0..self.slots.len() {
+            let slot = &self.slots[i];
+            if self.active_from(slot).is_none_or(|at| at > now) {
+                continue;
+            }
+            if self.file_lasts(slot, now) {
+                return Some(i);
+            }
+            if waiting < self.config.sender_reads.max(1) {
+                waiting += 1;
+                self.slots[i].manifest = Manifest::Needed;
+            }
+        }
+        self.join_files();
+        None
     }
 
     /// Whether one more read of the device may start. While something is
     /// still to be sent one place fewer: it is the request's.
     fn may_read(&self) -> bool {
+        self.free_reads() > 0
+    }
+
+    fn free_reads(&self) -> usize {
         let places = self.config.parallel.max(1);
         let unsent = self.slots.iter().any(Slot::unsent);
-        self.in_flight < if unsent { (places - 1).max(1) } else { places }
+        let places = if unsent { (places - 1).max(1) } else { places };
+        places.saturating_sub(self.in_flight)
     }
 
     /// Whether one more request may go out. (There are never more than
@@ -2025,14 +2109,61 @@ impl Operation {
         self.requests < self.config.parallel.max(1)
     }
 
-    /// The Senders' files that are to be read, if one more may be.
-    fn sender_read(&self) -> Option<usize> {
+    /// The Sender's file that is to be read next, by one of the items that
+    /// need it, and from when it may be: not sooner than
+    /// [`FILE_EVERY`] after it was last asked for, whatever asks.
+    fn sender_read(&self) -> Option<(usize, Duration)> {
         if self.sender_calls >= self.config.sender_reads.max(1) {
             return None;
         }
         self.slots
             .iter()
-            .position(|s| s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
+            .enumerate()
+            .filter(|(_, s)| s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
+            .map(|(i, s)| (i, self.file_from(s)))
+            .min_by_key(|(_, at)| *at)
+    }
+
+    /// From when an item's file may be asked for (again).
+    fn file_from(&self, slot: &Slot) -> Duration {
+        let read = slot.file.and_then(|n| self.files[n].asked);
+        read.map_or(Duration::ZERO, |asked| asked + FILE_EVERY)
+    }
+
+    /// An item that needs a file that is being read waits for that.
+    fn join_files(&mut self) {
+        for slot in &mut self.slots {
+            if !slot.unsent() || slot.manifest != Manifest::Needed || slot.changed.is_some() {
+                continue;
+            }
+            let read = slot.file.map(|n| self.files[n]);
+            if let Some(FileRead {
+                asked: Some(asked),
+                out: Some(id),
+            }) = read
+            {
+                slot.manifest = Manifest::Out(id);
+                slot.manifest_read.ask(asked);
+            }
+        }
+    }
+
+    /// Whether this call is a read of a Sender's file.
+    pub(super) fn is_file(&self, id: CallId) -> bool {
+        self.slots.iter().any(|s| s.manifest == Manifest::Out(id))
+    }
+
+    /// The file this call is for was asked for at `asked`, for another
+    /// operation of the same Take.
+    pub(super) fn file_asked(&mut self, id: CallId, asked: Duration) {
+        for slot in &mut self.slots {
+            if slot.manifest == Manifest::Out(id) {
+                slot.manifest_read.ask(asked);
+            }
+        }
+        for read in self.files.iter_mut().filter(|f| f.out == Some(id)) {
+            read.asked = Some(asked);
+        }
     }
 
     /// Reads before a request that have grown old are to be made again.
@@ -2041,7 +2172,7 @@ impl Operation {
             if slot.ready_since().is_none() {
                 continue;
             }
-            let (active, file) = slot.good_until(&self.config);
+            let (active, file) = slot.good_until(self.device_took, &self.config);
             let (active, file) = (now > active, file.is_some_and(|until| now > until));
             if !active && !file {
                 continue;
@@ -2081,6 +2212,7 @@ impl Operation {
             }
         }
         self.refresh(now);
+        self.join_files();
         let room = self.may_read();
         // 1. The requests that are ready: one bulk request for several,
         // a `PATCH` for one (or for each, on a device without bulk).
@@ -2089,22 +2221,8 @@ impl Operation {
         if self.may_send() && self.sends_at(now).is_some_and(|at| at <= now) {
             return Some(self.send());
         }
-        // 2. What each item's `/active` is, before anything is sent. Of
-        // the next in line first the Sender's file, if that will be old
-        // by the time `/active` is in.
-        let by = now + self.device_took;
-        let next = self.config.parallel.max(1);
-        let in_line = |s: &&mut Slot| s.phase == Phase::Before(None) && s.changed.is_none();
-        for slot in self.slots.iter_mut().filter(in_line).take(next) {
-            if slot.good_until(&self.config).1.is_some_and(|u| by > u) {
-                slot.manifest = Manifest::Needed;
-            }
-        }
-        if let Some(i) = self
-            .slots
-            .iter()
-            .position(|s| room && self.active_from(s).is_some_and(|at| at <= now))
-        {
+        // 2. What each item's `/active` is, before anything is sent.
+        if let Some(i) = room.then(|| self.next_active(now)).flatten() {
             // (Of a cancel: what waits there.)
             let view = match self.when {
                 When::Cancel => View::Staged,
@@ -2118,23 +2236,20 @@ impl Operation {
         }
         // 3. The Sender's transport file, once more: is it still the
         // stream the person decided on? One read for all that need it.
-        if let Some(i) = self.sender_read() {
-            let link = |s: &Slot| s.item.shown.as_ref().and_then(|s| s.manifest.clone());
-            match link(&self.slots[i]) {
-                Some(l) => {
+        if let Some((i, _)) = self.sender_read().filter(|(_, at)| *at <= now) {
+            match self.slots[i].link().cloned() {
+                Some(link) => {
                     let id = self.call_id();
                     self.sender_calls += 1;
-                    for s in &mut self.slots {
-                        if s.unsent()
-                            && s.manifest == Manifest::Needed
-                            && s.changed.is_none()
-                            && link(s).as_ref() == Some(&l)
-                        {
-                            s.manifest = Manifest::Out(id);
-                            s.manifest_read.ask(now);
-                        }
+                    let call = manifest_call(&link, id, &self.config);
+                    if let Some(n) = self.slots[i].file {
+                        self.files[n] = FileRead {
+                            asked: Some(now),
+                            out: Some(id),
+                        };
                     }
-                    return Some(manifest_call(&l, id, &self.config));
+                    self.join_files();
+                    return Some(call);
                 }
                 // `new` lets no such item in.
                 None => self.slots[i].manifest = Manifest::None,
@@ -2228,7 +2343,8 @@ impl Operation {
     /// waits for others or a read that waits for an activation's time,
     /// `None` when only answers are awaited or it is done.
     pub fn wake_at(&self, now: Duration) -> Option<Duration> {
-        if self.sender_read().is_some() {
+        let file = self.sender_read().map(|(_, at)| at.max(now));
+        if file == Some(now) {
             return Some(now);
         }
         // What is not out by its time is over then.
@@ -2242,7 +2358,7 @@ impl Operation {
         };
         let sends = self.may_send().then(|| self.sends_at(now)).flatten();
         if !self.may_read() {
-            return sends.into_iter().chain(due).min();
+            return sends.into_iter().chain(due).chain(file).min();
         }
         if self.slots.iter().any(|s| {
             matches!(
@@ -2252,11 +2368,14 @@ impl Operation {
         }) {
             return Some(now);
         }
+        let none_waits = self.waiting_for_files() == 0;
         let reads = self
             .slots
             .iter()
+            // (One that needs its file first wakes nobody while others
+            // wait for theirs: those do.)
+            .filter(|s| none_waits || self.file_lasts(s, now))
             .filter_map(|s| self.active_from(s))
-            .filter(|at| *at < Duration::MAX)
             .map(|at| at.max(now))
             .min();
         self.slots
@@ -2270,6 +2389,7 @@ impl Operation {
                 _ => None,
             })
             .chain(reads)
+            .chain(file)
             .chain(sends)
             .chain(due)
             .min()
@@ -2429,6 +2549,10 @@ impl Operation {
         {
             self.in_flight -= 1;
             let side = self.side;
+            let silent = matches!(
+                reply,
+                Reply::Failed(Failure::NoConnection | Failure::Timeout)
+            );
             let read = match reply {
                 // An answer that is no `/active` of IS-05 is no ground
                 // to send anything on.
@@ -2480,7 +2604,23 @@ impl Operation {
                         None => {}
                     }
                 }
-                Err(outcome) => Self::stop(slot, outcome),
+                Err(outcome) => {
+                    // A device that has never said a word is not asked
+                    // for each of its others too: each would take as
+                    // long.
+                    let dead = silent && self.device_answers != Some(true);
+                    Self::stop(slot, outcome.clone());
+                    if dead {
+                        for other in &mut self.slots {
+                            if other.phase == Phase::Before(None) && other.changed.is_none() {
+                                Self::stop(other, outcome.clone());
+                            }
+                        }
+                    }
+                    let slot = &mut self.slots[i];
+                    Self::settle(slot);
+                    return;
+                }
             }
             Self::settle(slot);
             return;
@@ -2491,6 +2631,9 @@ impl Operation {
             .collect();
         if let Some(first) = of.first() {
             self.sender_calls -= 1;
+            for read in self.files.iter_mut().filter(|f| f.out == Some(id)) {
+                read.out = None;
+            }
             // A device that says nothing is not asked for its other
             // files either: each would take as long.
             let silent = matches!(
