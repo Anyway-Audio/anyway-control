@@ -201,6 +201,20 @@ engine frozen for 8 s, "no packets" 0.6 s later; going on again, "packets
 lost" (8,001 lost packets counted, 1 ms each), and healthy 4.7 s later. **A link
 taken down** at its far end: "v0 is down" within the first second.
 
+The suites, the two engines and the property tests below were run again
+after the review of the same day: the same counts.
+
+**No packet, and whatever a peer does**: 400 random walks of 400 steps
+(activations that change something or nothing, resets, other delays, turned
+off for less than a second) never show a dead stream as healthy once one
+delay and one grace are over.
+
+**Memory**, by a counting allocator, on a 64-bit machine: the model 4 KB for
+each Receiver or Sender with all its messages at most; about 0.35 MB once
+for the descriptors, when a controller first asks for them; a session under
+1 KB in the model, 4 KiB of read buffer, and what waits for it. The largest
+answer (1 MiB) takes 5.7 MB while it is made.
+
 **Fuzzing**: target `ncp_message`, 284,844 runs in 301 s, no finding.
 
 **Not tested**: another maker's NMOS controller (none is owned), a real

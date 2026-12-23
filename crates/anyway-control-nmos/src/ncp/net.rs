@@ -43,6 +43,10 @@ pub const MAX_WAITING_MESSAGES: usize = 64;
 /// a session with nothing waiting (the model bounds its size).
 pub const MAX_WAITING_BYTES: usize = 4 * 1024 * 1024;
 
+/// Bytes read from the socket at a time, held by each session for as long
+/// as it lives (the library's default is 128 KiB).
+const READ_BUFFER_BYTES: usize = 4 * 1024;
+
 /// How sessions are taken.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -115,6 +119,7 @@ fn refusal(status: u16) -> Vec<u8> {
 /// default is no bound at all.
 fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
+        .read_buffer_size(READ_BUFFER_BYTES)
         .write_buffer_size(0)
         .max_write_buffer_size(MAX_WAITING_BYTES + 14 + 2 * 129)
         .max_message_size(Some(2 * MAX_MESSAGE_BYTES))

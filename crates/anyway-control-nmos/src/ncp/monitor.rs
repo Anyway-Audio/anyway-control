@@ -134,10 +134,14 @@ const DOMAINS: [&str; 4] = ["Link", "Connection", "Synchronization", "Stream"];
 const NOT_MEASURED: &str = "Not measured: ";
 
 /// What is left of a message after a recovery. That something was not
-/// measured before is no news.
+/// measured before is no news, alone or among the causes of `sum_up`.
 fn previously(message: &str) -> Option<String> {
     let bare = message.strip_prefix("Previously: ").unwrap_or(message);
-    (!bare.starts_with(NOT_MEASURED)).then(|| format!("Previously: {bare}"))
+    let faults: Vec<&str> = bare
+        .split("; ")
+        .filter(|cause| !cause.contains(NOT_MEASURED))
+        .collect();
+    (!faults.is_empty()).then(|| format!("Previously: {}", faults.join("; ")))
 }
 
 /// One domain as shown.

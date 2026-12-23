@@ -161,6 +161,7 @@ fn what_was_not_measured_is_not_recalled_as_a_fault() {
     m.observe(&good(), s(15_000));
     assert_eq!(shown(&m)[4], 1);
     assert_eq!(m.property(4, 12), Some(json!(null)));
+    assert_eq!(m.property(3, 2), Some(json!(null)));
 }
 
 #[test]
