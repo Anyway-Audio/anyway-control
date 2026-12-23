@@ -15,6 +15,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyway_conformance::{id, resolve, DepartureSet, Product, Resolved, Setting, Source, Spec};
 use anyway_control_nmos_net::peer::Prefix;
 use anyway_dns::Name;
 use clap::Parser;
@@ -36,6 +37,11 @@ pub struct Args {
     /// read where there is none.
     #[arg(long, value_name = "ADDRESS:PORT")]
     registry: Vec<SocketAddr>,
+    /// Go by this network card alone: its name as the system shows it, or its
+    /// own address. For a computer with two whose networks have the same
+    /// addresses; with --registry too.
+    #[arg(long, value_name = "CARD")]
+    card: Option<String>,
     /// Look on the interface with this address only.
     #[arg(long, value_name = "ADDRESS", conflicts_with = "registry")]
     interface: Option<Ipv4Addr>,
@@ -50,6 +56,13 @@ pub struct Args {
     /// Ask no DNS server: look by multicast DNS only.
     #[arg(long, conflicts_with_all = ["registry", "dns_server", "dns_domain"])]
     no_dns: bool,
+    /// Which standards are followed to the letter: `strict`, `nmos=strict`, or
+    /// `anyway`, the default, with the departures that the standards page
+    /// lists. Strictly, registries found through a DNS server and by
+    /// multicast have one order of priority, and multicast is not asked when
+    /// a DNS server names one, though it does not respond.
+    #[arg(long, value_name = "SPEC", value_parser = conformance, default_value = "anyway")]
+    conformance: Resolved,
     /// Call devices on this prefix (a.b.c.d/len) too, beyond the local
     /// subnets. Repeatable.
     #[arg(long, value_name = "PREFIX")]
@@ -85,6 +98,20 @@ fn dns_server(text: &str) -> Result<SocketAddr, String> {
 
 fn dns_domain(text: &str) -> Result<Name, String> {
     Name::new(text).map_err(|e| e.to_string())
+}
+
+fn conformance(text: &str) -> Result<Resolved, String> {
+    let spec = Spec::parse(text).map_err(|e| e.to_string())?;
+    let setting = Setting::from_spec(Source::CommandLine, &spec);
+    resolve(&setting, Product::Control, DepartureSet::EMPTY).map_err(|e| e.to_string())
+}
+
+impl Args {
+    /// Whether what the DNS server names comes first, which IS-04 has
+    /// otherwise.
+    fn dns_registry_first(&self) -> bool {
+        self.conformance.is_on(id("nmos.dns-registry-first"))
+    }
 }
 
 /// The words of a line: split at spaces, with "..." kept together.
@@ -167,6 +194,21 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_is_is_04_to_the_letter() {
+        let first = |more: &[&str]| {
+            let args = ["anyway-nmos-control"].iter().chain(more);
+            Args::try_parse_from(args).map(|a| a.dns_registry_first())
+        };
+        assert!(first(&[]).unwrap());
+        assert!(!first(&["--conformance", "strict"]).unwrap());
+        assert!(!first(&["--conformance", "nmos=strict"]).unwrap());
+        assert!(first(&["--conformance", "strict,nmos.dns-registry-first=on"]).unwrap());
+        assert!(first(&["--conformance", "stern"]).is_err());
+    }
+
     #[test]
     fn a_line_is_split_at_spaces_outside_quotes() {
         let words = |s: &str| super::words(s).join("|");

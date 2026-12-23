@@ -20,6 +20,8 @@ With no command it reads commands, one on each line.
 | `--no-dns` | ask no DNS server | off |
 | `--interface ADDR` | look on the interface with this address only | all |
 | `--allow PREFIX` | call devices on this prefix too (repeatable) | the local subnets |
+| `--card CARD` | go by this network card alone: its name as the system shows it, or its own address | all |
+| `--conformance SPEC` | `strict`: IS-04's rules to the letter, below | `anyway` |
 | `--no-local-subnets` | call the `--allow` prefixes and `--registry` only: nothing in this computer's subnets, and no registry because a DNS server names it | off |
 | `--this-machine` | call this computer too | off: a registry's link never leads to a program here |
 | `--wait SECONDS` | how long a command waits for the list | 15 |
@@ -36,7 +38,7 @@ With no command it reads commands, one on each line.
 | `take now` | sends all that is held, each as soon as it can be |
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
 | `allow PREFIX` | calls devices in this prefix too, until the program ends |
-| `use ADDR:PORT` | the registry there is the one that was found before the link to it was lost |
+| `use ADDR:PORT [CARD]` | the registry there is the one that was found before the link to it was lost |
 | `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since. The take of another run of the program is named first, and it asks |
 | `undo yes` | the same without asking, for a file of commands |
 
@@ -93,10 +95,14 @@ The program ends with 0 only when everything asked for is done.
 **The DNS server first.** The DNS servers this computer is set up with are
 asked for `_nmos-query._tcp` in its search domains. When they say that there
 is none, or nothing within 2 s, registries are looked for by multicast.
-While a registry that they name answers, no other is looked for. In one thing
+While a registry that they name answers, no other is looked for. In two things
 this departs from IS-04: when the one they name does not respond, multicast
 is asked all the same, or a forgotten DNS record would leave a site without
-its registry. With no search domain nothing is asked.
+its registry. And what the DNS server names comes before what announces
+itself, whatever the priorities: anyone in the room can announce a registry
+of priority 0, and nobody there may take the site's own away. With
+`--conformance strict` both are as IS-04 has them. With no search domain
+nothing is asked.
 
 **Where it may be.** A registry that the DNS server names is read at an
 address of a private network in any subnet (10/8, 172.16/12, 192.168/16,
@@ -125,10 +131,28 @@ made from. **A registry that you named with `--registry` is contacted in every
 network, and in whatever subnet it is.** With `--no-local-subnets` nothing else
 is called but the `--allow` prefixes, whatever a DNS server says.
 
+**Two cards.** A show's network and a hotel's Wi-Fi are both 192.168.1.x often
+enough. What was heard by multicast on one network card is called through that
+card, and so is what a registry on it tells of, whatever the system's routes
+say. Two registries at one address, each on a card of its own, are two: none is
+called before you choose, once, with `use ADDR:PORT CARD`. The one in use stays
+the one: when its cable is out and another is there on Wi-Fi at the same address,
+the program asks at once ("Use it? y"), and does not go on by itself. `--card
+CARD` goes by one card alone; with `--registry` it says which way that one is.
+With one card, or one registry, nothing of this is asked. The rule is
+[design/nmos-way-to-a-device.md](design/nmos-way-to-a-device.md).
+
+Where the system does not let a program choose the card (Linux before 5.7)
+nothing is called, and the list says so. Where Linux drops what comes back by
+another card than its routes prefer (`rp_filter` set to 1), such a call times
+out: set it to 2.
+
 What it cannot see: that the switch this computer is plugged into was itself
-carried to another network, with nothing else changed; that a virtual machine
-was stopped and started somewhere else; and on macOS and Windows a cable that
-was out for less than a second.
+carried to another network, with nothing else changed; that another gateway
+answers behind the same card, for a registry in another subnet; that a virtual
+machine was stopped and started somewhere else; and on macOS and Windows a
+cable that was out, or a Wi-Fi that was another, for less than a second. A
+change of the DNS server alone is not taken for another network.
 
 A registry that is found takes over from devices that answer only after it
 has been live for 10 s without a break. What was there and is not in it stays

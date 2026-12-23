@@ -28,7 +28,7 @@ if-addrs = "=0.16.0"
 # DNS-SD advertisement (feature announce): AGPL-3.0-or-later.
 anyway-dns = { version = "0.1.0-beta.13", features = ["std"], optional = true }
 # The HTTP client under bounds (feature client): AGPL-3.0-or-later.
-anyway-http = { version = "0.1.0-beta.12", features = ["client"], optional = true }
+anyway-http = { version = "0.1.0-beta.14", features = ["client"], optional = true }
 
 # The clocks that tell whether this computer slept (module sleep).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
@@ -53,7 +53,7 @@ controller = ["anyway-control-nmos/controller"]
 client = ["controller", "dep:anyway-http", "dep:tokio-tungstenite", "dep:futures-util"]
 # Module controller::browse: finds registries and Nodes by multicast DNS
 # for the controller, and announces nothing.
-browse = ["controller", "dep:anyway-dns", "dep:libc", "dep:windows-sys"]
+browse = ["controller", "dep:anyway-dns", "dep:anyway-http", "dep:libc", "dep:windows-sys"]
 
 [dev-dependencies]
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }

@@ -96,10 +96,10 @@ struct Known {
     /// It was said since that it is not there.
     gone: bool,
     last_live: Option<Duration>,
-    /// It answers now: the connection may go on.
-    live: bool,
-    /// Its connection went with the link it was made from.
-    cut: bool,
+    /// The addresses at which it answers now: those connections may go on.
+    live: BTreeSet<SocketAddr>,
+    /// Those whose connection went with the link it was made from.
+    cut: BTreeSet<SocketAddr>,
     /// Those of its addresses that another link leads to than when it was
     /// found, or that a lost one did.
     elsewhere: BTreeSet<SocketAddr>,
@@ -146,9 +146,9 @@ impl Registries {
         for k in self.known.values_mut() {
             let gone = k.said.addresses.iter().filter(|a| !leads(**a));
             k.elsewhere.extend(gone);
-            if !k.said.addresses.iter().any(|a| goes_on(*a)) {
-                (k.live, k.cut) = (false, true);
-            }
+            let ended = k.said.addresses.iter().filter(|a| !goes_on(**a));
+            k.cut.extend(ended);
+            k.live.retain(|a| goes_on(*a));
         }
         for k in self.known.values_mut() {
             if k.confirmed {
@@ -186,13 +186,13 @@ impl Registries {
             Known {
                 good: same.and_then(|k| k.good),
                 last_live: same.and_then(|k| k.last_live),
-                live: same.is_some_and(|k| k.live),
+                live: same.map(|k| k.live.clone()).unwrap_or_default(),
                 said,
                 way,
                 confirmed: true,
                 at: now,
                 gone: false,
-                cut: false,
+                cut: BTreeSet::new(),
                 elsewhere: BTreeSet::new(),
             },
         );
@@ -202,7 +202,7 @@ impl Registries {
     fn bound(&mut self) {
         let mut old: Vec<(bool, Duration, String)> = (self.known.iter())
             .filter(|(_, k)| !k.confirmed)
-            .map(|(name, k)| (k.live, k.at, name.clone()))
+            .map(|(name, k)| (!k.live.is_empty(), k.at, name.clone()))
             .collect();
         if old.len() > MAX_REMEMBERED {
             old.sort_unstable();
@@ -230,7 +230,8 @@ impl Registries {
             }
             k.gone = true;
         }
-        self.known.retain(|_, k| !k.gone || k.live || kept(k, now));
+        self.known
+            .retain(|_, k| !k.gone || !k.live.is_empty() || kept(k, now));
     }
 
     /// The browse of one way ended: as far as is known none is found so any
@@ -250,9 +251,11 @@ impl Registries {
     pub fn review(&mut self, now: Duration, live: &dyn Fn(SocketAddr) -> bool) {
         for k in self.known.values_mut() {
             // (Of one that is called again here, what it says counts.)
-            k.cut &= !k.is_anywhere_here();
-            k.live = !k.cut && k.said.addresses.iter().any(|a| live(*a));
-            if k.live {
+            let elsewhere = &k.elsewhere;
+            k.cut.retain(|a| elsewhere.contains(a));
+            let all = k.said.addresses.iter().copied();
+            k.live = all.filter(|a| !k.cut.contains(a) && live(*a)).collect();
+            if !k.live.is_empty() {
                 k.last_live = Some(now);
                 if k.said.offer.is_usable() {
                     k.good = Some(k.said.offer);
@@ -306,12 +309,13 @@ impl Registries {
             };
             for addr in &k.said.addresses {
                 let here = k.is_here(*addr);
-                let elsewhere = (!here && !k.live).then_some(NotUsed::AnotherNetwork);
+                let elsewhere =
+                    (!here && !k.live.contains(addr)).then_some(NotUsed::AnotherNetwork);
                 let by_dns = matches!(k.way, Way::DnsServer(_));
                 let public = by_dns && !is_private(addr.ip());
                 let public = public.then_some(NotUsed::NotPrivate);
                 let found = Found {
-                    addr: *addr,
+                    addr: (*addr).into(),
                     priority: offer.priority,
                     not_used: elsewhere.or(public).or(offer.not_used),
                     named: false,

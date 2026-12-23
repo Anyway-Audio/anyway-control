@@ -12,16 +12,20 @@ name = "anyway-nmos-control"
 path = "src/main.rs"
 
 [dependencies]
+anyway-conformance = "0.1.0-beta.14"
 anyway-control-nmos = { path = "../../crates/anyway-control-nmos", features = ["controller"] }
 anyway-control-nmos-net = { path = "../../crates/anyway-control-nmos-net", features = ["browse", "client"] }
 anyway-dns = { version = "0.1.0-beta.13", features = ["std"] }
-anyway-http = { version = "0.1.0-beta.12", features = ["client"] }
+anyway-http = { version = "0.1.0-beta.14", features = ["client"] }
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.44", default-features = false, features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
+# The conformance statement in docs/conformance is made from conformance/ and
+# the departure registry (tests/conformance_statement.rs).
+anyway-conformance = { version = "0.1.0-beta.14", features = ["statement"] }
 tokio = { version = "1.44", default-features = false, features = ["process"] }
 anyway-control-nmos = { path = "../../crates/anyway-control-nmos", features = ["registry"] }
 anyway-control-nmos-net = { path = "../../crates/anyway-control-nmos-net", features = ["registry"] }

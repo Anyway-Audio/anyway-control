@@ -15,14 +15,16 @@ use anyway_control_nmos::controller::connect::{
     self, manifest_call, transport_fit, AsHeld, Call, CallId, Control, Difference, Item, Now,
     Outcome, Reply, Saved, SavedNow, Shown, Side, Stage, Target, TransportFit, View, When,
 };
-use anyway_control_nmos::controller::link::PeerFilter as Admits;
+use anyway_control_nmos::controller::link::{At, PeerFilter as Admits, Via};
 use anyway_control_nmos::controller::mirror::{Change, Config, Failure, Freshness};
 use anyway_control_nmos::controller::registries::{is_private, Way};
 use anyway_control_nmos::controller::sources::{Found, Limits, NotUsed, Sources, Standing};
 use anyway_control_nmos::controller::take::{Entry, Line, Report, Silent, Take};
 use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::{TaiTime, Uuid};
-use anyway_control_nmos_net::controller::browse::{self, Door, Look};
+use anyway_control_nmos_net::controller::browse::{
+    self, Choices, Dns, Door, LetIn, Look, TakenForOne,
+};
 use anyway_control_nmos_net::controller::client::Network;
 use anyway_control_nmos_net::controller::order::{Ordered, Place};
 use anyway_control_nmos_net::controller::reader::Reader;
@@ -57,8 +59,9 @@ one with spaces):
                             the devices' own PTP clocks. There is no default:
                             it must be longer than the slowest device needs
   allow PREFIX              call devices in this prefix too (10.2.3.0/24)
-  use ADDRESS:PORT          the registry there is the one that was found before
-                            the link to it was lost
+  use ADDRESS:PORT [CARD]   the registry there is the one that was found before
+                            the link to it was lost; of several at that address
+                            the one on this network card
   undo                      put back what the last take or connect changed, or
                             cancel it if its time has not come; not what
                             somebody else has changed since. In a new run of the
@@ -113,9 +116,10 @@ impl Allowed {
         admits
     }
 
-    /// A device: never at the address of a registry of another network.
+    /// A device. (Which way it is called, and whether the network it was found
+    /// in is still there, is the Door's.)
     fn admits_device(&self, ip: IpAddr) -> bool {
-        self.admits(ip) && self.door.may_call(ip) != Some(false)
+        self.admits(ip)
     }
 
     /// Any connection: also to a registry that a person named, and to one
@@ -125,11 +129,7 @@ impl Allowed {
         if self.named.contains(&canonical(ip)) && (self.this_machine || !ip.is_loopback()) {
             return true;
         }
-        match self.door.may_call(ip) {
-            Some(true) if !self.by_hand_only => true,
-            Some(false) => false,
-            _ => self.admits(ip),
-        }
+        self.admits(ip) || !self.by_hand_only && self.door.is_named_by_dns(ip)
     }
 
     fn allow(&self, prefix: Prefix) {
@@ -168,6 +168,8 @@ pub struct Session {
     /// The commands, and whether a person types them.
     lines: Lines<BufReader<Stdin>>,
     person: bool,
+    /// What a person was asked to choose, and has not yet.
+    asked: Said,
 }
 
 /// A change in words, by the names a person knows.
@@ -235,12 +237,14 @@ impl Session {
         });
         let mut client = {
             let allowed = Arc::clone(&allowed);
-            Client::new(move |to| allowed.may_connect(to.ip()))
+            Client::new(move |to: SocketAddr| allowed.may_connect(to.ip()))
         };
         if args.this_machine {
             client = client.with_loopback().with_own_addresses();
         }
-        let net = Arc::new(Network::new(client));
+        // (Each call goes the way its registry or its device was found.)
+        let door = allowed.door.clone();
+        let net = Arc::new(Network::new(client).with_ways(Arc::new(move |to| door.way(to))));
         let seed = u64::from(std::process::id()) ^ tai_now().secs();
         let reader = Reader::start(net.clone(), Config::default(), Limits::default(), seed);
         let mut look = None;
@@ -258,15 +262,27 @@ impl Session {
                 let mut dns = DnsBrowseConfig::default();
                 dns.servers = (!args.dns_server.is_empty()).then(|| args.dns_server.clone());
                 dns.domains = (!args.dns_domain.is_empty()).then(|| args.dns_domain.clone());
-                dns
+                Dns {
+                    config: dns,
+                    strict: !args.dns_registry_first(),
+                }
             });
             let started = Look::start(&mdns, dns, &door, reader, admits);
-            look = Some(started.map_err(|e| e.to_string())?);
+            let started = started.map_err(|e| e.to_string())?;
+            started.set_card(args.card.as_deref());
+            look = Some(started);
         } else {
+            allowed.door.set_named(&args.registry);
+            let via = match args.card.as_deref() {
+                None => Via::Routes,
+                Some(name) => Door::card(name)
+                    .map(Via::Named)
+                    .ok_or_else(|| format!("no network card {name} with a link is here"))?,
+            };
             let named = args.registry.iter().zip(0..);
             let named: Vec<_> = named
                 .map(|(addr, place)| Found {
-                    addr: *addr,
+                    addr: At { addr: *addr, via },
                     priority: place,
                     not_used: None,
                     named: true,
@@ -296,6 +312,7 @@ impl Session {
             stopped: false,
             lines: BufReader::new(tokio::io::stdin()).lines(),
             person: std::io::stdin().is_terminal(),
+            asked: Said::default(),
         })
     }
 
@@ -309,11 +326,27 @@ impl Session {
     /// when Ctrl-C is pressed.
     pub async fn next_line(&mut self) -> Result<Option<String>, String> {
         let stopped = self.pressed_times(*self.pressed.borrow() + 1);
-        tokio::select! {
-            line = self.lines.next_line() => line.map_err(|e| e.to_string()),
-            () = stopped => {
-                self.stopped = true;
-                Ok(None)
+        tokio::pin!(stopped);
+        loop {
+            tokio::select! {
+                line = self.lines.next_line() => {
+                    let line = line.map_err(|e| e.to_string())?;
+                    let is_yes = line.as_deref().is_some_and(|l| matches!(l.trim(), "y" | "yes"));
+                    return Ok(match self.offered().filter(|_| is_yes) {
+                        Some((addr, card)) => Some(format!("use {addr} {}", quoted(&card))),
+                        None => line,
+                    });
+                }
+                () = &mut stopped => {
+                    self.stopped = true;
+                    return Ok(None);
+                }
+                // (At once, while nobody types.)
+                () = tokio::time::sleep(ASKS), if self.person => {
+                    let mut asked = std::mem::take(&mut self.asked);
+                    self.say_choices(&mut asked, true);
+                    self.asked = asked;
+                }
             }
         }
     }
@@ -435,24 +468,83 @@ impl Session {
                 println!("devices in {prefix} are called, until this program ends");
                 Ok(true)
             }
-            ["use", registry] => {
-                let addr: SocketAddr = registry
-                    .parse()
-                    .map_err(|_| "use which registry? ADDRESS:PORT, as the list has it")?;
-                if !self.look.as_ref().is_some_and(|l| l.let_in(addr)) {
-                    return Err(format!(
-                        "no registry at {addr} was found; name it with --registry"
-                    ));
-                }
-                println!("{addr} is used, until the link that leads to it is lost again");
-                Ok(true)
-            }
+            ["use", registry] => self.use_this(registry, None),
+            ["use", registry, card] => self.use_this(registry, Some(card)),
             ["help"] => {
                 println!("{HELP}");
                 Ok(true)
             }
             _ => Err(format!("no such command: {}\n{HELP}", words.join(" "))),
         }
+    }
+
+    fn use_this(&self, addr: &str, card: Option<&str>) -> Result<bool, String> {
+        let addr: SocketAddr = addr
+            .parse()
+            .map_err(|_| "use which registry? ADDRESS:PORT, as the list has it")?;
+        let became = self.look.as_ref().map(|l| l.let_in(addr, card));
+        match became.unwrap_or(LetIn::Unknown) {
+            LetIn::Done => {
+                let by = self.look.as_ref().and_then(|l| l.card(addr));
+                let by = by.map(|card| format!(", by {card}")).unwrap_or_default();
+                println!("{addr} is used{by}, until the link that leads to it is lost again");
+                Ok(true)
+            }
+            LetIn::Which(cards) => Err(format!(
+                "on which network card? use {addr} {}",
+                cards
+                    .iter()
+                    .map(|c| quoted(c))
+                    .collect::<Vec<_>>()
+                    .join(", or ")
+            )),
+            LetIn::Unknown => Err(format!(
+                "no registry at {addr} was found{}; name it with --registry",
+                card.map(|c| format!(" on {c}")).unwrap_or_default()
+            )),
+        }
+    }
+
+    /// Says what a person has to choose, and what is taken for one, once for
+    /// each time that it comes up. `asked`: what was said, and is so still.
+    fn say_choices(&self, asked: &mut Said, person: bool) {
+        let one = self.taken_for_one();
+        for o in one.iter().filter(|o| !asked.1.contains(o)) {
+            println!("{}", one_words(o));
+        }
+        asked.1 = one;
+        let asked = &mut asked.0;
+        let choices = self.look.as_ref().map(Look::choices).unwrap_or_default();
+        let key = |c: &Choices| {
+            let there = c.there.iter().map(|t| t.card.clone()).collect();
+            (c.addr, c.away.as_ref().map(|(card, _)| card.clone()), there)
+        };
+        let keys: Vec<Asked> = choices.iter().map(key).collect();
+        for (c, _) in choices
+            .iter()
+            .zip(&keys)
+            .filter(|(_, k)| !asked.contains(k))
+        {
+            println!("{}", asks_words(c, person));
+        }
+        *asked = keys;
+    }
+
+    fn taken_for_one(&self) -> Vec<TakenForOne> {
+        let one = self.look.as_ref().map(Look::taken_for_one);
+        one.unwrap_or_default()
+    }
+
+    /// The one that "y" is about: one that would take the place of the one
+    /// that is away, with nothing else to choose.
+    fn offered(&self) -> Option<(SocketAddr, String)> {
+        let mut all = self
+            .asked
+            .0
+            .iter()
+            .filter(|(_, away, there)| away.is_some() && there.len() == 1);
+        let (addr, _, there) = all.next()?;
+        all.next().is_none().then(|| (*addr, there[0].clone()))
     }
 
     // ---- The list. ----
@@ -485,6 +577,11 @@ impl Session {
                 // or a busy computer, is not one that is out.)
                 let early = begun.elapsed() < ASKED_AGAIN;
                 let none = early && self.out_of_reach().is_some() && self.has_nothing();
+                // (Nothing is read before a person has chosen: said at once, and
+                // not after the wait.)
+                if self.is_asking() {
+                    return;
+                }
                 if is_ready() && !none && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
                     return;
                 }
@@ -493,6 +590,9 @@ impl Session {
             }
         };
         if tokio::time::timeout(self.wait, wait).await.is_ok() {
+            if self.is_asking() {
+                return Err("nothing is read before you choose: list says what".into());
+            }
             // A registry that never answered has given no list to look in.
             let away = self.out_of_reach().filter(|_| self.has_nothing());
             return away.map_or(Ok(()), Err);
@@ -506,6 +606,12 @@ impl Session {
                 self.wait.as_secs()
             )
         })
+    }
+
+    /// Whether nothing is read, for a person has to choose first.
+    fn is_asking(&self) -> bool {
+        let asks = self.look.as_ref().is_some_and(|l| !l.choices().is_empty());
+        asks && self.reader.with(|s| s.mirrors().next().is_none())
     }
 
     /// Whether no sender and no receiver is listed.
@@ -522,7 +628,7 @@ impl Session {
         let away: Vec<String> = all
             .iter()
             .filter(|(_, how)| matches!(how, Standing::Read(Freshness::Stale { .. })))
-            .map(|(f, _)| self.registry_words(f.addr))
+            .map(|(f, _)| self.registry_words(f.addr.addr))
             .collect();
         let are = if away.len() == 1 { "is" } else { "are" };
         (!away.is_empty()).then(|| format!("registry {} {are} out of reach", away.join(", ")))
@@ -556,15 +662,23 @@ impl Session {
                      this one: use {}",
                     found.addr
                 ),
+                Standing::NotUsed(NotUsed::OtherCard) => {
+                    "not used: a person has to choose, see below".to_string()
+                }
                 Standing::NotUsed(why) => format!("not used ({why:?})"),
             };
-            let way = self.look.as_ref().and_then(|l| l.found(found.addr));
-            let way = way
-                .map(|(way, ago)| found_words(way, ago))
-                .unwrap_or_default();
+            let way = self.look.as_ref().and_then(|l| l.found(found.addr.addr));
+            let way = way.map(|(way, ago)| found_words(way, ago));
+            let card = self.look.as_ref().and_then(|l| l.card(found.addr.addr));
+            let card = card.map(|card| format!("by {card}"));
+            let way: Vec<String> = card
+                .into_iter()
+                .chain(way.filter(|w| !w.is_empty()))
+                .collect();
+            let way = way.join(", ");
             println!(
                 "registry {}: {standing}{}",
-                self.registry_words(found.addr),
+                self.registry_words(found.addr.addr),
                 if way.is_empty() {
                     way
                 } else {
@@ -583,6 +697,20 @@ impl Session {
                 let n = look.nodes_not_usable();
                 println!("note: {n} nodes cannot be read (HTTPS only, no v1.3, or a sign-in)");
             }
+        }
+        let choices = self.look.as_ref().map(Look::choices).unwrap_or_default();
+        for c in &choices {
+            println!("{}", asks_words(c, false));
+        }
+        for o in self.taken_for_one() {
+            println!("{}", one_words(&o));
+        }
+        if self.net.is_refused_a_card() {
+            println!(
+                "note: not every registry or node can be called: what was heard on one network card \
+                 has to be called through that one, and the system does not let this program \
+                 choose it, or it is not there now"
+            );
         }
         if let Some(trouble) = self.look.as_ref().and_then(Look::dns_trouble) {
             println!("note: DNS: {trouble}");
@@ -665,14 +793,14 @@ impl Session {
             s.registries().filter_map(read).collect()
         });
         let of = |f: &Found| {
-            let by = self.look.as_ref().and_then(|l| l.found(f.addr));
+            let by = self.look.as_ref().and_then(|l| l.found(f.addr.addr));
             let by = by
                 .map(|(way, _)| found_words(way, None))
                 .filter(|w| !w.is_empty());
             let by = by.map(|words| format!(", {words}"));
             format!(
                 "registry {}{}",
-                self.registry_words(f.addr),
+                self.registry_words(f.addr.addr),
                 by.unwrap_or_default()
             )
         };
@@ -740,7 +868,9 @@ impl Session {
         let mut before = self.standings();
         let mut taken_over = self.taken_over();
         let until = secs.map(|s| Instant::now() + s);
+        let mut asked = (Vec::new(), self.taken_for_one());
         loop {
+            self.say_choices(&mut asked, false);
             let over = async {
                 match until {
                     Some(at) => tokio::time::sleep_until(at).await,
@@ -750,6 +880,7 @@ impl Session {
             tokio::select! {
                 told = changed.changed() => if told.is_err() { return Ok(true) },
                 () = over => return Ok(true),
+                () = tokio::time::sleep(ASKS) => {}
             }
             let now = self.standings();
             if now != before {
@@ -801,7 +932,7 @@ impl Session {
         Some(format!(
             "Now reading {}. {missing} {devices} seen before {are} not in it. \
              To read one registry always, name it: --registry ADDRESS:PORT",
-            self.registry_words(reading.addr)
+            self.registry_words(reading.addr.addr)
         ))
     }
 
@@ -813,7 +944,7 @@ impl Session {
                     Standing::Read(Freshness::Stale { .. }) => "out of reach".to_string(),
                     other => format!("{other:?}"),
                 };
-                format!("registry {}: {words}", self.registry_words(f.addr))
+                format!("registry {}: {words}", self.registry_words(f.addr.addr))
             })
             .collect()
     }
@@ -1489,6 +1620,74 @@ fn not_put_back(left: &[journal::Change], early: &[Uuid]) -> String {
     out
 }
 
+/// An address, the card of the one that is away, and the cards of those that
+/// are there.
+type Asked = (SocketAddr, Option<String>, Vec<String>);
+
+/// What was said of that, and of those that are taken for one.
+type Said = (Vec<Asked>, Vec<TakenForOne>);
+
+fn one_words(o: &TakenForOne) -> String {
+    format!(
+        "note: {} is heard under one name on {}, and taken for one; it is called through {}. If \
+         they are two networks: --card",
+        o.addr,
+        o.cards.join(" and "),
+        o.using
+    )
+}
+
+/// How often it is looked whether a person has to choose.
+const ASKS: Duration = Duration::from_millis(500);
+
+fn quoted(word: &str) -> String {
+    if word.contains(char::is_whitespace) {
+        format!("\"{word}\"")
+    } else {
+        word.to_owned()
+    }
+}
+
+/// "The registry on Ethernet has been silent for 12 s. There is one on Wi-Fi
+/// at the same address ("Hall", 192.0.2.10:8010). Use it? y"
+fn asks_words(c: &Choices, person: bool) -> String {
+    let what = if c.nodes { "node" } else { "registry" };
+    let of = |t: &browse::Choice| {
+        let by = if t.by_dns {
+            ", by a DNS server's word"
+        } else {
+            ""
+        };
+        format!("{} ({}{by})", t.card, label(&t.label))
+    };
+    let there: Vec<String> = c.there.iter().map(of).collect();
+    let commands: Vec<String> = (c.there.iter())
+        .map(|t| format!("use {} {}", c.addr, quoted(&t.card)))
+        .collect();
+    let commands = commands.join(", or ");
+    match &c.away {
+        Some((away, silent)) => {
+            let how = match person && c.there.len() == 1 {
+                true => "Use it? y".to_string(),
+                false => format!("To use it: {commands}"),
+            };
+            format!(
+                "The {what} on {away} has been silent for {}. There is one on {} at the same \
+                 address, {}. {how}",
+                time(silent.as_secs()),
+                there.join(" and on "),
+                c.addr
+            )
+        }
+        None => format!(
+            "Two at {}, each on a network card of its own: a {what} on {}. None is called before \
+             you choose: {commands}",
+            c.addr,
+            there.join(" and on ")
+        ),
+    }
+}
+
 /// "found by DNS server 192.0.2.10, last confirmed 5 min ago". Of one that
 /// announces itself and is there, nothing: that is the usual case.
 fn found_words(way: Way, ago: Option<Duration>) -> String {
@@ -1549,7 +1748,7 @@ mod tests {
         let change = |on: &str, id: u8| -> journal::Change {
             let id = Uuid::new_v4([id; 16]);
             let saved = serde_json::json!({"is_sender": false, "id": id,
-                "addr": "192.0.2.1:80", "version": "v1.1", "base": "/", "node": null,
+                "addr": {"addr": "192.0.2.1:80", "via": "Routes"}, "version": "v1.1", "base": "/", "node": null,
                 "node_api": null, "before": "{}", "asked": "{}", "time": null});
             journal::Change {
                 saved: serde_json::from_value(saved).unwrap(),

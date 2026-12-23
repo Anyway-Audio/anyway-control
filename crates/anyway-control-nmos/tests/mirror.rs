@@ -416,7 +416,10 @@ fn a_subscribed_mirror_holds_what_the_registry_holds_and_follows_it() {
             _ => None,
         })
         .collect();
-    assert_eq!(opens, vec![HOST.parse().unwrap(); 6]);
+    assert_eq!(
+        opens,
+        vec![HOST.parse::<std::net::SocketAddr>().unwrap(); 6]
+    );
     // Everything is new to the caller, once.
     let events = b.m.take_events();
     assert!(!events.overflowed);

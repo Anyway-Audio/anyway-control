@@ -7,7 +7,8 @@
 
 #![no_main]
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
+use anyway_control_nmos::controller::link::At;
 
 use anyway_control_nmos::controller::connect::{
     control_of, manifest_link, sdp_legs, sdp_packet_times, MAX_LEGS,
@@ -17,7 +18,7 @@ use anyway_control_nmos::controller::link::{
 };
 use libfuzzer_sys::fuzz_target;
 
-fn is_good(link: &Link, from: SocketAddr) {
+fn is_good(link: &Link, from: At) {
     let ip = link.addr.ip();
     assert!(!ip.is_multicast() && !ip.is_unspecified() && link.addr.port() != 0);
     assert!(!ip.to_canonical().is_loopback() || from.ip().to_canonical().is_loopback());
@@ -35,7 +36,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(text) else {
         return;
     };
-    let from: SocketAddr = [
+    let from: At = [
         "192.0.2.5:8010",
         "[2001:db8::5]:8010",
         "[fe80::5%3]:8010",
