@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,6 +33,7 @@ use anyway_dns::driver::{DnsBrowseConfig, InterfaceChoice, Mdns};
 use anyway_dns::text::shown as plain;
 use anyway_http::client::Client;
 use serde::Deserialize;
+use tokio::io::{AsyncBufReadExt, BufReader, Lines, Stdin};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -58,8 +60,9 @@ one with spaces):
                             one here, too
   undo                      put back what the last take or connect changed, or
                             cancel it if its time has not come; not what
-                            somebody else has changed since. Works in a new run
-                            of the program too
+                            somebody else has changed since. In a new run of the
+                            program it names the take first, and asks
+  undo yes                  the same, without asking
   quit
 Ctrl-C stops a take: what is not due yet is cancelled on every device, and it
 says for each whether that arrived. A second one ends the program at once.";
@@ -139,6 +142,10 @@ pub struct Session {
     pressed: watch::Receiver<u32>,
     before: u32,
     over: bool,
+    stopped: bool,
+    /// The commands, and whether a person types them.
+    lines: Lines<BufReader<Stdin>>,
+    person: bool,
 }
 
 /// A change in words, by the names a person knows.
@@ -154,6 +161,8 @@ struct Words {
 
 /// How long the requests that are out may take when a take is stopped.
 const LANDING: Duration = Duration::from_secs(1);
+/// How many changes of another run's take are named before it is undone.
+const NAMED: usize = 8;
 /// How many devices an undo looks at together.
 const LOOKS_AT_ONCE: usize = 32;
 
@@ -247,6 +256,9 @@ impl Session {
             before: 0,
             pressed,
             over: false,
+            stopped: false,
+            lines: BufReader::new(tokio::io::stdin()).lines(),
+            person: std::io::stdin().is_terminal(),
         })
     }
 
@@ -254,6 +266,29 @@ impl Session {
         if !self.held.is_empty() {
             println!("{} held, not sent", self.held.len());
         }
+    }
+
+    /// The next line that is typed, or in the file; `None` at its end, and
+    /// when Ctrl-C is pressed.
+    pub async fn next_line(&mut self) -> Result<Option<String>, String> {
+        let stopped = self.pressed_times(*self.pressed.borrow() + 1);
+        tokio::select! {
+            line = self.lines.next_line() => line.map_err(|e| e.to_string()),
+            () = stopped => {
+                self.stopped = true;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Whether the last [`next_line`](Self::next_line) was ended by Ctrl-C.
+    pub fn was_stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// Whether a person types the commands.
+    pub fn has_a_person(&self) -> bool {
+        self.person
     }
 
     /// Ends when Ctrl-C is pressed.
@@ -351,7 +386,8 @@ impl Session {
             }
             ["connect", receiver, sender] => self.one(receiver, Some(sender)).await,
             ["disconnect", receiver] => self.one(receiver, None).await,
-            ["undo"] => self.undo().await,
+            ["undo"] => self.undo(false).await,
+            ["undo", "yes"] => self.undo(true).await,
             ["allow", prefix] => {
                 let prefix = prefix.parse().map_err(|e| format!("{prefix}: {e}"))?;
                 self.allowed.allow(prefix);
@@ -1052,7 +1088,25 @@ impl Session {
         out
     }
 
-    async fn undo(&mut self) -> Result<bool, String> {
+    /// Asks the person at the terminal. Of a file of commands nobody can be
+    /// asked: `undo yes` says it.
+    async fn asks(&mut self, question: &str) -> Result<bool, String> {
+        if !self.person {
+            return Err("nobody to ask here; to undo it: undo yes".into());
+        }
+        print!("{question}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let stopped = self.pressed_times(self.before + 1);
+        let line = tokio::select! {
+            line = self.lines.next_line() => line.map_err(|e| e.to_string())?,
+            () = stopped => None,
+        };
+        let line = line.unwrap_or_default();
+        Ok(matches!(line.trim(), "y" | "yes" | "Y" | "Yes"))
+    }
+
+    async fn undo(&mut self, yes: bool) -> Result<bool, String> {
+        let own = self.last.is_some();
         let last = match (self.last.take(), &self.folder) {
             (Some(last), _) => Some(last),
             (None, Some(folder)) => journal::newest(folder)?.map(|(p, j)| (Some(p), j)),
@@ -1060,9 +1114,24 @@ impl Session {
         };
         let (path, mut journal) = last.ok_or("nothing to undo")?;
         let ago = tai_now().checked_sub(journal.taken);
+        let ago = ago.map_or("an unknown time".into(), |t| time(t.secs()));
+        if !own {
+            // Somebody else's, perhaps, on this computer: it is named, and
+            // a person says yes.
+            println!("the last take was made in another run of this program, {ago} ago:");
+            for c in journal.changes.iter().take(NAMED) {
+                println!("  {}: {} (was {})", c.on, c.given, c.before);
+            }
+            if let Some(more) = journal.changes.len().checked_sub(NAMED).filter(|n| *n > 0) {
+                println!("  and {more} more");
+            }
+            if !yes && !self.asks("undo it? yes or no: ").await? {
+                println!("nothing was undone");
+                return Ok(false);
+            }
+        }
         println!(
-            "undoing the take of {} ago: {} to look at",
-            ago.map_or("an unknown time".into(), |t| time(t.secs())),
+            "undoing the take of {ago} ago: {} to look at",
             journal.changes.len()
         );
         let undone = self.undo_these(&mut journal).await;
@@ -1088,9 +1157,20 @@ impl Session {
         let mut good = true;
         let mut todo = journal.changes.clone();
         // Twice: a change may switch right before its cancel arrives.
-        for _ in 0..2 {
+        for pass in 0..2 {
             let looks = async { Ok(self.look_at(&todo).await) };
-            let looks = self.unless_stopped(looks).await?;
+            let looks = self.unless_stopped(looks).await;
+            // (What the first pass did is said above, one by one.)
+            let looks = looks.map_err(|e| match pass {
+                0 => e,
+                _ => {
+                    let names: Vec<&str> = todo.iter().map(|c| c.on.as_str()).collect();
+                    format!(
+                        "stopped; switched before the cancel came, and not put back: {}",
+                        names.join(", ")
+                    )
+                }
+            })?;
             let mut settled: Vec<Uuid> = Vec::new();
             let (mut cancels, mut backs) = (Vec::new(), Vec::new());
             let mut names = HashMap::new();

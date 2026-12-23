@@ -37,11 +37,14 @@ With no command it reads commands, one on each line.
 | `take SECONDS` | the same, to switch together that long from now by the devices' own PTP clocks |
 | `allow PREFIX` | calls devices in this prefix too, until the program ends |
 | `use ADDR:PORT` | a registry that was found in another network is this one here, too |
-| `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since |
+| `undo` | puts back what the last take or connect did, or cancels it if its time has not come; not what somebody else has changed since. The take of another run of the program is named first, and it asks |
+| `undo yes` | the same without asking, for a file of commands |
 
 **Ctrl-C during a take** cancels what is not due yet on every device, and says
 for each whether the cancel arrived. A second one ends the program at once,
-and says what is still set to happen.
+and says what is still set to happen. So does a terminal that is closed, but
+for the saying: what is set on the devices happens, and `undo` in a new run
+cancels it or puts it back.
 
 The program ends with 0 only when everything asked for is done.
 
@@ -64,7 +67,8 @@ The program ends with 0 only when everything asked for is done.
   The file proves nothing by itself: each device is asked what it shows and
   what waits there, and what is not this change any more is left alone. Where
   the file cannot be written, nothing is sent. Only the last take can be
-  undone.
+  undone, **of all runs of the program by one account on one computer**: two
+  people who share both give each run a folder of its own (`--undo-folder`).
 - **Off is off.** Many devices go on showing the file and the group they had
   when they are taken off. An undo to "off" is done when the device shows it
   off, and says what stayed.
@@ -193,6 +197,7 @@ On Linux, with devices played by a program and not by hardware (2026-12-23):
 
 ## Not tested
 
-Real devices of any maker. A real site's network. macOS and Windows (they
+Real devices of any maker: it was tried with our own engines and with made-up
+devices. Try it on yours before a show. A real site's network. macOS and Windows (they
 build). The controller suites of the AMWA NMOS Testing Tool. The registry and
 the node of Sony's nmos-cpp. How long before its time a take must be sent.

@@ -10,7 +10,6 @@
 mod journal;
 mod session;
 
-use std::io::IsTerminal;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -18,7 +17,6 @@ use std::time::Duration;
 use anyway_control_nmos_net::peer::Prefix;
 use anyway_dns::Name;
 use clap::Parser;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::watch;
 
 use session::Session;
@@ -121,18 +119,8 @@ async fn run(args: Args) -> Result<bool, String> {
     }
     // Commands from a person, or from a file: each is over before the next
     // is read.
-    let person = std::io::stdin().is_terminal();
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut good = true;
-    loop {
-        let line = tokio::select! {
-            line = lines.next_line() => line.map_err(|e| e.to_string())?,
-            () = session.interrupted() => {
-                session.end();
-                return Ok(false);
-            }
-        };
-        let Some(line) = line else { break };
+    while let Some(line) = session.next_line().await? {
         let words = words(&line);
         match words.first().map(String::as_str) {
             None => {}
@@ -147,7 +135,7 @@ async fn run(args: Args) -> Result<bool, String> {
                     }
                 }
                 // Whoever stops a file of commands wants none of the rest.
-                if session.is_over() || (session.was_interrupted() && !person) {
+                if session.is_over() || (session.was_interrupted() && !session.has_a_person()) {
                     good = false;
                     break;
                 }
@@ -155,7 +143,7 @@ async fn run(args: Args) -> Result<bool, String> {
         }
     }
     session.end();
-    Ok(good)
+    Ok(good && !session.was_stopped())
 }
 
 #[tokio::main]
