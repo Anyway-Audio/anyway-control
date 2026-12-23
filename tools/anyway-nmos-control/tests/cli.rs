@@ -350,13 +350,13 @@ async fn a_second_ctrl_c_ends_it_and_says_what_is_still_to_happen() {
     let mut child = h.spawn(&[]);
     let mut stdin = child.stdin.take().unwrap();
     stdin
-        .write_all(b"hold \"Amp 1/In 1\" Mic\ntake 8\n")
+        .write_all(b"hold \"Amp 1/In 1\" Mic\ntake 25\n")
         .await
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     until(&mut lines, "Ctrl-C cancels").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    h.amps[0].holds_up(Duration::from_secs(3));
+    h.amps[0].holds_up(Duration::from_secs(6));
     ctrl_c(&child);
     until(&mut lines, "cancelling 1").await;
     ctrl_c(&child);
@@ -366,7 +366,9 @@ async fn a_second_ctrl_c_ends_it_and_says_what_is_still_to_happen() {
     assert!(out.contains("still set to happen: In 1 on Amp 1: Mic from Stage in "));
     let end = tokio::time::timeout(Duration::from_secs(5), child.wait());
     assert!(!end.await.expect("it ends").unwrap().success());
-    assert!(from.elapsed() < Duration::from_secs(1), "at once");
+    // (The device would keep it waiting for 5 s; and the machine may be busy.)
+    let took = from.elapsed();
+    assert!(took < Duration::from_secs(3), "at once, not after {took:?}");
     assert_eq!(h.files(), 1, "and can be cancelled by a new run");
 }
 

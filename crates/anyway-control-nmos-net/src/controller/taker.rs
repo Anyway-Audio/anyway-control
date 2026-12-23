@@ -60,7 +60,7 @@ impl Now for Live {
 /// back: its report, and what an undo needs.
 ///
 /// `start`: the moment that is zero on the clock of the Take's
-/// [`When::At`](anyway_control_nmos::controller::connect::When::At) `due`.
+/// [`When::At`] `due`.
 /// `is`: what is held now ([`Live`]); a change is compared with it right
 /// before it is sent, so that a Sender or a Receiver that is another by
 /// then stops it.
