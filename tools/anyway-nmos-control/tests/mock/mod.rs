@@ -48,7 +48,7 @@ struct Mock {
 impl Face for Mock {
     fn check_receiver(&mut self, _: Uuid, _: &ReceiverStaged) -> Result<(), NmosError> {
         if self.refuses {
-            return Err(NmosError::new(423, "locked by the front panel"));
+            return Err(NmosError::new(500, "locked by the front panel"));
         }
         Ok(())
     }

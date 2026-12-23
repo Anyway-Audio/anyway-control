@@ -28,8 +28,8 @@ AMWA NMOS over the network, with tokio. The rules and the answers are
 - **The controller's tasks** (feature `controller`): `reader::Reader` reads
   registries and Nodes and keeps the one list of them current;
   `taker::carry_out` carries out a Take or an undo. Both work over a
-  `transport::Transport` that the program gives: there is none over real
-  sockets here yet.
+  `transport::Transport` that the program gives: with the feature `client`,
+  `client::Network`, over real sockets by `anyway-http`'s client.
 - **Finding** (feature `browse`): `controller::browse::Look` finds
   registries, and Nodes where there is none, by multicast DNS for the
   `Reader`; `ToRegister` finds the registries to register one's own Node

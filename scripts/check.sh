@@ -48,7 +48,7 @@ cargo check -p anyway-control-nmos-net --no-default-features
 # the workspace's build a dev-dependency's features are unified for all
 # (anyway-control-discovery's anyway-control-net with controller, say), which could hide a
 # feature another crate forgot to ask for.
-for crate in anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry; do
+for crate in anyway-trust anyway-control-model anyway-control-ocp1 anyway-control-device anyway-control-client anyway-control-net anyway-control-web anyway-control-discovery anyway-control-nmos anyway-control-nmos-net anyway-control-face anyway-control-gen anyway-control-cli anyway-nmos-registry anyway-nmos-control; do
     cargo check -p "$crate" --tests
 done
 cargo check -p anyway-control-cli --tests --features test-hooks

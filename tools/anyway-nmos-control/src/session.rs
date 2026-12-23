@@ -52,6 +52,10 @@ one with spaces):
                             for what somebody else has changed since
   quit";
 
+/// How long no more Nodes must have been found for a list to be whole.
+const NO_MORE_NODES: Duration = Duration::from_secs(2);
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+
 /// Whether an address may be called, looked up once in a second: a list
 /// asks for the same few a thousand times.
 struct Allowed {
@@ -222,13 +226,23 @@ impl Session {
                         .all(|m| !matches!(m.freshness(), Freshness::Syncing))
             })
         };
+        // Where Nodes are read themselves nobody says how many there are:
+        // until no more were found for a while.
+        let nodes = || {
+            let n = self.reader.with(|s| s.mirrors().count());
+            (self.reader.wants_nodes() && self.look.is_some()).then_some(n)
+        };
         let wait = async {
-            // (A registry that is found a moment later is read in place of
-            // the Nodes, so there is no more to wait for than this.)
-            while !is_ready() {
-                if changed.changed().await.is_err() {
-                    std::future::pending::<()>().await;
+            let (mut found, mut since) = (nodes(), Instant::now());
+            loop {
+                if nodes() != found {
+                    (found, since) = (nodes(), Instant::now());
                 }
+                if is_ready() && (found.is_none() || since.elapsed() >= NO_MORE_NODES) {
+                    return;
+                }
+                // (Whether time or a change ends this wait is all one.)
+                let _ = tokio::time::timeout(LOOK_AGAIN, changed.changed()).await;
             }
         };
         if tokio::time::timeout(self.wait, wait).await.is_ok() {
