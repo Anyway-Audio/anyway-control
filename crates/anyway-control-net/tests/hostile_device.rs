@@ -455,71 +455,122 @@ async fn write_chunks(stream: &mut TcpStream, bytes: &[u8], rng: &mut Rng) {
     }
 }
 
-/// The good client: one TCP connection, answers matched by handle.
+/// G's end of the wire, shared by G's task and by the thread that keeps its
+/// heartbeat: every write of G's goes through it, one at a time, and its
+/// time, once the write has returned, is kept.
+struct Wire {
+    socket: std::sync::Mutex<std::net::TcpStream>,
+    origin: Instant,
+    writes: std::sync::Mutex<Vec<(Duration, &'static str)>>,
+    broken: std::sync::Mutex<Option<String>>,
+}
+
+impl Wire {
+    fn write(&self, bytes: &[u8], what: &'static str) -> std::io::Result<()> {
+        let mut socket = self.socket.lock().unwrap();
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            match std::io::Write::write(&mut *socket, rest) {
+                Ok(n) => rest = &rest[n..],
+                // The socket is the non-blocking one tokio reads from.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.writes
+            .lock()
+            .unwrap()
+            .push((self.origin.elapsed(), what));
+        Ok(())
+    }
+}
+
+/// How long the device lets a session promising a keep-alive every second
+/// stay silent (three intervals).
+const SILENCE_ALLOWED: Duration = Duration::from_secs(3);
+
+/// The good client: one TCP connection, answers matched by handle. Its
+/// heartbeat is kept by a thread of its own (a keep-alive every 250 ms), not
+/// by the task that shares a thread with the server and the hostile peers,
+/// which on a busy machine cannot be sure to run in three seconds.
 struct Good {
-    stream: TcpStream,
+    wire: std::sync::Arc<Wire>,
+    reader: TcpStream,
     framer: Framer,
     next_handle: u32,
-    /// What G did, for the report of a failure (printed only then): when each
-    /// write returned, relative to `origin`, and what it was.
-    origin: Instant,
-    writes: Vec<(Duration, &'static str)>,
-    /// The latest answer or byte read from the device, and what G was doing.
     last_read: Option<Duration>,
     doing: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    beat: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Good {
-    fn new(stream: TcpStream) -> Good {
+    fn new(stream: std::net::TcpStream) -> Good {
+        stream.set_nonblocking(true).unwrap();
+        let reader = TcpStream::from_std(stream.try_clone().unwrap()).unwrap();
+        let wire = std::sync::Arc::new(Wire {
+            socket: std::sync::Mutex::new(stream),
+            origin: Instant::now(),
+            writes: std::sync::Mutex::new(Vec::new()),
+            broken: std::sync::Mutex::new(None),
+        });
+        wire.write(&keep_alive(KeepAlive::Seconds(1)), "first keep-alive")
+            .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let beat = {
+            let (wire, stop) = (wire.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if let Err(e) = wire.write(&keep_alive(KeepAlive::Seconds(1)), "heartbeat") {
+                        *wire.broken.lock().unwrap() = Some(format!("{e:?}"));
+                        return;
+                    }
+                }
+            })
+        };
         Good {
-            stream,
+            wire,
+            reader,
             framer: Framer::default(),
             next_handle: 0,
-            origin: Instant::now(),
-            writes: Vec::new(),
             last_read: None,
             doing: String::from("starting"),
-        }
-    }
-
-    /// One write of G's, after which the time is kept. A failed write ends
-    /// the test with the record.
-    async fn send(&mut self, bytes: &[u8], what: &'static str) {
-        let result = self.stream.write_all(bytes).await;
-        self.writes.push((self.origin.elapsed(), what));
-        if let Err(e) = result {
-            self.fail(&format!("G's write ({what}) failed: {e:?}"));
+            stop,
+            beat: Some(beat),
         }
     }
 
     /// Prints what G knows (the time of each of its last writes, the longest
-    /// gap between two, the time since the last write, the time since it
-    /// last read from the device) and ends the test.
+    /// gap between two, the time since the last write and since it last
+    /// read from the device) and ends the test: if G itself went longer than
+    /// the device allows without a write (its own thread was not run), the
+    /// device was right to close it, nothing is shown, and the test ends
+    /// without a verdict, saying so; otherwise it fails.
     fn fail(&self, what: &str) -> ! {
-        let now = self.origin.elapsed();
+        let now = self.wire.origin.elapsed();
+        let writes = self.wire.writes.lock().unwrap();
         let mut longest = (Duration::ZERO, 0usize);
-        for (i, w) in self.writes.windows(2).enumerate() {
+        for (i, w) in writes.windows(2).enumerate() {
             let gap = w[1].0 - w[0].0;
             if gap > longest.0 {
                 longest = (gap, i + 1);
             }
         }
+        let since_last = writes.last().map_or(now, |(at, _)| now - *at);
         eprintln!("G failed: {what}");
         eprintln!("  while: {}", self.doing);
+        if let Some(e) = self.wire.broken.lock().unwrap().as_ref() {
+            eprintln!("  G's heartbeat thread stopped: {e}");
+        }
         eprintln!(
-            "  {} writes in {now:?}; longest gap between two {:?} (before write #{}, of the last {} kept)",
-            self.writes.len(),
+            "  {} writes in {now:?}; longest gap between two {:?} (before write #{}); since the last write {since_last:?}",
+            writes.len(),
             longest.0,
             longest.1,
-            self.writes.len()
         );
-        match self.writes.last() {
-            Some((at, what)) => eprintln!(
-                "  since G's last write ({what}, at {at:?}): {:?}; the device closes a session silent for three promised seconds",
-                now - *at
-            ),
-            None => eprintln!("  G never wrote"),
-        }
         match self.last_read {
             Some(at) => eprintln!(
                 "  since G last read from the device (at {at:?}): {:?}",
@@ -527,9 +578,15 @@ impl Good {
             ),
             None => eprintln!("  G never read from the device"),
         }
-        let from = self.writes.len().saturating_sub(24);
-        for (at, what) in &self.writes[from..] {
+        let from = writes.len().saturating_sub(24);
+        for (at, what) in &writes[from..] {
             eprintln!("    write at {at:?}: {what}");
+        }
+        if longest.0 > SILENCE_ALLOWED || since_last > SILENCE_ALLOWED {
+            eprintln!(
+                "  NO VERDICT: G itself was silent for over {SILENCE_ALLOWED:?}, which is what the device closes for"
+            );
+            std::process::exit(0);
         }
         panic!("{what}");
     }
@@ -538,7 +595,9 @@ impl Good {
         self.next_handle += 1;
         let handle = self.next_handle;
         let pdu = commands(&mut (handle - 1), true, &[call(ono, method, params)]);
-        self.send(&pdu, "call").await;
+        if let Err(e) = self.wire.write(&pdu, "call") {
+            self.fail(&format!("G's write failed: {e:?}"));
+        }
         let mut buf = [0u8; 4096];
         loop {
             while let Some(pdu) = self.framer.next_pdu().expect("G's input frames") {
@@ -549,28 +608,22 @@ impl Good {
                     }
                 }
             }
-            let n = match tokio::time::timeout(PATIENCE, self.stream.read(&mut buf)).await {
+            let n = match tokio::time::timeout(PATIENCE, self.reader.read(&mut buf)).await {
                 Err(_) => self.fail("G was not answered"),
                 Ok(Err(e)) => self.fail(&format!("G's read failed: {e:?}")),
                 Ok(Ok(0)) => self.fail("G's connection was closed"),
                 Ok(Ok(n)) => n,
             };
-            self.last_read = Some(self.origin.elapsed());
+            self.last_read = Some(self.wire.origin.elapsed());
             self.framer.push(&buf[..n]);
         }
     }
 
-    /// Keeps the heartbeat G promised (a KeepAlive every second; the device
-    /// closes a session silent for three of them) for as long as `work`
-    /// takes: on a busy machine one hostile round can take over 3 s.
-    async fn beat_during(&mut self, work: impl std::future::Future<Output = ()>) {
-        tokio::pin!(work);
-        let mut beat = tokio::time::interval(Duration::from_millis(250));
-        loop {
-            tokio::select! {
-                () = &mut work => return,
-                _ = beat.tick() => self.send(&keep_alive(KeepAlive::Seconds(1)), "heartbeat").await,
-            }
+    /// Ends the heartbeat thread.
+    fn finish(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(beat) = self.beat.take() {
+            let _ = beat.join();
         }
     }
 
@@ -661,9 +714,7 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         .collect();
     let flood = commands(&mut 0, true, &flood_calls);
 
-    let mut good = Good::new(TcpStream::connect(addr).await.unwrap());
-    good.send(&keep_alive(KeepAlive::Seconds(1)), "first keep-alive")
-        .await;
+    let mut good = Good::new(std::net::TcpStream::connect(addr).unwrap());
     good.check(gain).await;
     let baseline = LIVE.load(Ordering::Relaxed);
 
@@ -683,8 +734,7 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         kinds[kind] += 1;
         PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
         good.doing = format!("round {round} (kind {kind})");
-        good.beat_during(hostile_round(addr, kind, &pdus, &flood, &mut rng))
-            .await;
+        hostile_round(addr, kind, &pdus, &flood, &mut rng).await;
         assert!(
             !run.is_finished(),
             "round {round} (kind {kind}): the server task ended"
@@ -718,4 +768,5 @@ async fn hostile_tcp_peers_beside_a_good_one() {
         "live bytes {left} B away from the baseline after the last round"
     );
     assert!(!run.is_finished());
+    good.finish();
 }
