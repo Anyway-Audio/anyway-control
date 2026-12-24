@@ -25,7 +25,10 @@
 //! waits for the Take's time gives its place to the next. So does one of
 //! which nothing is heard for [`SILENT_AFTER`]: it goes on waiting
 //! beside, with at most [`BESIDE`] others, and has a place again when
-//! its answer comes. Devices known not to answer may go last
+//! its answer comes. So does one that has nothing out and waits only for
+//! the time a busy device (`503`) asked: when many of those wake
+//! together, more than [`DEVICES_AT_ONCE`] are called, on the same
+//! exception as the silent ones. Devices known not to answer may go last
 //! ([`Take::silent_last`]). What is kept
 //! of a change that is over is its outcome and what an undo needs, and
 //! what may be kept of each is less in a large Take ([`KEPT_BYTES`]).
