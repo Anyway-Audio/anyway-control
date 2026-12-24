@@ -1938,6 +1938,8 @@ struct Slot {
     again_from: Option<Duration>,
     /// How often a read of it was answered `503`, busy.
     busy: u8,
+    /// Whether a lost answer to a read of it was asked for once more.
+    lost: bool,
 }
 
 /// One read before a request: when it was asked, and how long the answer
@@ -2516,6 +2518,7 @@ impl Operation {
                 again: 0,
                 again_from: None,
                 busy: 0,
+                lost: false,
             };
             if gone {
                 Self::finish(&mut slot, Outcome::OldSenderGone);
@@ -2717,6 +2720,18 @@ impl Operation {
             || (self.started && self.slots.iter().any(Slot::unsent))
     }
 
+    /// Whether it has nothing out and waits only for the time that a busy
+    /// device asked for: it keeps no place among those being read.
+    pub(super) fn resting(&self, now: Duration) -> bool {
+        let out = self.in_flight + self.requests + self.identity_calls + self.sender_calls;
+        let busy = self.who_again > now
+            || self
+                .slots
+                .iter()
+                .any(|s| s.busy > 0 && s.unsent() && s.changed.is_none());
+        self.is_busy() && out == 0 && busy && self.wake_at(now).is_none_or(|at| at > now)
+    }
+
     /// By what the device was known to be the right one; `None` while that
     /// is not known, and when it never was.
     pub fn identified_by(&self) -> Option<IdentifiedBy> {
@@ -2827,7 +2842,9 @@ impl Operation {
         let renewed = self.renewal.take_if(|(c, _)| *c == id);
         if let Some(wait) = Self::busy_wait(reply) {
             // Busy: asked again when it said, as often as a read.
-            self.who_read.answered(now);
+            if renewed.is_none() {
+                self.who_read.answered(now);
+            }
             match self.busy_until(now, self.who_busy, wait) {
                 Some(until) => {
                     self.who_busy += 1;
@@ -2838,6 +2855,12 @@ impl Operation {
                             _ => Identity::NotAsked,
                         };
                     }
+                }
+                // What was said before still stands, as long as it is good:
+                // that is asked again when it is not, and the answer to
+                // that ends the items.
+                None if renewed.is_some() && now <= self.who_until() => {
+                    self.who_again = now + wait;
                 }
                 None => {
                     let (stage, failure) = (Stage::Before, Failure::Busy(wait));
@@ -3602,9 +3625,17 @@ impl Operation {
                 slot.busy += 1;
                 match until {
                     // Asked again when it asked for that.
-                    Some(until) => {
+                    Some(until) if slot.changed.is_none() => {
                         slot.again_from = Some(until);
                         slot.phase = Phase::Before(None);
+                    }
+                    // Found changed meanwhile: nothing is read of it any
+                    // more, so this read is in, and it ends if no other
+                    // is out.
+                    Some(_) => {
+                        slot.phase = Phase::Ready;
+                        slot.active_read.answered(now);
+                        Self::settle(slot);
                     }
                     None => {
                         slot.phase = Phase::Ready;
@@ -3675,13 +3706,14 @@ impl Operation {
                 Err(outcome) => {
                     // One lost answer is not a dead device: each read is
                     // asked for once more.
-                    if silent && slot.changed.is_none() && slot.again_from.is_none() {
+                    if silent && slot.changed.is_none() && !slot.lost {
                         let refused = outcome
                             == Outcome::NoAnswer {
                                 stage: Stage::Before,
                                 failure: Failure::NoConnection,
                             };
                         let wait = if refused { ASK_AGAIN } else { Duration::ZERO };
+                        slot.lost = true;
                         slot.again_from = Some(now + wait);
                         slot.phase = Phase::Before(None);
                         return;
@@ -3713,11 +3745,17 @@ impl Operation {
                     slot.busy += 1;
                     match until {
                         // Asked for again when it asked for that.
-                        Some(until) => {
+                        Some(until) if slot.changed.is_none() => {
                             slot.manifest = Manifest::Needed;
                             if let Some(n) = slot.file {
                                 self.files[n].asked = Some(until.saturating_sub(FILE_EVERY));
                             }
+                        }
+                        // Found changed meanwhile: this read is in.
+                        Some(_) => {
+                            slot.manifest = Manifest::Same;
+                            slot.manifest_read.answered(now);
+                            Self::settle(slot);
                         }
                         None => {
                             slot.manifest = Manifest::Same;

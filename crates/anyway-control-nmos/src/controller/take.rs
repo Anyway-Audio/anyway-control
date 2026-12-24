@@ -414,6 +414,9 @@ impl Take {
         for op in busy {
             all += 1;
             silent += usize::from(op.quiet_since().is_some_and(|at| now >= at + SILENT_AFTER));
+            // One that only waits for what a busy device asked is beside
+            // too: it has no call out, and the others need the place.
+            silent += usize::from(op.resting(now));
         }
         all - silent.min(BESIDE)
     }
