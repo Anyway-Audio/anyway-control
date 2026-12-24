@@ -407,6 +407,11 @@ pub enum Failure {
     TooLarge,
     /// The answer was not HTTP, or was cut short.
     Unreadable,
+    /// The device was busy: it answered `503 Service Unavailable` to a
+    /// read, and asked to be asked again after this long (its
+    /// `Retry-After`; a second when it said none). A device that is full
+    /// at its own bound of connections from one address says this.
+    Busy(Duration),
 }
 
 impl core::fmt::Display for Failure {
@@ -416,6 +421,7 @@ impl core::fmt::Display for Failure {
             Failure::Timeout => "timed out",
             Failure::TooLarge => "the answer was too large",
             Failure::Unreadable => "the answer could not be read",
+            Failure::Busy(_) => "busy (503)",
         })
     }
 }
