@@ -158,7 +158,8 @@
     "name_conflict": 64,
     "first_path_down": 128,
     "second_path_down": 256,
-    "resyncing": 512
+    "resyncing": 512,
+    "channels_missing": 1024
   },
   "send_fine": {
     "disabled": 0,

@@ -24,7 +24,7 @@ release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
 in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 4 for AnywayEngine
-(versions 2 and 3 add members; earlier versions' are unchanged).
+(versions 2, 3 and 4 add members; earlier versions' are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -223,7 +223,8 @@ the device's limit is reached.
 
 Flags: 1 unit replaced, 2 renamed, 4 clock holdover, 8 clock changed, 16
 stream clock, 32 second path not played, 64 name conflict, 128 first path
-down, 256 second path down, 512 resyncing.
+down, 256 second path down, 512 resyncing, 1024 channels missing: the send
+lost channels this subscription uses, and the others play on.
 
 ## Send fine states (`send_fine`) and flags (`send_flags`)
 

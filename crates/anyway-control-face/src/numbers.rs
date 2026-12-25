@@ -311,6 +311,9 @@ pub mod flags {
     pub const FIRST_PATH_DOWN: u16 = 128;
     pub const SECOND_PATH_DOWN: u16 = 256;
     pub const RESYNCING: u16 = 512;
+    /// The subscription receives not all the channels it uses: the send
+    /// lost channels this subscription uses, and the others play on.
+    pub const CHANNELS_MISSING: u16 = 1024;
 }
 
 /// A send's fine state, in GetSendStates.
@@ -552,6 +555,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("first_path_down", s(flags::FIRST_PATH_DOWN)),
                 ("second_path_down", s(flags::SECOND_PATH_DOWN)),
                 ("resyncing", s(flags::RESYNCING)),
+                ("channels_missing", s(flags::CHANNELS_MISSING)),
             ],
         ),
         (
