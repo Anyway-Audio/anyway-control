@@ -45,7 +45,7 @@
     "AnywayEngine": {
       "index": 3,
       "class_id": [1, 2, 65535, 0, 0, 3],
-      "class_version": 4,
+      "class_version": 5,
       "role": "Anyway Engine",
       "object": 4098,
       "methods": {
@@ -66,7 +66,16 @@
         "GetHeldStep": "3.15",
         "AcceptHeldStep": "3.16",
         "GetOutputGroups": "3.17",
-        "MoveSpeakers": "3.18"
+        "MoveSpeakers": "3.18",
+        "GetDanteLines": "3.19",
+        "AddDanteLine": "3.20",
+        "RemoveDanteLine": "3.21",
+        "SetDanteRoute": "3.22",
+        "AcceptDanteReceiver": "3.23",
+        "SetDanteDelay": "3.24",
+        "SetDanteChain": "3.25",
+        "GetDanteDocument": "3.26",
+        "PutDanteDocument": "3.27"
       },
       "properties": {
         "StreamsSeen": "3.1",
@@ -79,7 +88,8 @@
         "MetricsURL": "3.8",
         "TrustedLeaders": "3.9",
         "HeldStep": "3.10",
-        "OutputGroups": "3.11"
+        "OutputGroups": "3.11",
+        "DanteLines": "3.12"
       },
       "events": {
         "EventAdded": "3.1"
@@ -248,5 +258,44 @@
   "latency_kind": {
     "link_offset": 1,
     "input": 2
+  },
+  "dante_line": {
+    "unknown": 0,
+    "sending": 1,
+    "no_clock": 2,
+    "taken": 3,
+    "failed": 4,
+    "not_our_turn": 5
+  },
+  "dante_line_flags": {
+    "intruder": 1,
+    "name_taken": 2
+  },
+  "dante_source": {
+    "unknown": 0,
+    "none": 1,
+    "sent": 2,
+    "silent": 3,
+    "other_clock": 4,
+    "no_clock": 5
+  },
+  "dante_receiver": {
+    "unknown": 0,
+    "here": 1,
+    "renamed": 2,
+    "other_unit": 3,
+    "by_name_only": 4,
+    "gone": 5
+  },
+  "dante_carrier": {
+    "unknown": 0,
+    "sends": 1,
+    "ready": 2,
+    "not_here": 3
+  },
+  "dante_document": {
+    "given": 1,
+    "kept": 2,
+    "joined": 3
   }
 }

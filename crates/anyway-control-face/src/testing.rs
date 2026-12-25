@@ -1246,6 +1246,19 @@ impl VirtualHost {
                 (Applied::Done, 0, String::from("speakers moved"))
             }
             #[cfg(feature = "engine")]
+            change @ (Change::AddDanteLine { .. }
+            | Change::RemoveDanteLine { .. }
+            | Change::SetDanteRoute { .. }
+            | Change::AcceptDanteReceiver { .. }
+            | Change::SetDanteDelay { .. }
+            | Change::SetDanteChain(_)
+            | Change::PutDanteDocument(_)) => {
+                let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
+                let applied = e.edit_dante(change)?;
+                self.notices.push(Notice::DanteLines);
+                (applied, 0, String::from("Dante lines changed"))
+            }
+            #[cfg(feature = "engine")]
             Change::AcceptStep { by_ns } => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 if e.step_held != Some(by_ns) {
@@ -1321,6 +1334,107 @@ pub struct VirtualEngine {
     /// The groups of its outputs; [`Change::MoveSpeakers`] opens the one of
     /// kind 1.
     pub output_groups: Vec<crate::wire::OutputGroupEntry>,
+    /// The Dante lines it carries; `None`, it does not do them.
+    pub dante: Option<crate::wire::DanteLinesEntry>,
+    /// Its Dante document. [`Change::PutDanteDocument`] keeps the longer of
+    /// two: the real rule is a host's own.
+    pub dante_document: Option<Vec<u8>>,
+}
+
+#[cfg(feature = "engine")]
+impl VirtualEngine {
+    fn edit_dante(&mut self, change: Change) -> Result<Applied, Refused> {
+        use crate::numbers::{dante_document, dante_line, dante_receiver, dante_source};
+        use crate::wire::{DanteCarrierEntry, DanteChannelEntry, DanteLineEntry};
+
+        let d = self.dante.as_mut().ok_or(Refused::NotImplemented)?;
+        let at = |d: &crate::wire::DanteLinesEntry, uid: [u8; 16]| {
+            let found = d.lines.iter().position(|l| l.uid == uid);
+            found.ok_or(Refused::Unknown)
+        };
+        match change {
+            Change::AddDanteLine { receiver, channels } => {
+                if d.lines.len() >= usize::from(d.max_lines) {
+                    return Err(Refused::TooMany);
+                }
+                let taken = |n: u16| d.lines.iter().any(|l| l.number == n);
+                let number = (1..=u16::MAX).find(|n| !taken(*n));
+                let number = number.ok_or(Refused::TooMany)?;
+                let mut uid = [0xda; 16];
+                uid[14..].copy_from_slice(&number.to_be_bytes());
+                let silent = DanteChannelEntry {
+                    state: dante_source::NONE,
+                    ..Default::default()
+                };
+                d.lines.push(DanteLineEntry {
+                    uid,
+                    number,
+                    name: format!("Anyway Out {number}"),
+                    group: format!("239.69.200.{number}"),
+                    port: 5004,
+                    channels: alloc::vec![silent; usize::from(channels)],
+                    receiver,
+                    receiver_state: dante_receiver::HERE,
+                    changes: 1,
+                    state: dante_line::SENDING,
+                    ..Default::default()
+                });
+                return Ok(Applied::DanteLine(uid));
+            }
+            Change::RemoveDanteLine { uid } => {
+                let i = at(d, uid)?;
+                d.lines.remove(i);
+            }
+            Change::SetDanteRoute {
+                uid,
+                channel,
+                source,
+            } => {
+                let i = at(d, uid)?;
+                let line = &mut d.lines[i];
+                let c = usize::from(channel).checked_sub(1);
+                let c = c.and_then(|c| line.channels.get_mut(c));
+                *c.ok_or(Refused::OutOfRange)? = DanteChannelEntry {
+                    state: match source {
+                        Some(_) => dante_source::SENT,
+                        None => dante_source::NONE,
+                    },
+                    source: source.unwrap_or_default(),
+                    text: String::new(),
+                };
+                line.changes += 1;
+            }
+            Change::AcceptDanteReceiver { uid, device_id } => {
+                let i = at(d, uid)?;
+                let line = &mut d.lines[i];
+                line.receiver.device_id = device_id;
+                line.receiver_state = dante_receiver::HERE;
+                line.heard = [0; 16];
+                line.changes += 1;
+            }
+            Change::SetDanteDelay { ms } => d.delay_ms = ms,
+            Change::SetDanteChain(ids) => {
+                if ids.len() > 1 {
+                    return Err(Refused::OutOfRange);
+                }
+                let carrier = |device_id| DanteCarrierEntry {
+                    device_id,
+                    ..Default::default()
+                };
+                d.chain = ids.into_iter().map(carrier).collect();
+            }
+            Change::PutDanteDocument(given) => {
+                let here = self.dante_document.as_ref().map_or(0, Vec::len);
+                if given.len() <= here {
+                    return Ok(Applied::DanteDocument(dante_document::KEPT));
+                }
+                self.dante_document = Some(given);
+                return Ok(Applied::DanteDocument(dante_document::GIVEN));
+            }
+            _ => return Err(Refused::NotImplemented),
+        }
+        Ok(Applied::Done)
+    }
 }
 
 #[cfg(feature = "engine")]
@@ -1428,6 +1542,14 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn output_groups(&self, out: &mut Vec<crate::wire::OutputGroupEntry>) {
         out.extend_from_slice(&self.output_groups);
+    }
+
+    fn dante_lines(&self) -> Option<crate::wire::DanteLinesEntry> {
+        self.dante.clone()
+    }
+
+    fn dante_document(&self) -> Option<Vec<u8>> {
+        self.dante_document.clone()
     }
 }
 
@@ -1620,6 +1742,13 @@ impl Host for VirtualHost {
                 | Change::SetObjectLabel { .. }
                 | Change::SetTrustedLeaders(_)
                 | Change::MoveSpeakers { .. }
+                | Change::AddDanteLine { .. }
+                | Change::RemoveDanteLine { .. }
+                | Change::SetDanteRoute { .. }
+                | Change::AcceptDanteReceiver { .. }
+                | Change::SetDanteDelay { .. }
+                | Change::SetDanteChain(_)
+                | Change::PutDanteDocument(_)
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();

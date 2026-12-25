@@ -17,6 +17,7 @@ use crate::model::{
     ClockSettings, EndpointId, FaceObject, MapEntry, NewSender, PortRef, ReceiverConfig, SendAt,
     StreamRef,
 };
+use crate::wire::{DanteReceiverEntry, DanteSourceEntry};
 
 /// One edit.
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +105,37 @@ pub enum Change {
     /// silent now and that this is where it would go; the computer may use
     /// another by the time the host moves it, which then moves nothing.
     MoveSpeakers { id: String },
+    /// A Dante line for `receiver` (AnywayEngine), of 1 to 8 channels,
+    /// silent at first. The host makes its number, address and session and
+    /// answers [`Applied::DanteLine`](crate::model::Applied::DanteLine).
+    AddDanteLine {
+        receiver: DanteReceiverEntry,
+        channels: u16,
+    },
+    /// The Dante line `uid`, which the face checked is there, removed.
+    RemoveDanteLine { uid: [u8; 16] },
+    /// What channel `channel` (from 1) of a Dante line carries; `None`,
+    /// silence. The source it has already, given again, is a person's word
+    /// that the device found for it now is the right one.
+    SetDanteRoute {
+        uid: [u8; 16],
+        channel: u16,
+        source: Option<DanteSourceEntry>,
+    },
+    /// Device `device_id`, which answers to the name of a Dante line's
+    /// receiver now, is its receiver from here on.
+    AcceptDanteReceiver { uid: [u8; 16], device_id: [u8; 16] },
+    /// The delay of every Dante line, 5 or 10 ms.
+    SetDanteDelay { ms: u16 },
+    /// The computers that carry the Dante lines, first to last, each once.
+    /// A host that knows no spares refuses more than one
+    /// ([`Refused::OutOfRange`](crate::model::Refused::OutOfRange)).
+    SetDanteChain(Vec<[u8; 16]>),
+    /// Another computer's Dante document, in the form
+    /// [`EngineFacts::dante_document`](crate::engine::EngineFacts::dante_document)
+    /// answers: joined with this one's, the newer of each part holding.
+    /// Answers [`Applied::DanteDocument`](crate::model::Applied::DanteDocument).
+    PutDanteDocument(Vec<u8>),
 }
 
 impl Change {
@@ -124,6 +156,13 @@ impl Change {
             | Change::SetLinkOffset { .. }
             | Change::AcknowledgeAlert { .. }
             | Change::MoveSpeakers { .. }
+            | Change::AddDanteLine { .. }
+            | Change::RemoveDanteLine { .. }
+            | Change::SetDanteRoute { .. }
+            | Change::AcceptDanteReceiver { .. }
+            | Change::SetDanteDelay { .. }
+            | Change::SetDanteChain(_)
+            | Change::PutDanteDocument(_)
             | Change::ClearEvents => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }

@@ -21,6 +21,10 @@
 //!
 //! Class version 4 adds the groups of outputs: which sound device of the
 //! engine's computer each output port is of, and how that device fares.
+//!
+//! Class version 5 adds the Dante lines ([`crate::dante`]): streams of a
+//! fixed address, each for one Dante receiver that a person subscribed to
+//! it once in Dante Controller, and what each of their channels carries.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -28,22 +32,26 @@ use alloc::vec::Vec;
 
 use anyway_control_device::generated::{dispatch_oca_agent, OcaRoot};
 use anyway_control_device::model::{
-    ClassInfo, EventInfo, Getter, MethodId, MethodInfo, OcaStatus, ParamInfo, PropertyId,
-    PropertyInfo, TypeDesc, OCA_AGENT,
+    ClassInfo, EventInfo, Getter, MethodId, MethodInfo, OcaLongBlob, OcaStatus, ParamInfo,
+    PropertyId, PropertyInfo, TypeDesc, OCA_AGENT,
 };
 use anyway_control_device::ocp1::Params;
 use anyway_control_device::{impl_agent, AgentBase, Context, Object, MAX_TEXT_LEN};
 
 use crate::change::{Change, ChangeSource};
 use crate::control_network::cut;
+use crate::dante;
 use crate::host::{with, Cell, Host};
+use crate::model::Applied;
 use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
-    output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, EventEntry,
-    EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
-    StreamSeenEntry, TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, EVENT,
-    EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
+    output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, DanteLinesEntry,
+    DanteReceiverEntry, DanteSourceEntry, EventEntry, EventsClearedEntry, FoundDeviceEntry,
+    HealthEntry, HeldStepEntry, OutputGroupEntry, StreamSeenEntry, TrustedLeadersEntry,
+    ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, DANTE_LINE, DANTE_LINES, DANTE_RECEIVER, DANTE_SOURCE,
+    EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN,
+    TRUSTED_LEADERS,
 };
 
 /// The most items one page carries.
@@ -112,6 +120,20 @@ pub trait EngineFacts {
     /// change.
     fn output_groups(&self, out: &mut Vec<OutputGroupEntry>) {
         let _ = out;
+    }
+    /// The Dante lines as this engine has them, with their states; `None`
+    /// (the default) for an engine that does not do them, whose methods
+    /// for them answer NotImplemented. A host pushes
+    /// [`Notice::DanteLines`](crate::model::Notice::DanteLines) when
+    /// anything in it changes. Counts of packets are not in it.
+    fn dante_lines(&self) -> Option<DanteLinesEntry> {
+        None
+    }
+    /// The same as the document the computers of a system pass to each
+    /// other: the host's own form, which begins with its version. `None`
+    /// (the default) where there is none yet.
+    fn dante_document(&self) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -201,6 +223,9 @@ const fn param(name: &'static str, type_name: &'static str, ty: TypeDesc) -> Par
         ty,
     }
 }
+
+const ID: TypeDesc = TypeDesc::Array(&TypeDesc::U8, 16);
+const UID_IN: ParamInfo = param("UID", "OcaBlobFixedLen<16>", ID);
 
 const PAGE_IN: [ParamInfo; 2] = [
     param("Start", "OcaUint32", TypeDesc::U32),
@@ -332,6 +357,13 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             "Vec<AnywayOutputGroup>",
             TypeDesc::List(&TypeDesc::Struct(&OUTPUT_GROUP)),
             g::GET_OUTPUT_GROUPS,
+        ),
+        property(
+            "DanteLines",
+            g::PROP_DANTE_LINES,
+            "AnywayDanteLines",
+            TypeDesc::Struct(&DANTE_LINES),
+            g::GET_DANTE_LINES,
         ),
     ],
     methods: &[
@@ -500,6 +532,82 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[param("ID", "OcaString", TypeDesc::String)],
             &[],
         ),
+        method(
+            "GetDanteLines",
+            g::GET_DANTE_LINES,
+            &[],
+            &[param(
+                "Lines",
+                "AnywayDanteLines",
+                TypeDesc::Struct(&DANTE_LINES),
+            )],
+        ),
+        method(
+            "AddDanteLine",
+            g::ADD_DANTE_LINE,
+            &[
+                param(
+                    "Receiver",
+                    "AnywayDanteReceiver",
+                    TypeDesc::Struct(&DANTE_RECEIVER),
+                ),
+                param("Channels", "OcaUint16", TypeDesc::U16),
+            ],
+            &[param(
+                "Line",
+                "AnywayDanteLine",
+                TypeDesc::Struct(&DANTE_LINE),
+            )],
+        ),
+        method("RemoveDanteLine", g::REMOVE_DANTE_LINE, &[UID_IN], &[]),
+        method(
+            "SetDanteRoute",
+            g::SET_DANTE_ROUTE,
+            &[
+                UID_IN,
+                param("Channel", "OcaUint16", TypeDesc::U16),
+                param(
+                    "Source",
+                    "AnywayDanteSource",
+                    TypeDesc::Struct(&DANTE_SOURCE),
+                ),
+            ],
+            &[],
+        ),
+        method(
+            "AcceptDanteReceiver",
+            g::ACCEPT_DANTE_RECEIVER,
+            &[UID_IN, param("DeviceID", "OcaBlobFixedLen<16>", ID)],
+            &[],
+        ),
+        method(
+            "SetDanteDelay",
+            g::SET_DANTE_DELAY,
+            &[param("Delay", "OcaUint16", TypeDesc::U16)],
+            &[],
+        ),
+        method(
+            "SetDanteChain",
+            g::SET_DANTE_CHAIN,
+            &[param(
+                "DeviceIDs",
+                "Vec<OcaBlobFixedLen<16>>",
+                TypeDesc::List(&ID),
+            )],
+            &[],
+        ),
+        method(
+            "GetDanteDocument",
+            g::GET_DANTE_DOCUMENT,
+            &[],
+            &[param("Document", "OcaLongBlob", TypeDesc::LongBlob)],
+        ),
+        method(
+            "PutDanteDocument",
+            g::PUT_DANTE_DOCUMENT,
+            &[param("Document", "OcaLongBlob", TypeDesc::LongBlob)],
+            &[param("Holds", "OcaUint8", TypeDesc::U8)],
+        ),
     ],
     events: &[EventInfo {
         name: "EventAdded",
@@ -514,6 +622,11 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
 /// The engine's facts, or nothing for a host that has none.
 fn facts<R>(h: &dyn Host, f: impl FnOnce(&dyn EngineFacts) -> R) -> Result<R, OcaStatus> {
     h.engine().map(f).ok_or(OcaStatus::NotImplemented)
+}
+
+/// The engine's Dante lines; NotImplemented for one that does not do them.
+fn lines(h: &dyn Host) -> Result<DanteLinesEntry, OcaStatus> {
+    facts(h, dante::lines_of)?.ok_or(OcaStatus::NotImplemented)
 }
 
 pub(crate) fn alerts(e: &dyn EngineFacts) -> Vec<AlertEntry> {
@@ -533,6 +646,7 @@ pub(crate) struct EngineShown {
     pub trusted: Option<TrustedLeadersEntry>,
     pub held: Option<HeldStepEntry>,
     pub groups: Option<Vec<OutputGroupEntry>>,
+    pub dante: Option<DanteLinesEntry>,
 }
 
 /// The alerts of `standing` acknowledged as their text reads now, in
@@ -565,15 +679,16 @@ pub struct AnywayEngine {
     told_trusted: TrustedLeadersEntry,
     told_held: HeldStepEntry,
     told_groups: Vec<OutputGroupEntry>,
+    told_dante: Option<DanteLinesEntry>,
 }
 
 impl AnywayEngine {
     pub(crate) fn new(cell: Cell) -> AnywayEngine {
         // What the engine boots with is what controllers are told from: a list
         // on, or a step held, at start is raised when it changes.
-        let (told_trusted, told_held, told_groups) = with(&*cell, |h| {
+        let (told_trusted, told_held, told_groups, told_dante) = with(&*cell, |h| {
             h.engine()
-                .map(|e| (trusted_of(e), held_of(e), groups_of(e)))
+                .map(|e| (trusted_of(e), held_of(e), groups_of(e), dante::lines_of(e)))
                 .unwrap_or_default()
         });
         AnywayEngine {
@@ -587,6 +702,7 @@ impl AnywayEngine {
             told_trusted,
             told_held,
             told_groups,
+            told_dante,
         }
     }
 
@@ -640,6 +756,33 @@ impl AnywayEngine {
         })
     }
 
+    /// Raises the Dante lines when they differ from what was last raised.
+    fn settle_dante(&mut self, cx: &mut Context<'_>, now: Option<DanteLinesEntry>) {
+        if let Some(d) = now.filter(|d| self.told_dante.as_ref() != Some(d)) {
+            cx.property_changed(g::PROP_DANTE_LINES, &d);
+            self.told_dante = Some(d);
+        }
+    }
+
+    /// One edit of the Dante lines: `check` against them as they are now,
+    /// before the hook; then the checks of every change and the host;
+    /// answers what it made, with the lines as they read after.
+    fn edit_dante(
+        &mut self,
+        cx: &mut Context<'_>,
+        change: Change,
+        check: impl FnOnce(&DanteLinesEntry) -> Result<(), OcaStatus>,
+    ) -> Result<(Applied, DanteLinesEntry), OcaStatus> {
+        let src = ChangeSource::of(cx.grant());
+        let (applied, after) = with(&*self.cell, |h| {
+            check(&lines(&*h)?)?;
+            let applied = crate::transport::submit(h, &src, change)?;
+            Ok::<_, OcaStatus>((applied, lines(&*h)?))
+        })?;
+        self.settle_dante(cx, Some(after.clone()));
+        Ok((applied, after))
+    }
+
     pub(crate) fn told_event(&self) -> u64 {
         self.told_event
     }
@@ -664,6 +807,7 @@ impl AnywayEngine {
             cx.property_changed(g::PROP_OUTPUT_GROUPS, &groups);
             self.told_groups = groups;
         }
+        self.settle_dante(cx, shown.dante);
         for e in shown.events {
             if e.seq > self.told_event {
                 self.told_event = e.seq;
@@ -678,14 +822,21 @@ fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
 }
 
 /// What a method of AnywayEngine needs: reads are Read; acknowledging an
-/// alert, clearing the events and moving the speakers are Operate, as routing is; the PTP
-/// guards (the trusted-leader list, accepting a held step) are
+/// alert, clearing the events, moving the speakers and every change to the
+/// Dante lines are Operate, as routing is; the PTP guards (the trusted-leader list, accepting a held step) are
 /// Administer, as the clock settings are.
 pub fn method_need(method: MethodId) -> anyway_control_device::Need {
     match method {
-        g::ACKNOWLEDGE_ALERT | g::CLEAR_EVENTS | g::MOVE_SPEAKERS => {
-            anyway_control_device::Need::Operate
-        }
+        g::ACKNOWLEDGE_ALERT
+        | g::CLEAR_EVENTS
+        | g::MOVE_SPEAKERS
+        | g::ADD_DANTE_LINE
+        | g::REMOVE_DANTE_LINE
+        | g::SET_DANTE_ROUTE
+        | g::ACCEPT_DANTE_RECEIVER
+        | g::SET_DANTE_DELAY
+        | g::SET_DANTE_CHAIN
+        | g::PUT_DANTE_DOCUMENT => anyway_control_device::Need::Operate,
         g::SET_TRUSTED_LEADERS | g::ACCEPT_HELD_STEP => anyway_control_device::Need::Administer,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
     }
@@ -890,6 +1041,81 @@ impl Object for AnywayEngine {
                 let change = Change::MoveSpeakers { id: id.clone() };
                 self.edit(cx, change, |e| may_move(e, &id))?;
                 Ok(0)
+            }
+            g::GET_DANTE_LINES => {
+                inputs::<()>(param_count, params)?;
+                output(out, &with(&*self.cell, |h| lines(&*h))?)
+            }
+            g::ADD_DANTE_LINE => {
+                let (receiver, channels) =
+                    inputs::<(DanteReceiverEntry, u16)>(param_count, params)?;
+                dante::check_receiver(&receiver)?;
+                dante::check_channels(channels)?;
+                let change = Change::AddDanteLine { receiver, channels };
+                let (applied, after) = self.edit_dante(cx, change, |_| Ok(()))?;
+                let line = match applied {
+                    Applied::DanteLine(uid) => after.lines.into_iter().find(|l| l.uid == uid),
+                    _ => None,
+                };
+                output(out, &line.ok_or(OcaStatus::DeviceError)?)
+            }
+            g::REMOVE_DANTE_LINE => {
+                let (uid,) = inputs::<([u8; 16],)>(param_count, params)?;
+                self.edit_dante(cx, Change::RemoveDanteLine { uid }, |d| {
+                    dante::line(d, &uid).map(drop)
+                })?;
+                Ok(0)
+            }
+            g::SET_DANTE_ROUTE => {
+                let (uid, channel, source) =
+                    inputs::<([u8; 16], u16, DanteSourceEntry)>(param_count, params)?;
+                let source = dante::check_source(source)?;
+                let change = Change::SetDanteRoute {
+                    uid,
+                    channel,
+                    source,
+                };
+                self.edit_dante(cx, change, |d| dante::check_channel(d, &uid, channel))?;
+                Ok(0)
+            }
+            g::ACCEPT_DANTE_RECEIVER => {
+                let (uid, device_id) = inputs::<([u8; 16], [u8; 16])>(param_count, params)?;
+                let change = Change::AcceptDanteReceiver { uid, device_id };
+                self.edit_dante(cx, change, |d| dante::check_accept(d, &uid, &device_id))?;
+                Ok(0)
+            }
+            g::SET_DANTE_DELAY => {
+                let (ms,) = inputs::<(u16,)>(param_count, params)?;
+                dante::check_delay(ms)?;
+                self.edit_dante(cx, Change::SetDanteDelay { ms }, |_| Ok(()))?;
+                Ok(0)
+            }
+            g::SET_DANTE_CHAIN => {
+                let (ids,) = inputs::<(Vec<[u8; 16]>,)>(param_count, params)?;
+                dante::check_chain(&ids)?;
+                self.edit_dante(cx, Change::SetDanteChain(ids), |_| Ok(()))?;
+                Ok(0)
+            }
+            g::GET_DANTE_DOCUMENT => {
+                inputs::<()>(param_count, params)?;
+                let document = with(&*self.cell, |h| {
+                    lines(&*h)?;
+                    facts(&*h, |e| e.dante_document())
+                })?;
+                let document = document.unwrap_or_default();
+                if document.len() > dante::DOCUMENT_MAX {
+                    return Err(OcaStatus::DeviceError);
+                }
+                output(out, &OcaLongBlob(document))
+            }
+            g::PUT_DANTE_DOCUMENT => {
+                let (document,) = inputs::<(OcaLongBlob,)>(param_count, params)?;
+                dante::check_document(&document.0)?;
+                let change = Change::PutDanteDocument(document.0);
+                match self.edit_dante(cx, change, |_| Ok(()))?.0 {
+                    Applied::DanteDocument(holds) => output(out, &holds),
+                    _ => Err(OcaStatus::DeviceError),
+                }
             }
             GET_LABEL => {
                 inputs::<()>(param_count, params)?;

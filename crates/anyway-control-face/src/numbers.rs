@@ -38,7 +38,7 @@ pub const DEVICE_CLASS_VERSION: u16 = 2;
 /// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10); 4
 /// adds the groups of outputs (methods 3.17 and 3.18, property 3.11).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 4;
+pub const ENGINE_CLASS_VERSION: u16 = 5;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -199,6 +199,16 @@ pub mod engine {
     /// Class version 4.
     pub const GET_OUTPUT_GROUPS: MethodId = m(17);
     pub const MOVE_SPEAKERS: MethodId = m(18);
+    /// Class version 5.
+    pub const GET_DANTE_LINES: MethodId = m(19);
+    pub const ADD_DANTE_LINE: MethodId = m(20);
+    pub const REMOVE_DANTE_LINE: MethodId = m(21);
+    pub const SET_DANTE_ROUTE: MethodId = m(22);
+    pub const ACCEPT_DANTE_RECEIVER: MethodId = m(23);
+    pub const SET_DANTE_DELAY: MethodId = m(24);
+    pub const SET_DANTE_CHAIN: MethodId = m(25);
+    pub const GET_DANTE_DOCUMENT: MethodId = m(26);
+    pub const PUT_DANTE_DOCUMENT: MethodId = m(27);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -214,6 +224,8 @@ pub mod engine {
     pub const PROP_HELD_STEP: PropertyId = p(10);
     /// Class version 4.
     pub const PROP_OUTPUT_GROUPS: PropertyId = p(11);
+    /// Class version 5.
+    pub const PROP_DANTE_LINES: PropertyId = p(12);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -460,6 +472,76 @@ pub mod latency_kind {
     pub const INPUT: u8 = 2;
 }
 
+/// A Dante line's state in GetDanteLines. No state says that the receiver
+/// plays: that is never known.
+pub mod dante_line {
+    /// This engine does not carry the lines and does not know.
+    pub const UNKNOWN: u8 = 0;
+    pub const SENDING: u8 = 1;
+    /// It waits for the PTP clock.
+    pub const NO_CLOCK: u8 = 2;
+    /// Another device sent to the line's address first: it waits.
+    pub const TAKEN: u8 = 3;
+    pub const FAILED: u8 = 4;
+    /// The computers ahead in the chain carry it.
+    pub const NOT_OUR_TURN: u8 = 5;
+}
+
+/// A Dante line's flags in GetDanteLines.
+pub mod dante_line_flags {
+    /// Another device sends to the line's address too.
+    pub const INTRUDER: u16 = 1;
+    /// Another system announces a line of this name.
+    pub const NAME_TAKEN: u16 = 2;
+}
+
+/// The state of a Dante line's channel in GetDanteLines.
+pub mod dante_source {
+    pub const UNKNOWN: u8 = 0;
+    /// No source chosen: silence.
+    pub const NONE: u8 = 1;
+    /// Its source arrives and is sent on.
+    pub const SENT: u8 = 2;
+    /// Silence: the source is missing, or is not known to be the one
+    /// chosen. The entry's Text says which.
+    pub const SILENT: u8 = 3;
+    /// Silence: the source follows another PTP leader.
+    pub const OTHER_CLOCK: u8 = 4;
+    /// Silence: the source is not timed by PTP.
+    pub const NO_CLOCK: u8 = 5;
+}
+
+/// What is seen of a Dante line's receiver on the network.
+pub mod dante_receiver {
+    pub const UNKNOWN: u8 = 0;
+    pub const HERE: u8 = 1;
+    /// The same device under another name.
+    pub const RENAMED: u8 = 2;
+    /// Another device under its name (Heard).
+    pub const OTHER_UNIT: u8 = 3;
+    /// A device of its name that announces no device ID.
+    pub const BY_NAME_ONLY: u8 = 4;
+    pub const GONE: u8 = 5;
+}
+
+/// A computer of the chain that carries the Dante lines.
+pub mod dante_carrier {
+    pub const UNKNOWN: u8 = 0;
+    pub const SENDS: u8 = 1;
+    pub const READY: u8 = 2;
+    pub const NOT_HERE: u8 = 3;
+}
+
+/// What PutDanteDocument answers: whose document holds now.
+pub mod dante_document {
+    /// The one given.
+    pub const GIVEN: u8 = 1;
+    /// The one that was here.
+    pub const KEPT: u8 = 2;
+    /// One made of both.
+    pub const JOINED: u8 = 3;
+}
+
 /// The groups of the register as (name, entries) tables, in the order of
 /// `numbers.json`.
 fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
@@ -679,6 +761,63 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("input", b(latency_kind::INPUT)),
             ],
         ),
+        (
+            "dante_line",
+            alloc::vec![
+                ("unknown", b(dante_line::UNKNOWN)),
+                ("sending", b(dante_line::SENDING)),
+                ("no_clock", b(dante_line::NO_CLOCK)),
+                ("taken", b(dante_line::TAKEN)),
+                ("failed", b(dante_line::FAILED)),
+                ("not_our_turn", b(dante_line::NOT_OUR_TURN)),
+            ],
+        ),
+        (
+            "dante_line_flags",
+            alloc::vec![
+                ("intruder", s(dante_line_flags::INTRUDER)),
+                ("name_taken", s(dante_line_flags::NAME_TAKEN)),
+            ],
+        ),
+        (
+            "dante_source",
+            alloc::vec![
+                ("unknown", b(dante_source::UNKNOWN)),
+                ("none", b(dante_source::NONE)),
+                ("sent", b(dante_source::SENT)),
+                ("silent", b(dante_source::SILENT)),
+                ("other_clock", b(dante_source::OTHER_CLOCK)),
+                ("no_clock", b(dante_source::NO_CLOCK)),
+            ],
+        ),
+        (
+            "dante_receiver",
+            alloc::vec![
+                ("unknown", b(dante_receiver::UNKNOWN)),
+                ("here", b(dante_receiver::HERE)),
+                ("renamed", b(dante_receiver::RENAMED)),
+                ("other_unit", b(dante_receiver::OTHER_UNIT)),
+                ("by_name_only", b(dante_receiver::BY_NAME_ONLY)),
+                ("gone", b(dante_receiver::GONE)),
+            ],
+        ),
+        (
+            "dante_carrier",
+            alloc::vec![
+                ("unknown", b(dante_carrier::UNKNOWN)),
+                ("sends", b(dante_carrier::SENDS)),
+                ("ready", b(dante_carrier::READY)),
+                ("not_here", b(dante_carrier::NOT_HERE)),
+            ],
+        ),
+        (
+            "dante_document",
+            alloc::vec![
+                ("given", b(dante_document::GIVEN)),
+                ("kept", b(dante_document::KEPT)),
+                ("joined", b(dante_document::JOINED)),
+            ],
+        ),
     ]
 }
 
@@ -735,6 +874,15 @@ const ENGINE_METHODS: &Members = &[
     ("AcceptHeldStep", (3, 16)),
     ("GetOutputGroups", (3, 17)),
     ("MoveSpeakers", (3, 18)),
+    ("GetDanteLines", (3, 19)),
+    ("AddDanteLine", (3, 20)),
+    ("RemoveDanteLine", (3, 21)),
+    ("SetDanteRoute", (3, 22)),
+    ("AcceptDanteReceiver", (3, 23)),
+    ("SetDanteDelay", (3, 24)),
+    ("SetDanteChain", (3, 25)),
+    ("GetDanteDocument", (3, 26)),
+    ("PutDanteDocument", (3, 27)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -749,6 +897,7 @@ const ENGINE_PROPERTIES: &Members = &[
     ("TrustedLeaders", (3, 9)),
     ("HeldStep", (3, 10)),
     ("OutputGroups", (3, 11)),
+    ("DanteLines", (3, 12)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];

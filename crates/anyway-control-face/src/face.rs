@@ -315,6 +315,9 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
             if any(&[Notice::Ports]) {
                 s.groups = Some(crate::engine::groups_of(e));
             }
+            if any(&[Notice::DanteLines]) {
+                s.dante = crate::dante::lines_of(e);
+            }
             s
         });
         #[cfg(not(feature = "engine"))]
