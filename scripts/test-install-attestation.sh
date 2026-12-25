@@ -200,17 +200,20 @@ PY
   else
     (cd "$_d" && shasum -a 256 anyway-control-* >SHA256SUMS)
   fi
-  mkdir -p "$work/prefix-half/bin"
-  for _p in anyway-control anyway-nmos-control anyway-nmos-registry; do echo old >"$work/prefix-half/bin/$_p"; done
-  clean; run half 9.9.8 --no-attestation
+  mkdir -p "$work/prefix-half way/bin"
+  for _p in anyway-control anyway-nmos-control anyway-nmos-registry; do echo old >"$work/prefix-half way/bin/$_p"; done
+  # The prefix has a space: a neighbour whose name is its first half stays as it was.
+  echo mine >"$work/prefix-half"
+  clean; run "half way" 9.9.8 --no-attestation
   [ "$status" != 0 ] || fail "half: install.sh went on with an unreadable program"
-  said half "Nothing was installed"
+  said "half way" "Nothing was installed"
   for _p in anyway-control anyway-nmos-control anyway-nmos-registry; do
-    [ "$(cat "$work/prefix-half/bin/$_p")" = old ] || fail "half: $_p was replaced"
+    [ "$(cat "$work/prefix-half way/bin/$_p")" = old ] || fail "half: $_p was replaced"
   done
-  for _l in "$work"/prefix-half/bin/.*.new.*; do
+  for _l in "$work/prefix-half way/bin"/.*.new.*; do
     [ ! -e "$_l" ] || fail "half: a temporary file was left: $_l"
   done
+  [ "$(cat "$work/prefix-half")" = mine ] || fail "half: a neighbour's file was deleted"
 fi
 
 echo "test-install-attestation: ok (12 cases)"

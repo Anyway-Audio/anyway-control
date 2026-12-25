@@ -385,22 +385,20 @@ mkdir -p "$bindir" 2>/dev/null || die "could not create $bindir; give a --prefix
 for p in $programs; do
   [ ! -d "$bindir/$p" ] || die "$bindir/$p is a folder; remove or move it. Nothing was installed."
 done
-staged=""
 cleanup() {
   rm -rf "$tmp"
-  for _s in $staged; do rm -f "$_s"; done
+  # Whole paths: the prefix may have a space in it.
+  for _s in $programs; do rm -f "$bindir/.$_s.new.$$"; done
 }
 trap cleanup EXIT
 for p in $programs; do
   new="$bindir/.$p.new.$$"
-  staged="$staged $new"
   cp "$src/$p" "$new" || die "could not write into $bindir. Nothing was installed."
   chmod 755 "$new" || die "could not make $new executable. Nothing was installed."
 done
 for p in $programs; do
   mv -f "$bindir/.$p.new.$$" "$bindir/$p" || die "could not replace $bindir/$p"
 done
-staged=""
 
 docs_ok=no
 if mkdir -p "$docdir" 2>/dev/null; then
