@@ -33,6 +33,10 @@ use anyway_control_nmos::{TaiTime, Uuid};
 use serde_json::{json, Value};
 use support::{engine, t};
 
+#[path = "support/seeds.rs"]
+mod random;
+use random::seeds;
+
 fn base() -> TaiTime {
     t(1_800_000_000, 0)
 }
@@ -4397,7 +4401,7 @@ fn active_is_what_the_device_shows_and_undo_touches_only_what_we_set() {
     let many = std::env::var("NMOS_SEEDS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok());
-    let seeds: Vec<u64> = one.map_or((1..=many.unwrap_or(300)).collect(), |s| vec![s]);
+    let seeds: Vec<u64> = one.map_or(seeds(1, many.unwrap_or(300)).collect(), |s| vec![s]);
     let say = one.is_some();
     for seed in seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -5342,7 +5346,7 @@ fn takes_end_whatever_devices_do_answer_be_busy_get_lost_or_change() {
     // 900 s of the device's time.
     let ms = Duration::from_millis;
     let when_at = |due| When::At { tai: tai(due), due };
-    for seed in 1..=300u64 {
+    for seed in seeds(1, 300) {
         let count = 1 + (seed as usize * 7) % 30;
         let same = seed % 2 == 0;
         let delay = [ms(5), ms(60), ms(300)][seed as usize % 3];

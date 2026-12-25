@@ -23,6 +23,10 @@ use anyway_control_nmos::TaiTime;
 use serde_json::{json, Value};
 use support::{engine, t};
 
+#[path = "support/seeds.rs"]
+mod random;
+use random::seeds;
+
 const HOST: &str = "192.0.2.5:8010";
 
 fn source(api: Api) -> Source {
@@ -459,7 +463,7 @@ fn a_subscribed_mirror_holds_what_the_registry_holds_and_follows_it() {
 /// the mirror equals a fresh read.
 #[test]
 fn after_any_sequence_of_grains_the_mirror_equals_a_fresh_read() {
-    for seed in 1..=20u64 {
+    for seed in seeds(1, 20) {
         let mut b = rig();
         b.register_all();
         b.settle();
@@ -2550,7 +2554,7 @@ fn what_is_shown_as_live_and_confirmed_was_the_registrys_truth_within_the_stated
     let id = |n: usize| -> Uuid { format!("5a5a5a5a-0000-4000-8000-{n:012x}").parse().unwrap() };
     // One seed again: NMOS_SEED=33, and what happened at each step.
     let only: Option<u64> = std::env::var("NMOS_SEED").ok().and_then(|s| s.parse().ok());
-    for seed in 1..=40u64 {
+    for seed in seeds(1, 40) {
         if only.is_some_and(|only| only != seed) {
             continue;
         }
