@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+mod output;
+
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -241,6 +243,7 @@ async fn run(args: Args) -> Result<(), String> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    output::end_when_output_cannot_be_written("anyway-nmos-registry");
     match run(Args::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
