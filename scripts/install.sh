@@ -116,6 +116,9 @@ valid_version() {
 # Single quotes around a value, for a line meant to be pasted into a shell.
 shell_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
+# Status 0 when gh's output says GitHub answered 401 (an expired or revoked token).
+is_http_401() { printf '%s\n' "$1" | grep -q 'HTTP 401'; }
+
 # The build attestation of a downloaded file (see "What is checked" at the
 # top): that this repository's release workflow built it, from this version's
 # tag, at the commit that tag names, which is on main, on a runner of
@@ -149,7 +152,7 @@ check_attestation() {
     fi
     # An expired or revoked token (GH_TOKEN or GITHUB_TOKEN in the environment) is answered
     # with 401 and gh's status 1, not 4: the same as not signed in.
-    if [ "$_status" != 0 ] && printf '%s\n' "$_ref" | grep -q 'HTTP 401'; then
+    if [ "$_status" != 0 ] && is_http_401 "$_ref"; then
       _status=4
     fi
     if [ "$_status" = 4 ]; then
@@ -163,11 +166,18 @@ check_attestation() {
         die "REFUSED: could not read $repo's tag $tag, which $_name should have been built from. $_refused"
       fi
       # base...head: "behind" or "identical" says main holds the commit; "ahead" or
-      # "diverged", that the tag is of a commit that is not on main.
-      _on=$(gh api "repos/$repo/compare/main...$_commit" --jq .status 2>&1) || {
+      # "diverged", that the tag is of a commit that is not on main. A 401 here (the token
+      # went bad since the tag was read) is not signed in, like the first one.
+      _on=$(gh api "repos/$repo/compare/main...$_commit" --jq .status 2>&1) || _status=$?
+      if [ "$_status" != 0 ] && is_http_401 "$_on"; then
+        _status=4
+        _why="gh is not signed in, or its token is no longer good (gh auth login, then run this again)"
+      elif [ "$_status" != 0 ]; then
         printf '%s\n' "$_on" | sed 's/^/  gh: /' >&2
         die "REFUSED: could not find whether $repo's tag $tag is on main. $_refused"
-      }
+      fi
+    fi
+    if [ "$_status" != 4 ]; then
       case "$_on" in
         identical|behind) ;;
         *) die "REFUSED: $repo's tag $tag ($_commit) is not on main ($_on): a release is built from main. Nothing was installed." ;;
@@ -176,13 +186,16 @@ check_attestation() {
         --signer-workflow "$repo/.github/workflows/release.yml" \
         --source-ref "refs/tags/$tag" --source-digest "$_commit" \
         --deny-self-hosted-runners 2>&1) || _status=$?
+      if [ "$_status" != 0 ] && [ "$_status" != 4 ] && is_http_401 "$_out"; then
+        _status=4
+      fi
       case "$_status" in
         0)
           say "  build attestation ok: signed for a run of $repo's release workflow, on a runner of"
           say "  GitHub's, at the tag $tag (commit $_commit, which is on main)."
           say "  That is where this file was built, as GitHub and Sigstore say; it is not a check of the source."
           return 0 ;;
-        4) _why="gh is not signed in (gh auth login, then run this again)" ;;
+        4) _why="gh is not signed in, or its token is no longer good (gh auth login, then run this again)" ;;
         *)
           printf '%s\n' "$_out" | sed 's/^/  gh: /' >&2
           die "REFUSED: $_name has no build attestation that passes: nothing shows that $repo's release workflow built it at $tag ($_commit). $_refused" ;;

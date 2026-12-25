@@ -58,12 +58,14 @@ case "$1 $2" in
     case "$2" in
       */git/ref/tags/*) echo "$GH_FAKE_REF" ;;
       */git/tags/*) echo "commit $GH_FAKE_SHA" ;;
-      */compare/main...*) echo "${GH_FAKE_ON:-behind}" ;;
+      */compare/main...*)
+        [ "${GH_FAKE_COMPARE_STATUS:-0}" = 0 ] || { echo "${GH_FAKE_COMPARE_MSG:-stand-in gh compare}" >&2; exit "$GH_FAKE_COMPARE_STATUS"; }
+        echo "${GH_FAKE_ON:-behind}" ;;
       *) echo "stand-in gh: unexpected api call $2" >&2; exit 1 ;;
     esac
     exit 0 ;;
 esac
-[ "${GH_FAKE_STATUS:-0}" = 0 ] || echo "Error: stand-in gh, status $GH_FAKE_STATUS" >&2
+[ "${GH_FAKE_STATUS:-0}" = 0 ] || echo "${GH_FAKE_VERIFY_MSG:-Error: stand-in gh, status $GH_FAKE_STATUS}" >&2
 exit "${GH_FAKE_STATUS:-0}"
 GH
 chmod 755 "$work/bin/gh"
@@ -86,7 +88,7 @@ run() {
 # Before each run that sets a variable for itself: none of an earlier run's is left. A shell
 # may keep what is written before a function's name after the function returns, and hand it
 # to what runs next (macOS's /bin/sh does), so `X=1 run a` then `run b` would give b X too.
-clean() { unset GH_FAKE_API_MSG GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
+clean() { unset GH_FAKE_COMPARE_STATUS GH_FAKE_COMPARE_MSG GH_FAKE_VERIFY_MSG GH_FAKE_API_MSG GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
 installed() { [ -x "$work/prefix-$1/bin/anyway-control" ] && [ -x "$work/prefix-$1/bin/anyway-nmos-registry" ]; }
 said() { grep -q -- "$2" "$work/out-$1" || { cat "$work/out-$1"; fail "$1: did not say '$2'"; }; }
 
@@ -141,6 +143,33 @@ said expired-required "could not be checked"
 clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Not Found (HTTP 404)" run notfound 9.9.9
 [ "$status" != 0 ] || fail "notfound: install.sh went on"
 said notfound "could not read"
+
+# 3c. The token goes bad later in the same script: the tag was read, then GitHub answers the
+#     compare, or the verify, with 401. The same as 3b, not a refusal of the release.
+for _step in compare verify; do
+  clean
+  if [ "$_step" = compare ]; then
+    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 401)" run "late-$_step" 9.9.9
+  else
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="HTTP 401: Bad credentials" run "late-$_step" 9.9.9
+  fi
+  [ "$status" = 0 ] || { cat "$work/out-late-$_step"; fail "late-$_step: install.sh failed"; }
+  installed "late-$_step" || fail "late-$_step: not installed"
+  said "late-$_step" "NOT checked: gh is not signed in"
+  clean
+  if [ "$_step" = compare ]; then
+    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 401)" run "late-$_step-req" 9.9.9 --require-attestation
+  else
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="HTTP 401: Bad credentials" run "late-$_step-req" 9.9.9 --require-attestation
+  fi
+  [ "$status" != 0 ] || fail "late-$_step-req: install.sh went on"
+  installed "late-$_step-req" && fail "late-$_step-req: installed all the same"
+  said "late-$_step-req" "could not be checked"
+done
+# A 404 at the compare is still a refusal.
+clean; GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Not Found (HTTP 404)" run late-404 9.9.9
+[ "$status" != 0 ] || fail "late-404: install.sh went on"
+said late-404 "could not find whether"
 
 # 4. A gh too old to check: said, installed; required: not.
 clean; GH_FAKE_OLD=1 GH_FAKE_STATUS=1 run old 9.9.9
