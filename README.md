@@ -52,9 +52,10 @@ picked by a plain requirement. These commands install `0.1.0-beta.12`:
 
 ## Download
 
-The command line programs are ready-made on each
-[release page](https://github.com/Anyway-Audio/anyway-control/releases) (the
-releases are pre-releases for now): `anyway-control` (an AES70 controller),
+From the first release made by `release.yml` on, the command line programs are
+ready-made on the
+[release page](https://github.com/Anyway-Audio/anyway-control/releases) (pre-releases
+for now; earlier releases have none): `anyway-control` (an AES70 controller),
 `anyway-nmos-control` (an NMOS controller) and `anyway-nmos-registry` (an
 NMOS registry), three in each archive.
 

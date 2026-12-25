@@ -231,6 +231,11 @@ Anyway Route's do. They are not published to crates.io (`publish = false`).
   job `release` runs only on a tag push and only when that job passed. It asks
   `needs.ready.result` alone: an `if` with `needs.*` also sees skipped jobs
   further up (Anyway Route's 0.1.0-beta.4 had every job green and no release).
+- **The tag**: the first job refuses a tag whose commit is not on `main`'s history.
+  A ruleset that lets only the owner make `v*` tags is not set for this repository
+  yet (the owner is asked); the job "Would this be released" also fails when the
+  tag `v<version>` exists already (in a run by hand) or its release already holds
+  files (on a tag).
 - **Before the tag**: run it by hand on `main` at the commit that is about to
   be tagged (with the `publish.yml` dry run of step 4): it must be green and
   say `would release: yes`.
