@@ -797,3 +797,98 @@ fn long_turns_all_the_time_keep_the_heard_and_close_the_silent() {
         }
     });
 }
+
+/// B-2026-12-23-i: with one thread, a controller G that kept its time could be
+/// closed after a very slow command of another connection (6 of 60 runs of 6
+/// such turns each, before the mend, on a machine with the load of 60 runs at
+/// once; none after). G beats every 0.9 s of the 1 s it promised from a
+/// thread of its own. The server's thread is held 300 ms by another task, and
+/// in that time the slow command (3.5 s) is sent: the turn that reads it holds
+/// the thread, and G's beats of those 3.5 s are in the system when G's
+/// connection is read after it, but the runtime has not looked at the sockets
+/// since: that read found nothing, and was taken for silence past G's
+/// deadline. Statistical: it fails in nearly every run with the fault in
+/// (0.9^60 not to), and never without.
+#[test]
+fn a_controller_that_kept_its_time_is_not_closed_after_a_very_slow_command() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let (lost, turns) = (AtomicU32::new(0), AtomicU32::new(0));
+    std::thread::scope(|s| {
+        for copy in 0..60u64 {
+            let (lost, turns) = (&lost, &turns);
+            s.spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async move {
+                    let mut d = device(Limits::default());
+                    d.wrap_authorizer(|inner| {
+                        Box::new(Slow {
+                            inner,
+                            method: m(3, 4),
+                            took: Duration::from_millis(3500),
+                        })
+                    });
+                    let (server, _handle) = Server::open_to_everyone(d)
+                        .tcp("127.0.0.1:0".parse().unwrap())
+                        .start()
+                        .await
+                        .unwrap();
+                    let addr = server.local_addr();
+                    tokio::spawn(server.run());
+                    let (ask, asked) = std::sync::mpsc::channel::<()>();
+                    let peers = std::thread::spawn(move || {
+                        use std::io::{Read, Write};
+                        let mut slow = std::net::TcpStream::connect(addr).unwrap();
+                        std::thread::sleep(Duration::from_millis(50));
+                        let g = std::net::TcpStream::connect(addr).unwrap();
+                        let drain = |mut s: std::net::TcpStream| {
+                            std::thread::spawn(move || {
+                                let mut b = [0; 512];
+                                while let Ok(1..) = s.read(&mut b) {}
+                            })
+                        };
+                        drain(slow.try_clone().unwrap());
+                        let gone = drain(g.try_clone().unwrap());
+                        std::thread::spawn(move || {
+                            while asked.recv().is_ok() {
+                                let _ = slow.write_all(&command_pdu(1..2, 1, m(3, 4), &()));
+                            }
+                        });
+                        let begun = std::time::Instant::now();
+                        let mut g = g;
+                        while begun.elapsed() < Duration::from_secs(12) {
+                            if g.write_all(&keep_alive(KeepAlive::Seconds(1))).is_err() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(900));
+                        }
+                        gone.is_finished()
+                    });
+                    for n in 0..6u64 {
+                        tokio::time::sleep(Duration::from_millis(
+                            400 + (copy * 131 + n * 77) % 900,
+                        ))
+                        .await;
+                        let _ = ask.send(());
+                        std::thread::sleep(Duration::from_millis(300));
+                        turns.fetch_add(1, Ordering::Relaxed);
+                    }
+                    while !peers.is_finished() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    if peers.join().unwrap() {
+                        lost.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+                rt.shutdown_timeout(Duration::from_millis(100));
+            });
+        }
+    });
+    let (lost, turns) = (lost.into_inner(), turns.into_inner());
+    assert_eq!(
+        lost, 0,
+        "G, which kept its time, was closed in {lost} of 60 runs ({turns} turns)"
+    );
+}

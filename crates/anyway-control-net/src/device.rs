@@ -864,6 +864,7 @@ impl Connection {
         device: &mut Device,
         buf: &mut [u8],
         now: u64,
+        looked: u64,
     ) -> bool {
         if !self.open {
             return false;
@@ -892,8 +893,9 @@ impl Connection {
             }
             Poll::Ready(Err(_)) => self.fail(device),
             Poll::Pending => {
-                // Nothing waiting, as of this read: what silence is judged by.
-                device.read_empty(self.session, now);
+                // Nothing waiting, as of what the runtime last looked at (see
+                // `State::looked`): what silence is judged by.
+                device.read_empty(self.session, looked);
                 false
             }
         }
@@ -1182,8 +1184,20 @@ impl Udp {
     }
 }
 
+/// How long after the runtime last looked at the sockets it is made to look
+/// again, after a turn, in ms.
+const LOOK_EVERY_MS: u64 = 100;
+
 /// Everything the server's task owns while it runs.
 struct State {
+    /// When the runtime last looked at the sockets, in ms of `start`, at
+    /// the latest: before a turn that ends in a yield, this time. A read
+    /// that finds nothing is `Poll::Pending` from what the runtime knew when
+    /// it last looked; while a turn held the thread (a very slow command), the
+    /// bytes that came in meanwhile were not known yet, so such a read found
+    /// nothing only as of then, and silence is judged by that time, not by
+    /// the clock of the read (B-2026-12-23-i).
+    looked: u64,
     device: Device,
     listeners: Vec<Listener>,
     udp: Option<Udp>,
@@ -1604,7 +1618,7 @@ impl State {
         // moved on while others were served.
         for c in &mut self.connections {
             let now = millis_since(self.start);
-            progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
+            progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now, self.looked);
             // At once: a controller removed by this one's command does
             // nothing more, whatever it has sent already.
             #[cfg(feature = "secure")]
@@ -1760,6 +1774,7 @@ impl Server {
         } = self;
         let start = Instant::now();
         let mut state = State {
+            looked: 0,
             device,
             listeners: listeners
                 .into_iter()
@@ -1799,6 +1814,13 @@ impl Server {
         };
         loop {
             poll_fn(|cx| state.poll_turn(cx)).await?;
+            // The runtime looks at the sockets when this task yields. After a
+            // turn that took long, once, so that the reads that follow see
+            // the bytes that came in while it went on.
+            if millis_since(state.start).saturating_sub(state.looked) > LOOK_EVERY_MS {
+                tokio::task::yield_now().await;
+                state.looked = millis_since(state.start);
+            }
             // A turn that did something returns at once; a stream that is
             // always ready (one that takes no part in tokio's work budget,
             // as a user's stream need not) would keep the task in the loop
