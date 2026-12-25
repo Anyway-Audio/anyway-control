@@ -117,6 +117,8 @@ authorize hook; a page greys it for an operator.
 | m 3.14 | SetTrustedLeaders(on, leaders) | Administer; class version 3. Follow only the grandmasters listed (the engine's own clock always counts as listed), each once, at most 64, never all ones or all zero; off carries no list. The engine applies it |
 | m 3.15 | GetHeldStep | Class version 3. AnywayHeldStep: Held, and By, the step of the grandmaster's time the step guard holds, new minus old, in ns |
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
+| m 3.17 | GetOutputGroups | Class version 4. At most 64 AnywayOutputGroup: First and Channels (a run of output ports), Kind (0 the card, 1 the output the computer uses, 2 another), Name, Now, State (0 ready, 1 open, 2 not here, 3 could not be opened), Next and NextID (kind 1: the output the computer uses now; empty when none) |
+| m 3.18 | MoveSpeakers(id) | Operate; class version 4. The group of kind 1 plays on what the computer uses now, only while it is silent (state 2 or 3) and only where `id` is its NextID |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -127,6 +129,7 @@ authorize hook; a page greys it for an operator.
 | p 3.8 | MetricsURL | Never raised |
 | p 3.9 | TrustedLeaders | Raised when it changes |
 | p 3.10 | HeldStep | Raised when it changes |
+| p 3.11 | OutputGroups | Raised whole when it changes |
 | e 3.1 | EventAdded | One event |
 
 A page carries at most 64 items. The face keeps the acknowledged alerts and

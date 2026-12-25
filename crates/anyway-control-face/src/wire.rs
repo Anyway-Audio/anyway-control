@@ -446,6 +446,30 @@ wire! {
     }
 }
 
+wire! {
+    /// The outputs one sound device of the engine's computer has, a run of
+    /// output ports, in GetOutputGroups.
+    OutputGroupEntry, OUTPUT_GROUP, "AnywayOutputGroup" {
+        /// The port number of its first output; the others follow it.
+        first: u16 = "First" => U16,
+        channels: u16 = "Channels" => U16,
+        /// 0 the engine's card, 1 the output the computer uses (Speakers),
+        /// 2 another output.
+        kind: u8 = "Kind" => U8,
+        name: String = "Name" => TEXT,
+        /// The device it is now, where that can change (kind 1); else empty.
+        now: String = "Now" => TEXT,
+        /// 0 ready, 1 open, 2 not here, 3 could not be opened. In 2 and 3
+        /// what is routed to it is silent, and is played nowhere else.
+        state: u8 = "State" => U8,
+        /// Kind 1: the output the computer uses now, where MoveSpeakers
+        /// takes it: its name, and the engine's ID of it. Both empty where
+        /// there is none.
+        next: String = "Next" => TEXT,
+        next_id: String = "NextID" => TEXT,
+    }
+}
+
 /// Writes one output; `DeviceError`, with `out` as it was, when it does
 /// not encode.
 pub(crate) fn output<T: Encode>(

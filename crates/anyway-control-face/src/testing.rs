@@ -1225,6 +1225,19 @@ impl VirtualHost {
                 (Applied::Done, 0, line)
             }
             #[cfg(feature = "engine")]
+            Change::MoveSpeakers { id } => {
+                let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
+                let speakers = e.output_groups.iter_mut().find(|g| g.kind == 1);
+                let speakers = speakers.ok_or(Refused::Unknown)?;
+                if speakers.next_id != id {
+                    return Err(Refused::OutOfRange);
+                }
+                speakers.now = speakers.next.clone();
+                speakers.state = 1;
+                self.notices.push(Notice::Ports);
+                (Applied::Done, 0, String::from("speakers moved"))
+            }
+            #[cfg(feature = "engine")]
             Change::AcceptStep { by_ns } => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 if e.step_held != Some(by_ns) {
@@ -1269,6 +1282,7 @@ impl VirtualHost {
             Notice::Alerts,
             Notice::Event,
             Notice::ClockGuards,
+            Notice::Ports,
         ]);
         Some(e)
     }
@@ -1296,6 +1310,9 @@ pub struct VirtualEngine {
     pub trusted_leaders: Option<Vec<String>>,
     /// The step the step guard holds, in nanoseconds.
     pub step_held: Option<i64>,
+    /// The groups of its outputs; [`Change::MoveSpeakers`] opens the one of
+    /// kind 1.
+    pub output_groups: Vec<crate::wire::OutputGroupEntry>,
 }
 
 #[cfg(feature = "engine")]
@@ -1399,6 +1416,10 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn step_held(&self) -> Option<i64> {
         self.step_held
+    }
+
+    fn output_groups(&self, out: &mut Vec<crate::wire::OutputGroupEntry>) {
+        out.extend_from_slice(&self.output_groups);
     }
 }
 
@@ -1587,6 +1608,7 @@ impl Host for VirtualHost {
                 | Change::DeletePort(_)
                 | Change::SetObjectLabel { .. }
                 | Change::SetTrustedLeaders(_)
+                | Change::MoveSpeakers { .. }
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();

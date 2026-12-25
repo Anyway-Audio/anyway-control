@@ -31,9 +31,10 @@ pub const CLASS_VERSION: u16 = 1;
 /// The class version of AnywayEngine: 2 adds the acknowledged alerts,
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
 /// properties 3.6 to 3.8); 3 adds the PTP guards, the trusted-leader list
-/// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10).
+/// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10); 4
+/// adds the groups of outputs (methods 3.17 and 3.18, property 3.11).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 3;
+pub const ENGINE_CLASS_VERSION: u16 = 4;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -187,6 +188,9 @@ pub mod engine {
     pub const SET_TRUSTED_LEADERS: MethodId = m(14);
     pub const GET_HELD_STEP: MethodId = m(15);
     pub const ACCEPT_HELD_STEP: MethodId = m(16);
+    /// Class version 4.
+    pub const GET_OUTPUT_GROUPS: MethodId = m(17);
+    pub const MOVE_SPEAKERS: MethodId = m(18);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -200,6 +204,8 @@ pub mod engine {
     /// Class version 3.
     pub const PROP_TRUSTED_LEADERS: PropertyId = p(9);
     pub const PROP_HELD_STEP: PropertyId = p(10);
+    /// Class version 4.
+    pub const PROP_OUTPUT_GROUPS: PropertyId = p(11);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -713,6 +719,8 @@ const ENGINE_METHODS: &Members = &[
     ("SetTrustedLeaders", (3, 14)),
     ("GetHeldStep", (3, 15)),
     ("AcceptHeldStep", (3, 16)),
+    ("GetOutputGroups", (3, 17)),
+    ("MoveSpeakers", (3, 18)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -726,6 +734,7 @@ const ENGINE_PROPERTIES: &Members = &[
     ("MetricsURL", (3, 8)),
     ("TrustedLeaders", (3, 9)),
     ("HeldStep", (3, 10)),
+    ("OutputGroups", (3, 11)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];

@@ -312,6 +312,9 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
                 s.trusted = Some(crate::engine::trusted_of(e));
                 s.held = Some(crate::engine::held_of(e));
             }
+            if any(&[Notice::Ports]) {
+                s.groups = Some(crate::engine::groups_of(e));
+            }
             s
         });
         #[cfg(not(feature = "engine"))]
