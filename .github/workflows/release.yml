@@ -72,7 +72,7 @@ env:
   # GitHub's, thrown away after the job. It builds nothing that is released and reads no
   # secret.
   MAC_BUILD_RUNNER: macos-26-intel
-  MAC_TEST_RUNNER: macos-latest
+  MAC_TEST_RUNNER: macos-26
   MAC_TEST_RUNNER_FOR_INTEL_BUILD: warp-macos-26-arm64-6x
   # The Alpine image of the static builds and their test, by digest (both architectures).
   ALPINE_IMAGE: alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
@@ -80,7 +80,7 @@ env:
 jobs:
   version:
     name: Version and tag
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read # the checkout
     outputs:
@@ -92,6 +92,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # The whole history, to ask whether the tag's commit is on main.
+          fetch-depth: 0
+      - name: On a tag, its commit is on main's history
+        if: ${{ github.event_name == 'push' }}
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::the tag's commit $SHA is not on main's history: a release is built from main"
+            exit 1
+          fi
+          echo "the tag's commit $SHA is on main"
       - name: Read the version; on a tag, check the tag against it
         id: v
         env:
@@ -163,7 +176,7 @@ jobs:
             archive: tar.gz
           # The C runtime is linked in, so no Visual C++ redistributable is needed.
           - target: x86_64-pc-windows-msvc
-            os: windows-latest
+            os: windows-2025
             archive: zip
     defaults:
       run:
@@ -352,7 +365,7 @@ jobs:
   checksums:
     name: SHA256SUMS
     needs: [version, build, build-musl]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: {}
     outputs:
       sha256sums: ${{ steps.sums.outputs.sha256 }}
@@ -504,19 +517,50 @@ jobs:
     name: Would this be released
     needs: [version, checksums, install-script, install-script-musl]
     if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # the tag and the release, read
     steps:
-      - env:
+      - name: Every job above is a success
+        env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
           jq -r 'to_entries[] | "\(.value.result)  \(.key)"' <<<"$NEEDS"
-          if jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null; then
-            echo "would release: yes"
-          else
+          if ! jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null; then
             echo "::error::would release: no (each job above has to be a success)"
             exit 1
           fi
+      # A rehearsal by hand: the tag v<version> must not exist yet (a tag cannot be moved once
+      # pushed, and a release made from another one is not this one). On a tag push the tag is
+      # this run's own; then its release must not hold files already (the release job adds
+      # files and never replaces one).
+      - name: The tag is free
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            if out=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets | length' 2>&1); then
+              [ "$out" = 0 ] || { echo "::error::would release: no (the release $TAG already has $out files)"; exit 1; }
+            elif grep -q 'HTTP 404' <<<"$out"; then
+              echo "release $TAG: none yet"
+            else
+              echo "::error::could not ask about the release $TAG: $out"; exit 1
+            fi
+          else
+            if out=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .ref 2>&1); then
+              echo "::error::would release: no (the tag $TAG exists already: bump the version)"; exit 1
+            elif grep -q 'HTTP 404' <<<"$out"; then
+              echo "the tag $TAG is free"
+            else
+              echo "::error::could not ask about the tag $TAG: $out"; exit 1
+            fi
+          fi
+          echo "would release: yes"
 
   release:
     name: GitHub release
@@ -525,7 +569,7 @@ jobs:
     # without it a job is skipped when one further up was. Only `needs.ready.result` is asked:
     # `needs.*` here would see the jobs further up too.
     if: ${{ !cancelled() && needs.ready.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # create the release and upload its files
       id-token: write # this run's identity, for the attestation's signing certificate (Sigstore)
