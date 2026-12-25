@@ -509,6 +509,10 @@ pub enum Applied {
     Endpoint(EndpointId),
     /// A send's new destination, `a.b.c.d:port`.
     Destination(String),
+    /// The Dante line added, by its UID.
+    DanteLine([u8; 16]),
+    /// Whose Dante document holds now (`numbers::dante_document`).
+    DanteDocument(u8),
 }
 
 /// Why a host refused an edit; it changed nothing.
@@ -603,4 +607,6 @@ pub enum Notice {
     /// The PTP guards: the trusted-leader list or the step held
     /// (AnywayEngine).
     ClockGuards,
+    /// The Dante lines, or the state of one (AnywayEngine).
+    DanteLines,
 }

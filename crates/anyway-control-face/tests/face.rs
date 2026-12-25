@@ -42,11 +42,14 @@ fn rig_with(h: VirtualHost) -> Rig {
 
 /// A new device and face on a host that already exists (a restart).
 fn rig_on(host: MutexCell<VirtualHost>) -> Rig {
+    rig_within(host, Limits::small())
+}
+
+fn rig_within(host: MutexCell<VirtualHost>, mut limits: Limits) -> Rig {
     let mut info = DeviceInfo::default();
     info.name = host.lock().settings().name.clone();
     // These tests open many sessions from one address; the seats are
     // the device core's to test.
-    let mut limits = Limits::small();
     limits.max_sessions_per_address = None;
     limits.admin_seats = 0;
     let mut dev = Device::new(info, limits);
@@ -2290,7 +2293,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_4_and_says_its_metrics_url() {
+fn the_engine_is_class_version_5_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2301,7 +2304,7 @@ fn the_engine_is_class_version_4_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 4);
+    assert_eq!(id.class_version, 5);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
@@ -3192,6 +3195,381 @@ fn the_groups_of_outputs_are_told_whole_when_they_change() {
     // At most 64, whatever the host says.
     r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(0); 70];
     assert_eq!(read(&mut viewer, &mut r).len(), 64);
+}
+
+const AMP: [u8; 16] = [
+    0x00, 0x1d, 0xc1, 0xff, 0xfe, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+fn amp() -> DanteReceiverEntry {
+    DanteReceiverEntry {
+        device_id: AMP,
+        name: "Stage left amp".into(),
+        model: "Example".into(),
+    }
+}
+
+fn dante_rig() -> Rig {
+    // As an engine runs: a whole document is more than a small device queues.
+    let r = rig_within(engine_rig().host, Limits::default());
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry {
+        delay_ms: 5,
+        max_lines: 2,
+        ..Default::default()
+    });
+    r
+}
+
+fn dante_lines(p: &mut Peer, r: &mut Rig) -> DanteLinesEntry {
+    let method = numbers::engine::GET_DANTE_LINES;
+    let (lines,) = p.call(&mut r.dev, objects::ENGINE, method, &()).unwrap();
+    lines
+}
+
+#[test]
+fn a_dante_line_is_added_routed_and_removed_and_each_change_is_told() {
+    use anyway_control_face::numbers::{dante_line, dante_source, engine as g};
+    let mut r = dante_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let raised = |p: &mut Peer, r: &mut Rig| {
+        r.announce();
+        let told = notified(p, r);
+        value::<DanteLinesEntry>(&told, objects::ENGINE, g::PROP_DANTE_LINES)
+    };
+    let mut op = r.peer(Role::Operator);
+    let (line,): (DanteLineEntry,) = op
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            g::ADD_DANTE_LINE,
+            &(amp(), 2u16),
+        )
+        .unwrap();
+    assert_eq!((line.number, line.name.as_str()), (1, "Anyway Out 1"));
+    assert_eq!(line.channels.len(), 2);
+    assert_eq!(line.receiver, amp());
+    assert_eq!(line.state, dante_line::SENDING, "silence is sent too");
+    let all = dante_lines(&mut viewer, &mut r);
+    assert_eq!(all.lines, std::slice::from_ref(&line));
+    assert_eq!(raised(&mut viewer, &mut r), Some(all), "whole, once");
+    assert_eq!(raised(&mut viewer, &mut r), None);
+
+    let source = DanteSourceEntry {
+        stream: "Stage box : 1".into(),
+        origin: "192.0.2.20".into(),
+        session: 77,
+        channel: 2,
+    };
+    let route = |p: &mut Peer, r: &mut Rig, channel: u16, s: &DanteSourceEntry| {
+        let given = (line.uid, channel, s.clone());
+        p.call::<_, ()>(&mut r.dev, objects::ENGINE, g::SET_DANTE_ROUTE, &given)
+    };
+    route(&mut op, &mut r, 2, &source).unwrap();
+    let now = raised(&mut viewer, &mut r).unwrap();
+    assert_eq!(now.lines[0].channels[0].state, dante_source::NONE);
+    assert_eq!(now.lines[0].channels[1].source, source);
+    assert_eq!(now.lines[0].channels[1].state, dante_source::SENT);
+    // Nothing but zeros is silence.
+    route(&mut op, &mut r, 2, &DanteSourceEntry::default()).unwrap();
+    let now = raised(&mut viewer, &mut r).unwrap();
+    assert_eq!(now.lines[0].channels[1].state, dante_source::NONE);
+
+    let one = (line.uid,);
+    op.call::<_, ()>(&mut r.dev, objects::ENGINE, g::REMOVE_DANTE_LINE, &one)
+        .unwrap();
+    assert!(raised(&mut viewer, &mut r).unwrap().lines.is_empty());
+}
+
+#[test]
+fn what_a_dante_line_cannot_be_is_refused_by_its_status_and_changes_nothing() {
+    use anyway_control_face::numbers::engine as g;
+    use OcaStatus::{BufferOverflow, ParameterError, ParameterOutOfRange as Range};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    fn call<P: anyway_control_device::ocp1::Params>(
+        p: &mut Peer,
+        r: &mut Rig,
+        method: anyway_control_device::model::MethodId,
+        given: &P,
+    ) -> OcaStatus {
+        match p.call::<_, ()>(&mut r.dev, objects::ENGINE, method, given) {
+            Ok(()) => OcaStatus::OK,
+            Err(e) => e,
+        }
+    }
+    let add = |p: &mut Peer, r: &mut Rig, receiver: DanteReceiverEntry, channels: u16| {
+        call(p, r, g::ADD_DANTE_LINE, &(receiver, channels))
+    };
+    for channels in [0, 9] {
+        assert_eq!(add(&mut op, &mut r, amp(), channels), Range);
+    }
+    let named = |name: &str| DanteReceiverEntry {
+        name: name.into(),
+        ..amp()
+    };
+    let nobody = DanteReceiverEntry {
+        device_id: [0; 16],
+        ..amp()
+    };
+    assert_eq!(add(&mut op, &mut r, nobody, 2), ParameterError);
+    assert_eq!(add(&mut op, &mut r, named(""), 2), ParameterError);
+    assert_eq!(add(&mut op, &mut r, named("a\nb"), 2), ParameterError);
+    assert_eq!(add(&mut op, &mut r, named(&"x".repeat(256)), 2), Range);
+    assert!(dante_lines(&mut op, &mut r).lines.is_empty());
+
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let (l,): (DanteLineEntry,) = op
+            .call(
+                &mut r.dev,
+                objects::ENGINE,
+                g::ADD_DANTE_LINE,
+                &(amp(), 2u16),
+            )
+            .unwrap();
+        made.push(l.uid);
+    }
+    assert_eq!(add(&mut op, &mut r, amp(), 2), BufferOverflow, "full");
+    let before = dante_lines(&mut op, &mut r);
+
+    let source = DanteSourceEntry {
+        stream: "Stage box : 1".into(),
+        origin: "192.0.2.20".into(),
+        session: 77,
+        channel: 1,
+    };
+    let route = |r: &mut Rig, p: &mut Peer, uid: [u8; 16], channel: u16, s: DanteSourceEntry| {
+        call(p, r, g::SET_DANTE_ROUTE, &(uid, channel, s))
+    };
+    let (uid, s) = (made[0], || source.clone());
+    assert_eq!(route(&mut r, &mut op, [9; 16], 1, s()), Range);
+    assert_eq!(route(&mut r, &mut op, uid, 0, s()), Range);
+    assert_eq!(route(&mut r, &mut op, uid, 3, s()), Range);
+    let from_0 = DanteSourceEntry { channel: 0, ..s() };
+    assert_eq!(route(&mut r, &mut op, uid, 1, from_0), Range);
+    for (stream, origin) in [("", "192.0.2.20"), ("a\u{7}", ""), ("Stage", "stage.local")] {
+        let odd = DanteSourceEntry {
+            stream: stream.into(),
+            origin: origin.into(),
+            ..s()
+        };
+        assert_eq!(route(&mut r, &mut op, uid, 1, odd), ParameterError);
+    }
+    assert_eq!(
+        call(&mut op, &mut r, g::REMOVE_DANTE_LINE, &([9u8; 16],)),
+        Range
+    );
+    for ms in [0u16, 4, 6, 11] {
+        assert_eq!(call(&mut op, &mut r, g::SET_DANTE_DELAY, &(ms,)), Range);
+    }
+    let chain =
+        |r: &mut Rig, p: &mut Peer, ids: Vec<[u8; 16]>| call(p, r, g::SET_DANTE_CHAIN, &(ids,));
+    assert_eq!(chain(&mut r, &mut op, vec![]), Range);
+    assert_eq!(chain(&mut r, &mut op, vec![[0; 16]]), ParameterError);
+    assert_eq!(chain(&mut r, &mut op, vec![AID, AID]), ParameterError);
+    // The host's own word: it knows no spares.
+    assert_eq!(chain(&mut r, &mut op, vec![AID, AMP]), Range);
+    assert_eq!(dante_lines(&mut op, &mut r), before, "nothing changed");
+
+    assert_eq!(
+        call(&mut op, &mut r, g::SET_DANTE_DELAY, &(10u16,)),
+        OcaStatus::OK
+    );
+    assert_eq!(chain(&mut r, &mut op, vec![AID]), OcaStatus::OK);
+    let after = dante_lines(&mut op, &mut r);
+    assert_eq!((after.delay_ms, after.chain[0].device_id), (10, AID));
+}
+
+#[test]
+fn another_dante_receiver_is_accepted_only_as_it_was_read() {
+    use anyway_control_face::numbers::{dante_receiver, engine as g};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    let (line,): (DanteLineEntry,) = op
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            g::ADD_DANTE_LINE,
+            &(amp(), 2u16),
+        )
+        .unwrap();
+    let accept = |p: &mut Peer, r: &mut Rig, id: [u8; 16]| {
+        let given = (line.uid, id);
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::ENGINE,
+            g::ACCEPT_DANTE_RECEIVER,
+            &given,
+        )
+    };
+    let spare = [7; 16];
+    let nobody = Err(OcaStatus::InvalidRequest);
+    assert_eq!(
+        accept(&mut op, &mut r, spare),
+        nobody,
+        "the receiver is here"
+    );
+    let set = |r: &mut Rig, state: u8| {
+        let mut host = r.host.lock();
+        let lines = host.engine_mut().unwrap().dante.as_mut().unwrap();
+        lines.lines[0].receiver_state = state;
+        lines.lines[0].heard = spare;
+    };
+    set(&mut r, dante_receiver::GONE);
+    let shown = dante_lines(&mut op, &mut r);
+    assert_eq!(shown.lines[0].heard, [0; 16], "said of another unit alone");
+    set(&mut r, dante_receiver::OTHER_UNIT);
+    let refused = Err(OcaStatus::ParameterOutOfRange);
+    for other in [[0; 16], [8; 16], AMP] {
+        assert_eq!(accept(&mut op, &mut r, other), refused);
+    }
+    accept(&mut op, &mut r, spare).unwrap();
+    let now = dante_lines(&mut op, &mut r);
+    assert_eq!(now.lines[0].receiver.device_id, spare);
+    assert_eq!(accept(&mut op, &mut r, spare), nobody, "a second press");
+}
+
+#[test]
+fn the_dante_document_is_carried_as_it_is_and_the_answer_says_whose_holds() {
+    use anyway_control_device::model::OcaLongBlob;
+    use anyway_control_face::numbers::{dante_document as held, engine as g};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    let read = |p: &mut Peer, r: &mut Rig| {
+        let method = g::GET_DANTE_DOCUMENT;
+        let (d,): (OcaLongBlob,) = p.call(&mut r.dev, objects::ENGINE, method, &()).unwrap();
+        d.0
+    };
+    let put = |p: &mut Peer, r: &mut Rig, d: &[u8]| -> Result<u8, OcaStatus> {
+        let given = (OcaLongBlob(d.to_vec()),);
+        let method = g::PUT_DANTE_DOCUMENT;
+        let answer: Result<(u8,), _> = p.call(&mut r.dev, objects::ENGINE, method, &given);
+        answer.map(|a| a.0)
+    };
+    assert!(read(&mut op, &mut r).is_empty(), "none yet");
+    let long = vec![0xfe; anyway_control_face::dante::DOCUMENT_MAX];
+    assert_eq!(put(&mut op, &mut r, &long), Ok(held::GIVEN));
+    assert_eq!(read(&mut op, &mut r), long);
+    assert_eq!(put(&mut op, &mut r, b"short"), Ok(held::KEPT));
+    let refused = Err(OcaStatus::ParameterOutOfRange);
+    assert_eq!(put(&mut op, &mut r, b""), refused);
+    let longer = vec![1; long.len() + 1];
+    assert_eq!(put(&mut op, &mut r, &longer), refused);
+    assert_eq!(read(&mut op, &mut r), long);
+}
+
+#[test]
+fn sixteen_dante_lines_with_the_longest_names_fit_one_answer() {
+    let mut r = dante_rig();
+    let long = "é".repeat(30_000);
+    let channel = DanteChannelEntry {
+        source: DanteSourceEntry {
+            stream: long.clone(),
+            origin: long.clone(),
+            session: u64::MAX,
+            channel: u16::MAX,
+        },
+        state: 3,
+        text: long.clone(),
+    };
+    let line = DanteLineEntry {
+        name: long.clone(),
+        group: long.clone(),
+        channels: vec![channel; 20],
+        receiver: DanteReceiverEntry {
+            device_id: AMP,
+            name: long.clone(),
+            model: long.clone(),
+        },
+        text: long.clone(),
+        ..Default::default()
+    };
+    let carrier = DanteCarrierEntry {
+        name: long.clone(),
+        ..Default::default()
+    };
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry {
+        lines: vec![line; 70],
+        chain: vec![carrier; 20],
+        text: long,
+        ..Default::default()
+    });
+    let mut viewer = r.peer(Role::Viewer);
+    let shown = dante_lines(&mut viewer, &mut r);
+    assert_eq!((shown.lines.len(), shown.chain.len()), (64, 16));
+    let l = &shown.lines[63];
+    assert_eq!((l.channels.len(), l.name.len()), (8, 254));
+    assert_eq!(l.channels[7].source.stream.len(), 254);
+}
+
+#[test]
+fn the_dante_lines_need_an_operator_and_an_engine_that_does_them() {
+    use anyway_control_device::model::OcaLongBlob;
+    use anyway_control_face::engine::method_need;
+    use anyway_control_face::numbers::engine as g;
+    let calls = |p: &mut Peer, r: &mut Rig| -> Vec<Result<(), OcaStatus>> {
+        let (dev, o) = (&mut r.dev, objects::ENGINE);
+        let source = DanteSourceEntry::default();
+        vec![
+            p.call(dev, o, g::ADD_DANTE_LINE, &(amp(), 2u16)),
+            p.call(dev, o, g::REMOVE_DANTE_LINE, &([1u8; 16],)),
+            p.call(dev, o, g::SET_DANTE_ROUTE, &([1u8; 16], 1u16, source)),
+            p.call(dev, o, g::ACCEPT_DANTE_RECEIVER, &([1u8; 16], [2u8; 16])),
+            p.call(dev, o, g::SET_DANTE_DELAY, &(5u16,)),
+            p.call(dev, o, g::SET_DANTE_CHAIN, &(vec![AID],)),
+            p.call(dev, o, g::PUT_DANTE_DOCUMENT, &(OcaLongBlob(vec![1]),)),
+        ]
+    };
+    let mut r = dante_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    for answer in calls(&mut viewer, &mut r) {
+        assert_eq!(answer, Err(OcaStatus::PermissionDenied));
+    }
+    assert_eq!(method_need(g::GET_DANTE_LINES), Need::Read);
+    assert_eq!(method_need(g::GET_DANTE_DOCUMENT), Need::Read);
+    for (change, method) in [
+        (
+            Change::AddDanteLine {
+                receiver: amp(),
+                channels: 2,
+            },
+            g::ADD_DANTE_LINE,
+        ),
+        (Change::RemoveDanteLine { uid: AID }, g::REMOVE_DANTE_LINE),
+        (
+            Change::SetDanteRoute {
+                uid: AID,
+                channel: 1,
+                source: None,
+            },
+            g::SET_DANTE_ROUTE,
+        ),
+        (
+            Change::AcceptDanteReceiver {
+                uid: AID,
+                device_id: AMP,
+            },
+            g::ACCEPT_DANTE_RECEIVER,
+        ),
+        (Change::SetDanteDelay { ms: 5 }, g::SET_DANTE_DELAY),
+        (Change::SetDanteChain(vec![AID]), g::SET_DANTE_CHAIN),
+        (Change::PutDanteDocument(vec![1]), g::PUT_DANTE_DOCUMENT),
+    ] {
+        assert_eq!(change.need(), Need::Operate);
+        assert_eq!(method_need(method), Need::Operate);
+    }
+
+    // An engine that does not do them.
+    let mut r = engine_rig();
+    let mut admin = r.peer(Role::Admin);
+    for answer in calls(&mut admin, &mut r) {
+        assert_eq!(answer, Err(OcaStatus::NotImplemented));
+    }
+    for method in [g::GET_DANTE_LINES, g::GET_DANTE_DOCUMENT] {
+        let answer: Result<(), _> = admin.call(&mut r.dev, objects::ENGINE, method, &());
+        assert_eq!(answer, Err(OcaStatus::NotImplemented));
+    }
 }
 
 #[test]

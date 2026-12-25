@@ -23,8 +23,8 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 4 for AnywayEngine
-(versions 2, 3 and 4 add members; earlier versions' are unchanged).
+in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 5 for AnywayEngine
+(versions 2 to 5 add members; earlier versions' are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -121,6 +121,15 @@ authorize hook; a page greys it for an operator.
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
 | m 3.17 | GetOutputGroups | Class version 4. At most 64 AnywayOutputGroup: First and Channels (a run of output ports), Kind (0 the card, 1 the output the computer uses, 2 another), Name, Now, State (0 ready, 1 open, 2 not here, 3 could not be opened), Next and NextID (kind 1: the output the computer uses now; empty when none) |
 | m 3.18 | MoveSpeakers(id) | Operate; class version 4. The group of kind 1 plays on what the computer uses now, only while it is silent (state 2 or 3) and only where `id` is its NextID |
+| m 3.19 | GetDanteLines | Class version 5. AnywayDanteLines: System, Delay (ms), Chain (the computers that may carry the lines, first to last), MaxLines, Lines and Text. An AnywayDanteLine: UID, Number, Name, Group, Port, Channels (each its Source, State and Text), Receiver, Paired, ReceiverState, Heard, Changes, State, Flags and Text. NotImplemented on an engine that does not do Dante lines |
+| m 3.20 | AddDanteLine(receiver, channels) | Operate; class version 5. 1 to 8 channels; answers the line made |
+| m 3.21 | RemoveDanteLine(UID) | Operate; class version 5 |
+| m 3.22 | SetDanteRoute(UID, channel, source) | Operate; class version 5. The channel of the line from 1; a source that is all empty is silence. The source it has, given again, accepts the device found for it now |
+| m 3.23 | AcceptDanteReceiver(UID, device ID) | Operate; class version 5. Only the device that answers to the receiver's name now, as Heard reads |
+| m 3.24 | SetDanteDelay(ms) | Operate; class version 5. 5 or 10 |
+| m 3.25 | SetDanteChain(device IDs) | Operate; class version 5. An engine that knows no spares refuses more than one |
+| m 3.26 | GetDanteDocument | Class version 5. The lines as the engines keep them, an OcaLongBlob of at most 512 KiB; empty where there is none yet |
+| m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`) |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -132,6 +141,7 @@ authorize hook; a page greys it for an operator.
 | p 3.9 | TrustedLeaders | Raised when it changes |
 | p 3.10 | HeldStep | Raised when it changes |
 | p 3.11 | OutputGroups | Raised whole when it changes |
+| p 3.12 | DanteLines | Raised whole when it changes |
 | e 3.1 | EventAdded | One event |
 
 A page carries at most 64 items. The face keeps the acknowledged alerts and
@@ -277,6 +287,32 @@ GetMyAccess's role (`access_role`): 1 viewer, 2 operator, 3 admin.
 Known bits: 1 leader identity, 2 leader quality, 4 own identity, 8 own
 dataset, 16 offset, 32 jitter, 64 steadiness, 128 timestamping. Role: 0 no
 clock, 1 leading, 2 following, 3 alone.
+
+## Dante lines (AnywayEngine)
+
+A line's state (`dante_line`): 0 unknown (this engine does not carry the
+lines), 1 sending, 2 no PTP clock, 3 taken: another device sent to its
+address first, and it waits, 4 failed, 5 not our turn: a computer ahead in
+the chain carries it. None says that the receiver plays: that is never
+known.
+
+Its flags (`dante_line_flags`): 1 intruder: another device sends to its
+address too, 2 name taken: another system announces a line of this name.
+
+A channel (`dante_source`): 0 unknown, 1 none chosen, 2 sent: its source
+arrives and is sent on, 3 silent: the source is missing, or not known to be
+the one chosen, 4 other clock: the source follows another PTP leader, 5 no
+clock: the source is not timed by PTP. In all but 2 the channel is silent.
+
+The receiver (`dante_receiver`): 0 unknown, 1 here, 2 renamed, 3 other unit:
+another device answers to its name (Heard), 4 by name only: no device ID is
+heard, 5 gone.
+
+A computer of the chain (`dante_carrier`): 0 unknown, 1 sends, 2 ready, 3 not
+here.
+
+PutDanteDocument's answer (`dante_document`): 1 the document given holds, 2
+the one that was here, 3 one made of both.
 
 ## Latencies (`latency_kind`)
 

@@ -143,6 +143,12 @@ fn numbers_md_names_every_group_of_the_register() {
         "clock_known",
         "clock_role",
         "latency_kind",
+        "dante_line",
+        "dante_line_flags",
+        "dante_source",
+        "dante_receiver",
+        "dante_carrier",
+        "dante_document",
     ] {
         assert!(md.contains(&format!("`{key}`")), "NUMBERS.md lacks `{key}`");
     }

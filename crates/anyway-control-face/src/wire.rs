@@ -470,6 +470,104 @@ wire! {
     }
 }
 
+wire! {
+    /// The source of a Dante line's channel: a stream by its name and by
+    /// whose it is, and the channel of it. A `channel` of 0 with nothing
+    /// else is no source.
+    DanteSourceEntry, DANTE_SOURCE, "AnywayDanteSource" {
+        stream: String = "Stream" => TEXT,
+        /// The address in the stream's `o=` line, `a.b.c.d`; empty when it
+        /// is not known.
+        origin: String = "Origin" => TEXT,
+        session: u64 = "Session" => U64,
+        /// From 1.
+        channel: u16 = "Channel" => U16,
+    }
+}
+
+wire! {
+    /// One channel of a Dante line, in its order: its source, and whether
+    /// that is sent on.
+    DanteChannelEntry, DANTE_CHANNEL, "AnywayDanteChannel" {
+        source: DanteSourceEntry = "Source" => TypeDesc::Struct(&DANTE_SOURCE),
+        /// `numbers::dante_source`.
+        state: u8 = "State" => U8,
+        /// Why it is silent, in the engine's words; empty when it is not.
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// The Dante receiver a line is for, as a person chose it: its device
+    /// ID (the 8 bytes Dante announces, then 8 zero bytes), its name and
+    /// model then.
+    DanteReceiverEntry, DANTE_RECEIVER, "AnywayDanteReceiver" {
+        device_id: [u8; 16] = "DeviceID" => AID,
+        name: String = "Name" => TEXT,
+        model: String = "Model" => TEXT,
+    }
+}
+
+wire! {
+    /// One Dante line: a stream of a fixed address and session that one
+    /// Dante receiver is subscribed to once.
+    DanteLineEntry, DANTE_LINE, "AnywayDanteLine" {
+        uid: [u8; 16] = "UID" => AID,
+        /// The number in its name.
+        number: u16 = "Number" => U16,
+        /// As announced.
+        name: String = "Name" => TEXT,
+        group: String = "Group" => TEXT,
+        port: u16 = "Port" => U16,
+        /// 1 to 8 of them.
+        channels: Vec<DanteChannelEntry> = "Channels" => TypeDesc::List(&TypeDesc::Struct(&DANTE_CHANNEL)),
+        receiver: DanteReceiverEntry = "Receiver" => TypeDesc::Struct(&DANTE_RECEIVER),
+        paired: WireTime = "Paired" => TypeDesc::Struct(&TIME),
+        /// `numbers::dante_receiver`: what is seen of the receiver on the
+        /// network. Whether it plays the line is never known.
+        receiver_state: u8 = "ReceiverState" => U8,
+        /// The device that answers to the receiver's name now, where it is
+        /// another (state 3): what AcceptDanteReceiver takes. Else zeros.
+        heard: [u8; 16] = "Heard" => AID,
+        /// How often persons changed this line, on all computers.
+        changes: u64 = "Changes" => U64,
+        /// `numbers::dante_line`.
+        state: u8 = "State" => U8,
+        /// `numbers::dante_line_flags`.
+        flags: u16 = "Flags" => BITS,
+        /// What there is to say of the state, in the engine's words.
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// A computer that may carry the Dante lines.
+    DanteCarrierEntry, DANTE_CARRIER, "AnywayDanteCarrier" {
+        device_id: [u8; 16] = "DeviceID" => AID,
+        name: String = "Name" => TEXT,
+        /// `numbers::dante_carrier`.
+        state: u8 = "State" => U8,
+    }
+}
+
+wire! {
+    /// GetDanteLines' answer: the system's Dante lines as this engine has
+    /// them.
+    DanteLinesEntry, DANTE_LINES, "AnywayDanteLines" {
+        /// Made at random with the system's first line; zeros before.
+        system: [u8; 16] = "System" => AID,
+        /// The delay of every line, in milliseconds.
+        delay_ms: u16 = "Delay" => U16,
+        /// The computers that may carry the lines, first to last.
+        chain: Vec<DanteCarrierEntry> = "Chain" => TypeDesc::List(&TypeDesc::Struct(&DANTE_CARRIER)),
+        /// The most lines this engine can carry.
+        max_lines: u16 = "MaxLines" => U16,
+        lines: Vec<DanteLineEntry> = "Lines" => TypeDesc::List(&TypeDesc::Struct(&DANTE_LINE)),
+        /// Why this engine carries none of them, in its words; else empty.
+        text: String = "Text" => TEXT,
+    }
+}
+
 /// Writes one output; `DeviceError`, with `out` as it was, when it does
 /// not encode.
 pub(crate) fn output<T: Encode>(
