@@ -89,6 +89,15 @@ pub struct MirrorLimits {
     /// whichever is longer. What cannot change (a role, a serial number) is
     /// not read again. Only a value that differs is announced.
     pub recheck_ms: u64,
+    /// While the device is quiet, in ms (default 30,000; 0: as `recheck_ms`
+    /// says): its notifications are off (another controller called
+    /// DisableNotifications), or it ended a subscription of an object that is
+    /// not made again yet. Each value that is `Stale` for that is read again
+    /// within this time, one at a time and at least 1 s apart (so with more
+    /// than 30 of them, a pass takes longer), those values only; the other
+    /// values stay as `recheck_ms` has it. A value read this way is `Stale`
+    /// still, and announced when it differs.
+    pub quiet_recheck_ms: u64,
 }
 
 impl Default for MirrorLimits {
@@ -101,6 +110,7 @@ impl Default for MirrorLimits {
             max_changes: 4096,
             read_labels: true,
             recheck_ms: 600_000,
+            quiet_recheck_ms: 30_000,
         }
     }
 }

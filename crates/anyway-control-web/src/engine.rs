@@ -218,7 +218,7 @@ fn write_object(out: &mut String, e: &ObjectEntry, path: Option<&str>) {
 /// The JSON of `options` (all members optional): `keepAliveMs`,
 /// `commandTimeoutMs`, `firstRetryMs`, `maxRetryMs`, `connectTimeoutMs`,
 /// `reconnect`, `seed`, `maxObjects`, `maxTotalBytes`, `readLabels`,
-/// `recheckMs`, `maxEvents`, `maxChanges` (the mirror's change feed). `seed` replaces the `seed` given (the wasm exports give
+/// `recheckMs`, `quietRecheckMs`, `maxEvents`, `maxChanges` (the mirror's change feed). `seed` replaces the `seed` given (the wasm exports give
 /// a random one).
 pub fn options_from_json(text: &str, seed: u64) -> Result<Options, String> {
     let mut options = Options::new(seed);
@@ -263,6 +263,7 @@ pub fn options_from_json(text: &str, seed: u64) -> Result<Options, String> {
             "maxChanges" => options.mirror.max_changes = size()?,
             "readLabels" => options.mirror.read_labels = flag()?,
             "recheckMs" => options.mirror.recheck_ms = num()?,
+            "quietRecheckMs" => options.mirror.quiet_recheck_ms = num()?,
             "maxEvents" => options.max_events = size()?,
             other => return Err(format!("options: unknown member \"{other}\"")),
         }

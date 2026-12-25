@@ -235,6 +235,7 @@ fn watched(n: u32, limits: MirrorLimits) -> Scripted {
 fn no_recheck() -> MirrorLimits {
     let mut limits = MirrorLimits::default();
     limits.recheck_ms = 0;
+    limits.quiet_recheck_ms = 0;
     limits
 }
 
@@ -408,6 +409,62 @@ fn a_silent_change_is_found_by_the_slow_re_read() {
     assert_eq!(gain(&s, 4096), ValueState::Current(db(-20.0)));
     let id = GAIN;
     assert_eq!(s.changes(), [Change::Property { ono: 4096, id }]);
+}
+
+/// B-2026-12-22-d: while the device is quiet (its notifications are off, or it
+/// ended a subscription) what is `Stale` is read again within
+/// `quiet_recheck_ms`, not only at the pace of the slow re-read of everything
+/// (10 minutes, and 5 s a value); the values that are `Current` are not.
+#[test]
+fn what_is_stale_because_the_device_is_quiet_is_read_again_soon() {
+    // Notifications off.
+    let mut s = watched(2, MirrorLimits::default());
+    notify_at(&mut s, 1_000, &off());
+    assert_eq!(gain(&s, 4096), ValueState::Stale(db(0.0)));
+    let mut reads = 0;
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 40_000) {
+        reads += serve_at(&mut s, at, gains(2, -5.0)).len();
+    }
+    assert_eq!(
+        gain(&s, 4096),
+        ValueState::Stale(db(-5.0)),
+        "read again, still stale"
+    );
+    assert_eq!(gain(&s, 4097), ValueState::Stale(db(-5.0)));
+    assert!(reads >= 2, "{reads}");
+    // The other controller turns them on again: nothing is stale, so
+    // nothing is read at that pace any more.
+    notify_at(&mut s, 41_000, &back(Vec::new()));
+    assert_eq!(gain(&s, 4096), ValueState::Current(db(-5.0)));
+    let again: usize = (0..3)
+        .map(|n| serve_at(&mut s, 41_000 + n * 30_000, gains(2, -5.0)).len())
+        .sum();
+    assert!(again <= 1, "{again}");
+    // One object whose subscription the device ended and does not let be made
+    // again: only its values are read again.
+    let mut s = watched(2, MirrorLimits::default());
+    notify_at(&mut s, 1_000, &exception(4096, false));
+    let mut asked = Vec::new();
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 40_000) {
+        asked.extend(
+            serve_at(&mut s, at, gains(2, -7.0))
+                .into_iter()
+                .map(|c| c.target),
+        );
+    }
+    assert_eq!(gain(&s, 4096), ValueState::Stale(db(-7.0)));
+    assert_eq!(gain(&s, 4097), ValueState::Current(db(0.0)), "not read");
+    assert!(asked.iter().all(|&o| o == 4096), "{asked:?}");
+    // Off by the setting: as before.
+    let mut limits = MirrorLimits::default();
+    limits.quiet_recheck_ms = 0;
+    let mut s = watched(2, limits);
+    notify_at(&mut s, 1_000, &off());
+    let mut reads = 0;
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 40_000) {
+        reads += serve_at(&mut s, at, gains(2, -5.0)).len();
+    }
+    assert_eq!(reads, 0);
 }
 
 /// The slow re-reads cost a small device little however many controllers

@@ -47,6 +47,12 @@ const MAX_RETRY_MS: u64 = 60_000;
 /// second in all, which a small one can bear for ever.
 const MIN_CHECK_SPACING_MS: u64 = 5_000;
 
+/// The same while the device is quiet and its stale values are read again
+/// ([`MirrorLimits::quiet_recheck_ms`](super::MirrorLimits::quiet_recheck_ms)):
+/// sixteen controllers send a device 16 commands a second in all, for as long
+/// as the silence lasts.
+const MIN_QUIET_CHECK_SPACING_MS: u64 = 1_000;
+
 /// Properties without a setter that stay as they are while a device runs
 /// (what it is, what it can do), by their names in the model: not read
 /// again. One missing here costs a read a pass, no more.
@@ -146,6 +152,10 @@ pub(super) struct Quiet {
     recount: bool,
     /// The property last re-read; `None` at the start of a pass.
     cursor: Option<(u32, PropertyId)>,
+    /// The slow re-read was last planned for the values that are `Stale`
+    /// because the device is quiet ([`MirrorLimits::quiet_recheck_ms`](super::MirrorLimits::quiet_recheck_ms)),
+    /// not for all.
+    on_stale: bool,
     /// A slow re-read is on the connection.
     checking: bool,
     /// The watched objects a read of which the device refused as Locked:
@@ -465,6 +475,23 @@ impl Mirror {
         }
     }
 
+    /// While the device is quiet (its notifications are off, or it ended a
+    /// subscription of an object that is not made again yet): how many values
+    /// are `Stale` and may be read again; else `None`. Also `None` when none
+    /// is.
+    fn quiet_stale(&self) -> Option<usize> {
+        if self.quiet.off_since.is_none() && self.quiet.lapsed.is_empty() {
+            return None;
+        }
+        let n = self
+            .objects
+            .values()
+            .flat_map(|e| &e.properties)
+            .filter(|p| worth_checking(p) && matches!(p.state, ValueState::Stale(_)))
+            .count();
+        (n > 0).then_some(n)
+    }
+
     /// The slow re-read has ended.
     pub(super) fn check_done(&mut self) {
         self.quiet.checking = false;
@@ -475,9 +502,24 @@ impl Mirror {
     /// `MirrorLimits::recheck_ms` and never two within
     /// `MIN_CHECK_SPACING_MS`.
     pub(super) fn run_checks(&mut self, conn: &mut Connection, now: u64) {
-        let every = self.limits.recheck_ms;
+        // While the device is quiet (notifications off, or a subscription of
+        // an object ended) what is `Stale` is read again within
+        // `quiet_recheck_ms`, those values only; all else as `recheck_ms`.
+        let stale = self
+            .quiet_stale()
+            .filter(|_| self.limits.quiet_recheck_ms != 0);
+        let every = match stale {
+            Some(_) => self.limits.quiet_recheck_ms,
+            None => self.limits.recheck_ms,
+        };
         if self.state != MirrorState::Live || every == 0 || self.quiet.checking {
             return;
+        }
+        if self.quiet.on_stale != stale.is_some() {
+            self.quiet.on_stale = stale.is_some();
+            self.quiet.recount = true;
+            self.quiet.check_at = None;
+            self.quiet.cursor = None;
         }
         let clock = self.quiet.clock;
         let due = self.quiet.check_at.is_some_and(|at| clock >= at);
@@ -486,16 +528,24 @@ impl Mirror {
         }
         if self.quiet.recount || (due && self.quiet.cursor.is_none()) {
             self.quiet.recount = false;
-            let n: usize = self
-                .objects
-                .values()
-                .map(|e| e.properties.iter().filter(|p| worth_checking(p)).count())
-                .sum();
+            let n = match stale {
+                Some(n) => n,
+                None => self
+                    .objects
+                    .values()
+                    .map(|e| e.properties.iter().filter(|p| worth_checking(p)).count())
+                    .sum(),
+            };
             let Some(spacing) = every.checked_div(u64::try_from(n).unwrap_or(u64::MAX)) else {
                 self.quiet.check_at = None;
                 return;
             };
-            self.quiet.check_every = spacing.max(MIN_CHECK_SPACING_MS);
+            let least = if stale.is_some() {
+                MIN_QUIET_CHECK_SPACING_MS
+            } else {
+                MIN_CHECK_SPACING_MS
+            };
+            self.quiet.check_every = spacing.max(least);
         } else if !due {
             return;
         }
@@ -503,9 +553,10 @@ impl Mirror {
         if !due || !self.jobs.idle() || self.jobs.started.len() >= MAX_STARTED {
             return;
         }
+        let only_stale = stale.is_some();
         let next = self
-            .check_after(self.quiet.cursor)
-            .or_else(|| self.check_after(None));
+            .check_after(self.quiet.cursor, only_stale)
+            .or_else(|| self.check_after(None, only_stale));
         self.quiet.cursor = next;
         let Some((o, id)) = next else {
             return;
@@ -519,7 +570,7 @@ impl Mirror {
             // No room, or no such value any more: its next turn comes.
             _ => {}
         }
-        if self.check_after(next).is_none() {
+        if self.check_after(next, only_stale).is_none() {
             self.quiet.cursor = None;
         }
     }
@@ -527,12 +578,17 @@ impl Mirror {
     /// The first watched value after `at` in (object, property) order that
     /// a slow re-read may refresh (see [`worth_checking`]), once it has been
     /// read.
-    fn check_after(&self, at: Option<(u32, PropertyId)>) -> Option<(u32, PropertyId)> {
+    fn check_after(
+        &self,
+        at: Option<(u32, PropertyId)>,
+        only_stale: bool,
+    ) -> Option<(u32, PropertyId)> {
         let from = at.map_or(0, |(o, _)| o);
         self.objects.range(from..).find_map(|(&o, e)| {
             e.properties
                 .iter()
                 .filter(|p| worth_checking(p) && p.state != ValueState::NotRead)
+                .filter(|p| !only_stale || matches!(p.state, ValueState::Stale(_)))
                 .map(|p| (o, p.info.id))
                 .filter(|&k| at.is_none_or(|at| k > at))
                 .min()
