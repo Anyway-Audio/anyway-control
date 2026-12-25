@@ -197,6 +197,38 @@ fn what_answers_is_not_taken_away_and_what_is_kept_is_bounded() {
 }
 
 #[test]
+fn many_that_say_they_moved_do_not_push_out_the_one_that_answers() {
+    // Found by the fuzzer: the one in use, and more than are remembered that
+    // were found later or have a name further on. When a link of this
+    // computer changes none of them is confirmed any more, and those longest
+    // ago went: also the one that answered a second before.
+    let mut b = Registries::default();
+    b.found(s(1), "a", SERVER, said("Hall", &[at(1)]));
+    b.review(s(2), &|a| a == at(1));
+    for n in 0..100u8 {
+        b.found(s(2), &format!("b{n}"), SERVER, said("", &[at(n + 2)]));
+    }
+    // (Its address is led to by the same link; the connection is cut.)
+    b.moved(s(3), &ALL, &NOBODY);
+    let all = listed(&b);
+    assert_eq!(all.len(), MAX_REMEMBERED);
+    assert!(all.contains(&(at(1), None)), "it is taken away");
+
+    // One that is announced at one address after another is the same one:
+    // what it leaves behind at each is no reason to forget another.
+    let mut b = Registries::default();
+    b.found(s(1), "a", SERVER, said("Hall", &[at(1)]));
+    b.review(s(2), &|a| a == at(1));
+    b.in_doubt(s(2), "a");
+    for n in 0..200u64 {
+        let one = [at(2), at(3)][n as usize % 2];
+        b.found(s(3), "b", SERVER, said("", &[one]));
+        b.review(s(3), &|a| a == at(2) || a == at(3));
+    }
+    assert!(listed(&b).contains(&(at(1), None)), "it is taken away");
+}
+
+#[test]
 fn a_public_address_is_a_persons_to_name() {
     let public: SocketAddr = "192.0.2.7:8010".parse().unwrap();
     let mut b = Registries::default();

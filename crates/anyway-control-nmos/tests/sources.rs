@@ -717,6 +717,59 @@ fn a_registry_is_shown_when_all_of_it_was_read_and_not_before() {
 }
 
 #[test]
+fn what_was_never_told_is_not_told_as_removed() {
+    // Found by the fuzzer: beside a Node that answers, a registry that was
+    // found proves itself first, and nothing of it is in the list. The Node
+    // stops answering, and before anything else happens the registry is
+    // found no more: what it held was in the list for no moment that anybody
+    // saw, and was told as removed.
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.put(reg(50), 5, Some(1));
+    n.s.set_nodes(n.now, &[reg(50)]);
+    n.pass(2);
+    n.put(reg(1), 60, Some(1));
+    // (Just before the Node is read again.)
+    while n.requests == 0 || n.s.wake_at(n.now) > Some(n.now + secs(2)) {
+        n.pass(1);
+    }
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.settle();
+    assert_eq!(n.s.trying(), Some(reg(1)));
+    n.down(reg(50), true);
+    while n.s.is_live(reg(50).addr) {
+        n.pass(1);
+    }
+    assert_eq!(n.s.trying(), Some(reg(1)), "it was shown before");
+    assert!(n.s.is_live(reg(1).addr));
+    n.s.set_registries(n.now, &[]);
+    n.settle();
+    assert_eq!(n.labels(), ["node 5 at 1"]);
+    // And when it is found again, it is new.
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(30);
+    assert!(n.labels().contains(&"node 60 at 1".to_string()));
+}
+
+#[test]
+fn nodes_are_read_at_once_when_the_registry_is_found_no_more() {
+    // The Nodes are known all the while and were not needed. The registry
+    // that answered is in the list no more, and nobody says anything else.
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.put(reg(1), 60, Some(1));
+    n.put(reg(50), 5, Some(1));
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.pass(5);
+    n.s.set_nodes(n.now, &[reg(50)]);
+    n.pass(5);
+    assert_eq!(n.labels(), ["node 60 at 1"]);
+    n.s.set_registries(n.now, &[]);
+    n.pass(5);
+    assert_eq!(n.labels(), ["node 5 at 1"]);
+}
+
+#[test]
 fn dead_registries_do_not_keep_the_right_one_out() {
     // The review of db52fc4: sixteen of a better or the same priority, there
     // first. And more than are listed.

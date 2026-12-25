@@ -1813,6 +1813,93 @@ fn a_device_without_bulk_gets_a_patch_for_each() {
         .all(|(_, o)| *o == Outcome::Active { answered: true }));
 }
 
+/// Two Receivers of a device whose one request for both is out, and the
+/// question who answers there, asked once more, too.
+fn both_out(n: &mut Node, now: Duration) -> (Operation, Call, Call) {
+    let items = n.receivers[..2].iter().map(|id| connect(*id)).collect();
+    let mut o = op(n, items, When::Now);
+    let mut reads: Vec<Call> = std::iter::from_fn(|| o.poll(now)).collect();
+    // It takes long to say who it is, so that is asked again at once.
+    let later = now + Duration::from_millis(600);
+    let who = reads.iter().position(|c| c.target.ends_with("/self"));
+    let first = reads.remove(who.unwrap());
+    let reply = n.answer(&first, tai(later));
+    o.answer(later, first.id, reply);
+    let who = o.poll(later).unwrap();
+    assert!(who.target.ends_with("/self"), "{}", who.target);
+    for call in reads {
+        let reply = n.answer(&call, tai(later));
+        o.answer(later, call.id, reply);
+    }
+    let request = to_request(&mut o, n, later);
+    assert!(request.target.contains("/bulk/"), "{}", request.target);
+    (o, who, request)
+}
+
+const NO_BULK: Reply = Reply::Answer {
+    status: 404,
+    body: Vec::new(),
+};
+
+#[test]
+fn a_take_ends_when_another_device_answers_and_the_request_for_all_is_refused() {
+    // Found by the fuzzer: while the request for both was out, the device
+    // said that it is another, or no more who it is. Then it answered that
+    // it takes no request for several; and the take waited for nothing, for
+    // ever.
+    let other = Uuid::new_v4([0x55; 16]);
+    let is_other = Reply::Answer {
+        status: 200,
+        body: json!({"id": other}).to_string().into_bytes(),
+    };
+    let another = Outcome::AnotherDevice {
+        node: Some(node_id()),
+        is: Some(other),
+    };
+    let mut n = node();
+    let now = secs(1) + Duration::from_millis(600);
+    let (mut o, who, request) = both_out(&mut n, secs(1));
+    o.answer(now, who.id, is_other.clone());
+    // What is out goes on: its answer is what counts.
+    assert!(o.outcomes().all(|(_, o)| *o == Outcome::Waiting));
+    o.answer(now, request.id, NO_BULK);
+    assert_eq!(o.poll(now), None);
+    assert!(o.is_done(), "it waits, and wakes at {:?}", o.wake_at(now));
+    assert!(o.outcomes().all(|(_, o)| *o == another));
+
+    // A device that did take it is judged by what it shows.
+    let mut n = node();
+    let (mut o, who, request) = both_out(&mut n, secs(1));
+    o.answer(now, who.id, is_other);
+    let reply = n.answer(&request, tai(now));
+    o.answer(now, request.id, reply);
+    run(&mut o, &mut [&mut n], now);
+    assert!(o.outcomes().all(|(_, o)| o.is_shown()));
+}
+
+#[test]
+fn stopped_while_the_request_for_all_is_out_no_other_follows_it() {
+    // The device takes no request for several: each would go out alone now.
+    let mut n = node();
+    let now = secs(1) + Duration::from_millis(600);
+    let (mut o, _, request) = both_out(&mut n, secs(1));
+    o.stop_unsent();
+    assert!(o.outcomes().all(|(_, o)| *o == Outcome::Waiting));
+    o.answer(now, request.id, NO_BULK);
+    assert_eq!(o.poll(now), None);
+    assert!(o.outcomes().all(|(_, o)| *o == Outcome::Stopped));
+    assert!(o.is_done());
+
+    // Nor when the Sender became another in that time.
+    let (mut o, _, request) = both_out(&mut n, secs(1));
+    let is = shown("Mic 2", 9, "Stagebox");
+    o.compare(&Is(|_| Some(is.clone())));
+    o.answer(now, request.id, NO_BULK);
+    assert_eq!(o.poll(now), None);
+    let want = changed(&saw(), Some(&is));
+    assert!(o.outcomes().all(|(_, o)| *o == want));
+}
+
 #[test]
 fn at_a_time_is_done_only_when_the_time_has_come_and_active_says_so() {
     let mut n = node();
@@ -4650,6 +4737,14 @@ fn stopped_nothing_more_goes_out() {
     assert!(o.is_done() && !o.is_sending() && o.undo().is_empty());
     assert_eq!(o.outcome(ids[1]), Some(&Outcome::Stopped));
     assert_eq!(n.active(ids[1])["sender_id"], Value::Null);
+    // And that stays so, whatever its reads that are out say.
+    let mut o = op(&n, vec![connect(ids[1])], When::Now);
+    let reads: Vec<Call> = std::iter::from_fn(|| o.poll(secs(1))).collect();
+    o.stop_unsent();
+    for call in reads {
+        o.answer(secs(1), call.id, NO_BULK);
+    }
+    assert_eq!(o.outcome(ids[1]), Some(&Outcome::Stopped));
 }
 
 #[test]

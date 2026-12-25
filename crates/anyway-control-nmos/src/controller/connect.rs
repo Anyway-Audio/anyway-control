@@ -1923,7 +1923,8 @@ struct Slot {
     /// Once it is over: whether its change can be put back.
     back: Option<Back>,
     /// Why it is not to be sent, found while a read of its own was
-    /// under way: its outcome once that read is in.
+    /// under way: its outcome once that read is in. Or found while the
+    /// request for several was out: its outcome if the device takes none.
     changed: Option<Outcome>,
     manifest: Manifest,
     /// Its Sender's file, in the operation's list.
@@ -2042,6 +2043,13 @@ impl Slot {
     /// Whether it is still before its request.
     fn unsent(&self) -> bool {
         matches!(self.phase, Phase::Before(_) | Phase::Ready)
+    }
+
+    /// Whether a request may still go out for it: it has none out, or only
+    /// the one for several, which a device without bulk refuses. Then each
+    /// would go out alone.
+    fn may_be_sent(&self) -> bool {
+        self.unsent() || matches!(self.phase, Phase::Sent { bulk: true, .. })
     }
 
     /// Whether every read before its request is in: since when.
@@ -2603,8 +2611,9 @@ impl Operation {
         // decided.
         let known = |doubt: Option<Doubt>| doubt.filter(|d| *d != Doubt::NotConfirmed);
         for slot in &mut self.slots {
-            // Out, or over: the device's own answer is what counts.
-            if !slot.unsent() {
+            // Out, or over: the device's own answer is what counts. (Of a
+            // request for several it may be that it takes none.)
+            if !slot.may_be_sent() {
                 continue;
             }
             if let Some(was) = &slot.item.target {
@@ -2648,10 +2657,16 @@ impl Operation {
     }
 
     /// Sends nothing more: what is not out ends as [`Outcome::Stopped`].
-    /// What is out goes on: its answer is taken, and its result read.
+    /// What is out goes on: its answer is taken, and its result read. When
+    /// that answer is that the device takes no request for several, none
+    /// goes out for each.
     pub fn stop_unsent(&mut self) {
-        for slot in self.slots.iter_mut().filter(|s| s.unsent()) {
-            Self::finish(slot, Outcome::Stopped);
+        for slot in self.slots.iter_mut().filter(|s| s.may_be_sent()) {
+            if slot.unsent() {
+                Self::finish(slot, Outcome::Stopped);
+            } else {
+                Self::stop(slot, Outcome::Stopped);
+            }
         }
     }
 
@@ -2864,7 +2879,7 @@ impl Operation {
                 }
                 None => {
                     let (stage, failure) = (Stage::Before, Failure::Busy(wait));
-                    for slot in self.slots.iter_mut().filter(|s| s.unsent()) {
+                    for slot in self.slots.iter_mut().filter(|s| s.may_be_sent()) {
                         Self::stop(slot, Outcome::NoAnswer { stage, failure });
                     }
                     self.identity = Identity::Refused;
@@ -2946,7 +2961,7 @@ impl Operation {
                     self.identity = Identity::Known(by);
                     self.known_by = Some(by);
                 }
-                Some(outcome) if slot.unsent() => Self::stop(slot, outcome),
+                Some(outcome) if slot.may_be_sent() => Self::stop(slot, outcome),
                 Some(_) => {}
             }
         }
@@ -3492,12 +3507,17 @@ impl Operation {
     }
 
     /// Ends an item that is not to be sent: at once, or, while a read
-    /// of its own is under way, when that read is in.
+    /// of its own is under way, when that read is in. One that is out in a
+    /// request for several ends so only if the device takes none. What is
+    /// over stays as it is.
     fn stop(slot: &mut Slot, outcome: Outcome) {
+        if slot.phase == Phase::Done {
+            return;
+        }
         if slot.changed == Some(Outcome::TooLate) && matches!(outcome, Outcome::NoAnswer { .. }) {
             // It was late because nobody answered: that is the reason.
             slot.changed = Some(outcome);
-        } else if slot.reading() {
+        } else if slot.reading() || !slot.unsent() {
             slot.changed.get_or_insert(outcome);
         } else {
             Self::finish(slot, outcome);
@@ -3582,6 +3602,7 @@ impl Operation {
     fn sent(&mut self, now: Duration, i: usize, unanswered: Option<Failure>) {
         let (not_before, tries_left) = self.first_read(now);
         let slot = &mut self.slots[i];
+        slot.changed = None;
         slot.phase = Phase::After {
             call: None,
             not_before,
@@ -4038,7 +4059,10 @@ impl Operation {
             } => {
                 self.no_bulk = true;
                 for &i in sent {
-                    self.slots[i].phase = Phase::Ready;
+                    let slot = &mut self.slots[i];
+                    slot.phase = Phase::Ready;
+                    // Stopped meanwhile, or another device answers there.
+                    Self::settle(slot);
                 }
             }
             Reply::Answer { status, body } => {

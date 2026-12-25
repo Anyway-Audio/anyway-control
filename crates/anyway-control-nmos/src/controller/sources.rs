@@ -66,6 +66,8 @@
 //! without room. One first Grain is
 //! asked for at a time, and at most [`Limits::calls`] HTTP calls are out
 //! at once.
+//! Beside that, the IDs of what the caller was told of are kept (some 30
+//! bytes each), to tell what is new and what is gone.
 
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::net::{IpAddr, SocketAddr};
@@ -460,20 +462,6 @@ struct Past {
     since: Duration,
 }
 
-/// What is known of a resource that a source let go of, or that may be
-/// shown otherwise since a source went or came back.
-#[derive(Clone, Copy, Debug, Default)]
-struct Touched {
-    /// The caller was told that it was there.
-    told: bool,
-    /// It is in the list since its source is, and nothing was told of it
-    /// yet.
-    appears: bool,
-    /// It was new to the source that is no longer read, and the caller was
-    /// not told yet.
-    new_in_past: bool,
-}
-
 /// The parts of `all` for Nodes that hold this much each: even ones; but
 /// one that holds more than that keeps it, up to an eighth of all, and the
 /// others share what is left. Never more than `all` together.
@@ -529,7 +517,11 @@ pub struct Sources {
     pinned: Vec<(Kind, Uuid)>,
     /// What was held and may be gone, or may be shown otherwise: of a
     /// source that was let go, or that is no longer live, or is again.
-    touched: BTreeMap<(Kind, Uuid), Touched>,
+    touched: BTreeSet<(Kind, Uuid)>,
+    /// What the caller knows to be in the list, by the changes told. (Not
+    /// worked out from what the sources say: one can come into the list and
+    /// go again between two looks.)
+    told: BTreeSet<(Kind, Uuid)>,
     overflowed: bool,
     chosen_at: Duration,
 }
@@ -556,7 +548,8 @@ impl Sources {
             next_id: 1,
             closing: Vec::new(),
             pinned: Vec::new(),
-            touched: BTreeMap::new(),
+            touched: BTreeSet::new(),
+            told: BTreeSet::new(),
             overflowed: false,
             chosen_at: Duration::ZERO,
         }
@@ -699,7 +692,13 @@ impl Sources {
     /// needed: against Nodes that answer it must have proved itself.
     fn found_answers(&self, now: Duration) -> bool {
         let nodes = self.has_live_nodes();
-        self.readers.values().any(|r| {
+        // (One that is found no more, or may not be used now, is not read
+        // any longer, whatever it answers.)
+        let counts = |r: &Reader| {
+            let mut found = self.registries.iter();
+            found.any(|f| r.mirror.source().addr == f.addr && self.not_used(f).is_none())
+        };
+        self.readers.values().filter(|r| counts(r)).any(|r| {
             let answers = if nodes {
                 r.is_steady(now, self.limits.prove_for)
             } else {
@@ -859,6 +858,12 @@ impl Sources {
         self.readers.values().map(|r| &r.mirror).chain(past)
     }
 
+    /// Those of them whose resources are in the list.
+    fn listed(&self) -> impl Iterator<Item = &Mirror> {
+        let past = self.past.iter().map(|p| &p.mirror);
+        self.shown().map(|r| &r.mirror).chain(past)
+    }
+
     /// The memory all that is held takes ([`Mirror::memory`]), and how
     /// many copies of resources that is.
     pub fn held(&self) -> (usize, usize) {
@@ -896,59 +901,43 @@ impl Sources {
     /// and is not gone; and one whose source is no longer live, or is
     /// again, has changed too, since it may be taken no more or again.
     pub fn take_events(&mut self) -> Events {
-        // For each resource: how many sources said something, and
-        // whether one of them held it before.
-        let mut said: BTreeMap<(Kind, Uuid), (usize, bool)> = BTreeMap::new();
-        let in_past = |kind, id| {
-            let mut past = self.past.iter();
-            past.any(|p| p.mirror.get(kind, id).is_some())
-        };
-        for ((kind, id), t) in std::mem::take(&mut self.touched) {
-            let new = t.new_in_past && in_past(kind, id);
-            let saying = usize::from(new) + usize::from(t.appears);
-            said.insert((kind, id), (saying, t.told));
-        }
+        let mut touched = std::mem::take(&mut self.touched);
         let mut overflowed = std::mem::take(&mut self.overflowed);
         for r in self.readers.values_mut() {
             let events = r.mirror.take_events();
-            if !r.shown {
-                continue;
-            }
-            overflowed |= events.overflowed;
-            for (kind, id, change) in events.changes {
-                let holds = r.mirror.get(kind, id).is_some();
-                let e = said.entry((kind, id)).or_default();
-                e.0 += usize::from(holds);
-                e.1 |= change != Change::Added;
+            if r.shown {
+                overflowed |= events.overflowed;
+                touched.extend(events.changes.iter().map(|(kind, id, _)| (*kind, *id)));
             }
         }
         if overflowed {
+            // The caller reads the list anew.
+            let all = self.listed().flat_map(|m| {
+                let of = |kind| m.iter(kind).map(move |(id, _)| (kind, id));
+                Kind::ALL.into_iter().flat_map(of)
+            });
+            self.told = all.collect();
             return Events {
                 changes: Vec::new(),
                 overflowed,
             };
         }
-        let changes = said
-            .into_iter()
-            .filter_map(|((kind, id), (saying, before))| {
-                let past = self.past.iter().map(|p| &p.mirror);
-                let holding = self
-                    .shown()
-                    .map(|r| &r.mirror)
-                    .chain(past)
-                    .filter(|m| m.get(kind, id).is_some())
-                    .count();
-                // One that holds it and said nothing held it before.
-                let before = before || holding > saying;
-                let change = match (before, holding > 0) {
-                    (true, true) => Change::Changed,
-                    (true, false) => Change::Removed,
-                    (false, true) => Change::Added,
-                    (false, false) => return None,
-                };
-                Some((kind, id, change))
-            })
-            .collect();
+        let mut changes = Vec::with_capacity(touched.len());
+        for (kind, id) in touched {
+            let is = self.listed().any(|m| m.get(kind, id).is_some());
+            let was = if is {
+                !self.told.insert((kind, id))
+            } else {
+                self.told.remove(&(kind, id))
+            };
+            let change = match (was, is) {
+                (true, true) => Change::Changed,
+                (true, false) => Change::Removed,
+                (false, true) => Change::Added,
+                (false, false) => continue,
+            };
+            changes.push((kind, id, change));
+        }
         Events {
             changes,
             overflowed,
@@ -1185,23 +1174,13 @@ impl Sources {
             }
             return;
         }
-        // What it held was there, but for what it had only just said.
+        // What it held, and what it had only just said.
         let waiting = r.mirror.take_events();
         self.overflowed |= waiting.overflowed;
-        let mut new = BTreeSet::new();
-        for (kind, id, change) in waiting.changes {
-            if change == Change::Added {
-                new.insert((kind, id));
-                self.touch(kind, id, |t| t.new_in_past = true);
-            } else {
-                self.touch(kind, id, |t| t.told = true);
-            }
+        for (kind, id, _) in waiting.changes {
+            self.touch(kind, id);
         }
-        for at in Self::ids(&r.mirror, self.config.max_events) {
-            if !new.contains(&at) {
-                self.touch(at.0, at.1, |t| t.told = true);
-            }
-        }
+        self.touch_all(&r.mirror);
         if keep {
             if !r.is_node() {
                 self.given_up.insert(r.mirror.source().addr, now);
@@ -1227,14 +1206,14 @@ impl Sources {
         self.past = stays;
         let gone: Vec<Past> = gone;
         for p in gone {
-            self.touch_past(&p.mirror);
+            self.touch_all(&p.mirror);
         }
     }
 
-    /// What is held of a source before may be gone.
-    fn touch_past(&mut self, mirror: &Mirror) {
+    /// All that this one holds may be gone, or shown otherwise.
+    fn touch_all(&mut self, mirror: &Mirror) {
         for (kind, id) in Self::ids(mirror, self.config.max_events) {
-            self.touch(kind, id, |t| t.told |= !t.new_in_past);
+            self.touch(kind, id);
         }
     }
 
@@ -1247,7 +1226,7 @@ impl Sources {
         let n = self.past.len();
         let mut past = std::mem::take(&mut self.past);
         for p in &mut past {
-            self.touch_past(&p.mirror);
+            self.touch_all(&p.mirror);
             p.mirror.cut(bytes / n, count / n);
         }
         self.past = past;
@@ -1267,7 +1246,7 @@ impl Sources {
         };
         r.mirror.take_events();
         for (kind, id) in Self::ids(&r.mirror, self.config.max_events) {
-            self.touch(kind, id, |t| t.appears = true);
+            self.touch(kind, id);
         }
     }
 
@@ -1281,16 +1260,16 @@ impl Sources {
             .collect()
     }
 
-    fn touch(&mut self, kind: Kind, id: Uuid, how: impl FnOnce(&mut Touched)) {
+    fn touch(&mut self, kind: Kind, id: Uuid) {
         if self.overflowed {
             return;
         }
-        if self.touched.len() >= self.config.max_events && !self.touched.contains_key(&(kind, id)) {
+        if self.touched.len() >= self.config.max_events && !self.touched.contains(&(kind, id)) {
             self.touched.clear();
             self.overflowed = true;
             return;
         }
-        how(self.touched.entry((kind, id)).or_default());
+        self.touched.insert((kind, id));
     }
 
     /// Gives each mirror its part of what all together may hold.
@@ -1386,7 +1365,7 @@ impl Sources {
             if r.shown {
                 // All it holds may be taken no more, or again.
                 for (kind, id) in Self::ids(&r.mirror, self.config.max_events) {
-                    self.touch(kind, id, |_| ());
+                    self.touch(kind, id);
                 }
             }
             if found {
