@@ -2001,6 +2001,25 @@ fn ports_are_fixed_unless_the_device_says_they_are_settable() {
     assert_eq!(port_names(&mut admin, &mut r).len(), 4);
 }
 
+/// A host that lists further outputs out of order, twice, or not after the
+/// card's breaks the contract of `Host::more_outputs`: a debug build says so.
+#[cfg(debug_assertions)]
+#[test]
+fn further_outputs_that_break_the_contract_are_caught_in_a_debug_build() {
+    let bad: [&[u16]; 3] = [&[300, 258], &[257, 257], &[2, 300]];
+    for numbers in bad {
+        let caught = std::panic::catch_unwind(|| {
+            let mut r = settable();
+            let outputs = numbers.iter().map(|n| (*n, format!("Out {n}")));
+            r.host.lock().set_more_outputs(outputs.collect());
+            let mut p = r.peer(Role::Viewer);
+            let _: Result<(Vec<OcaPort>,), _> =
+                p.call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &());
+        });
+        assert!(caught.is_err(), "{numbers:?} was not caught");
+    }
+}
+
 /// Outputs beside the card's have numbers with a gap before them: ports to
 /// name and to route to like the others, while AddPort and DeletePort go on
 /// meaning the card's, whose last is not the last output of all.
@@ -3051,6 +3070,8 @@ fn the_groups_of_outputs_are_told_whole_when_they_change() {
         name: "Speakers".into(),
         now: "Example USB".into(),
         state,
+        next: "Laptop".into(),
+        next_id: "id:laptop".into(),
     };
     r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(2)];
     let raised = |p: &mut Peer, r: &mut Rig| {
@@ -3063,15 +3084,63 @@ fn the_groups_of_outputs_are_told_whole_when_they_change() {
     r.host.lock().engine_mut().unwrap();
     assert_eq!(raised(&mut viewer, &mut r), None, "nothing changed");
 
-    let moves = |p: &mut Peer, r: &mut Rig| -> Result<(), OcaStatus> {
+    let moves = |p: &mut Peer, r: &mut Rig, id: &str| -> Result<(), OcaStatus> {
         let method = numbers::engine::MOVE_SPEAKERS;
-        p.call(&mut r.dev, objects::ENGINE, method, &())
+        p.call(&mut r.dev, objects::ENGINE, method, &(id.to_string(),))
     };
     let refused = Err(OcaStatus::PermissionDenied);
-    assert_eq!(moves(&mut viewer, &mut r), refused);
+    assert_eq!(moves(&mut viewer, &mut r, "id:laptop"), refused);
     let mut op = r.peer(Role::Operator);
-    moves(&mut op, &mut r).unwrap();
-    assert_eq!(raised(&mut viewer, &mut r), Some(vec![speakers(1)]));
+    // Only where the person was told they go.
+    for other in ["", "id:tv", "Laptop"] {
+        let refused = Err(OcaStatus::ParameterOutOfRange);
+        assert_eq!(moves(&mut op, &mut r, other), refused, "{other}");
+    }
+    assert_eq!(read(&mut op, &mut r)[0].state, 2, "nothing moved");
+    moves(&mut op, &mut r, "id:laptop").unwrap();
+    let moved = OutputGroupEntry {
+        now: "Laptop".into(),
+        ..speakers(1)
+    };
+    assert_eq!(raised(&mut viewer, &mut r), Some(vec![moved]));
+    // A second press, by the same person or another, moves nothing; nor one just after the
+    // device came back.
+    let refused = Err(OcaStatus::InvalidRequest);
+    assert_eq!(moves(&mut op, &mut r, "id:laptop"), refused);
+    let mut admin = r.peer(Role::Admin);
+    assert_eq!(moves(&mut admin, &mut r, "id:laptop"), refused);
+    r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(0)];
+    assert_eq!(moves(&mut op, &mut r, "id:laptop"), refused);
+    // One that could not be opened is as silent as one that is gone.
+    r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(3)];
+    moves(&mut op, &mut r, "id:laptop").unwrap();
+    // Nowhere to go, and no speakers.
+    let nowhere = OutputGroupEntry {
+        next: String::new(),
+        next_id: String::new(),
+        ..speakers(2)
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![nowhere];
+    let refused = Err(OcaStatus::ParameterOutOfRange);
+    assert_eq!(moves(&mut op, &mut r, ""), refused);
+    r.host.lock().engine_mut().unwrap().output_groups = Vec::new();
+    assert_eq!(moves(&mut op, &mut r, "x"), Err(OcaStatus::InvalidRequest));
+
+    // Names of any length are cut, so that the answer still fits; half an ID names nothing.
+    let long = OutputGroupEntry {
+        name: "é".repeat(30_000),
+        now: "x".repeat(60_000),
+        next: "y".repeat(60_000),
+        next_id: "z".repeat(300),
+        ..speakers(2)
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![long; 64];
+    let all = read(&mut viewer, &mut r);
+    assert_eq!(
+        (all.len(), all[0].name.len(), all[0].now.len()),
+        (64, 254, 255)
+    );
+    assert_eq!((all[0].next.as_str(), all[0].next_id.as_str()), ("", ""));
     // At most 64, whatever the host says.
     r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(0); 70];
     assert_eq!(read(&mut viewer, &mut r).len(), 64);

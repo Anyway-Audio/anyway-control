@@ -462,6 +462,11 @@ wire! {
         /// 0 ready, 1 open, 2 not here, 3 could not be opened. In 2 and 3
         /// what is routed to it is silent, and is played nowhere else.
         state: u8 = "State" => U8,
+        /// Kind 1: the output the computer uses now, where MoveSpeakers
+        /// takes it: its name, and the engine's ID of it. Both empty where
+        /// there is none.
+        next: String = "Next" => TEXT,
+        next_id: String = "NextID" => TEXT,
     }
 }
 

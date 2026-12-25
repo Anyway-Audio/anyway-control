@@ -119,6 +119,7 @@ pub async fn carry_out_until(
                     limit,
                     timeout,
                 } = call;
+                let get = method == "GET";
                 let call = HttpCall {
                     addr,
                     method,
@@ -134,7 +135,7 @@ pub async fn carry_out_until(
                 let end = tokio::time::timeout(late, http(&*net, call, told))
                     .await
                     .unwrap_or(HttpEnd::Failed(Failure::Timeout));
-                reply(end)
+                reply(end, get)
             });
         }
         progress(&take);
@@ -177,8 +178,20 @@ pub async fn carry_out_until(
     }
 }
 
-fn reply(end: HttpEnd) -> Reply {
+/// What a call came to. A `503` to a read is a busy device that says how
+/// long to wait (`Retry-After` in seconds, one second if it does not say,
+/// at most 30): the Take waits and asks again. To a request to change it
+/// is an answer like any other.
+fn reply(end: HttpEnd, read: bool) -> Reply {
     match end {
+        HttpEnd::Answer(head, _) if read && head.status == 503 => {
+            let secs = head
+                .retry_after
+                .as_deref()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(1);
+            Reply::Failed(Failure::Busy(Duration::from_secs(secs.min(30))))
+        }
         HttpEnd::Answer(head, body) => Reply::Answer {
             status: head.status,
             body,

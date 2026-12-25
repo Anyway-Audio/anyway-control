@@ -1225,10 +1225,15 @@ impl VirtualHost {
                 (Applied::Done, 0, line)
             }
             #[cfg(feature = "engine")]
-            Change::MoveSpeakers => {
+            Change::MoveSpeakers { id } => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 let speakers = e.output_groups.iter_mut().find(|g| g.kind == 1);
-                speakers.ok_or(Refused::Unknown)?.state = 1;
+                let speakers = speakers.ok_or(Refused::Unknown)?;
+                if speakers.next_id != id {
+                    return Err(Refused::OutOfRange);
+                }
+                speakers.now = speakers.next.clone();
+                speakers.state = 1;
                 self.notices.push(Notice::Ports);
                 (Applied::Done, 0, String::from("speakers moved"))
             }
@@ -1603,7 +1608,7 @@ impl Host for VirtualHost {
                 | Change::DeletePort(_)
                 | Change::SetObjectLabel { .. }
                 | Change::SetTrustedLeaders(_)
-                | Change::MoveSpeakers
+                | Change::MoveSpeakers { .. }
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();

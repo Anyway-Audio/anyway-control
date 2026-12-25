@@ -32,9 +32,10 @@ use anyway_control_device::model::{
     PropertyInfo, TypeDesc, OCA_AGENT,
 };
 use anyway_control_device::ocp1::Params;
-use anyway_control_device::{impl_agent, AgentBase, Context, Object};
+use anyway_control_device::{impl_agent, AgentBase, Context, Object, MAX_TEXT_LEN};
 
 use crate::change::{Change, ChangeSource};
+use crate::control_network::cut;
 use crate::host::{with, Cell, Host};
 use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
@@ -118,7 +119,30 @@ pub(crate) fn groups_of(e: &dyn EngineFacts) -> Vec<OutputGroupEntry> {
     let mut all = Vec::new();
     e.output_groups(&mut all);
     all.truncate(OUTPUT_GROUPS_MAX);
+    for g in &mut all {
+        for text in [&mut g.name, &mut g.now, &mut g.next] {
+            let end = cut(text, MAX_TEXT_LEN).len();
+            text.truncate(end);
+        }
+        // Half an ID names nothing; and only the speakers go anywhere.
+        if g.kind != 1 || g.next_id.len() > MAX_TEXT_LEN {
+            g.next.clear();
+            g.next_id.clear();
+        }
+    }
     all
+}
+
+/// Whether the speakers may be moved to the output `id`: they are silent
+/// now, and that is the one they would go to.
+fn may_move(e: &dyn EngineFacts, id: &str) -> Result<(), OcaStatus> {
+    let all = groups_of(e);
+    let speakers = all.iter().find(|g| g.kind == 1);
+    match speakers.filter(|g| matches!(g.state, 2 | 3)) {
+        None => Err(OcaStatus::InvalidRequest),
+        Some(g) if id.is_empty() || g.next_id != id => Err(OcaStatus::ParameterOutOfRange),
+        Some(_) => Ok(()),
+    }
 }
 
 pub(crate) fn trusted_of(e: &dyn EngineFacts) -> TrustedLeadersEntry {
@@ -469,7 +493,12 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
                 TypeDesc::List(&TypeDesc::Struct(&OUTPUT_GROUP)),
             )],
         ),
-        method("MoveSpeakers", g::MOVE_SPEAKERS, &[], &[]),
+        method(
+            "MoveSpeakers",
+            g::MOVE_SPEAKERS,
+            &[param("ID", "OcaString", TypeDesc::String)],
+            &[],
+        ),
     ],
     events: &[EventInfo {
         name: "EventAdded",
@@ -856,8 +885,9 @@ impl Object for AnywayEngine {
                 output(out, &with(&*self.cell, |h| facts(&*h, groups_of))?)
             }
             g::MOVE_SPEAKERS => {
-                inputs::<()>(param_count, params)?;
-                self.edit(cx, Change::MoveSpeakers, |_| Ok(()))?;
+                let (id,) = inputs::<(String,)>(param_count, params)?;
+                let change = Change::MoveSpeakers { id: id.clone() };
+                self.edit(cx, change, |e| may_move(e, &id))?;
                 Ok(0)
             }
             GET_LABEL => {

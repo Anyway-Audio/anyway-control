@@ -46,10 +46,14 @@ pub trait Host {
     /// The output and input ports.
     fn ports(&self) -> Ports<'_>;
     /// Outputs beside those of [`Host::ports`], each by its number and
-    /// name, in ascending order: numbers after the last of those, with
-    /// gaps, as of a second sound output of the machine. They are ports
-    /// like the others, listed after them; AddPort and DeletePort mean
-    /// those of `ports` alone. None by default.
+    /// name, in ascending order: numbers after the last of those
+    /// (`ports().outputs.len()`), none twice, with gaps, as of a second
+    /// sound output of the machine. A number is a `u16`: 65,535 is the
+    /// most of any output, these included. They are ports like the
+    /// others, listed after them; AddPort and DeletePort mean those of
+    /// `ports` alone. A host that breaks the order or repeats a number is
+    /// caught by a debug assertion when its ports are listed. None by
+    /// default.
     fn more_outputs(&self, f: &mut dyn FnMut(u16, &str)) {
         let _ = f;
     }
