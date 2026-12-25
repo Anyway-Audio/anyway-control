@@ -34,6 +34,10 @@ One, in a test helper. `scripts/semver-report.sh` finds no other break against `
 - **The registry in use** could go from the list, though it had just answered, when this computer's network changed and more than 64 registries were remembered: the best word on an address that answers, or did in the last two minutes, is now the last to be forgotten. Nodes that were known already were not read when the registry in use was found no more while it still answered: the list stayed empty until something found changed again. `Sources::take_events` could tell a resource as removed that it had never told as added; it now keeps the IDs of what it told (some 30 bytes each).
 - `list` of `anyway-nmos-control` with a `--wait` under 6 s said that no registry and no Node was found where two were there and a person had to choose. It says that now.
 
+### Fixed in all three programs
+
+- **Fixed** `anyway-control`, `anyway-nmos-control` and `anyway-nmos-registry`: a program that could not write its output (a full disk, `/dev/full`) panicked (exit 101) with a message that went to the same place, so nothing was seen. It now ends with exit 1 and one line on stderr (`anyway-control: cannot write its output: No space left on device (os error 28)`). A closed pipe (`anyway-control ... | head`) used to panic too; it now ends quietly with exit 141, as a shell command does.
+
 ### Fixed in `anyway-control-nmos`
 
 - When an immediate activation (`activate_immediate`) is refused by the device (a `400` or `500`), `/staged` of that Sender or Receiver goes back to what it was before that request, not to `/active`, so earlier staging stays. Before, what the refused request staged stayed there, and a later request for another Sender used it. It holds for `PATCH` and for the bulk endpoints, each entry for itself; scheduled activations (`202`) are as before. If anything staged more meanwhile, that is kept and nothing is put back (`Connection::staged_back`, new).

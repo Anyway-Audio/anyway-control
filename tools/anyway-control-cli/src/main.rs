@@ -22,6 +22,7 @@ mod engine;
 #[path = "../../../crates/anyway-control-discovery/tests/fake/mod.rs"]
 mod fake;
 mod identity;
+mod output;
 mod print;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -585,6 +586,7 @@ async fn run(command: &Command, no_mdns: bool) -> Result<String, Failure> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    output::end_when_output_cannot_be_written("anyway-control");
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => {
