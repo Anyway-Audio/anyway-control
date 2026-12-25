@@ -3348,7 +3348,7 @@ fn what_a_dante_line_cannot_be_is_refused_by_its_status_and_changes_nothing() {
     assert_eq!(route(&mut r, &mut op, uid, 3, s()), Range);
     let from_0 = DanteSourceEntry { channel: 0, ..s() };
     assert_eq!(route(&mut r, &mut op, uid, 1, from_0), Range);
-    for (stream, origin) in [("", "192.0.2.20"), ("a\u{7}", ""), ("Stage", "stage.local")] {
+    for (stream, origin) in [("", "192.0.2.20"), ("a\u{7}", ""), ("Stage", "the stage")] {
         let odd = DanteSourceEntry {
             stream: stream.into(),
             origin: origin.into(),
