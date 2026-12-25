@@ -23,8 +23,8 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 1 for AnywayDevice, 3 for AnywayEngine
-(versions 2 and 3 add members; earlier versions' are unchanged).
+in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 4 for AnywayEngine
+(versions 2, 3 and 4 add members; earlier versions' are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -85,12 +85,14 @@ has them:
 | m 3.13 | SetPowerLossRestore(ono, restore) | Administer |
 | m 3.14 | Restart | Administer, refused while locked |
 | m 3.15 | FactoryReset(device ID) | Administer, refused while locked, the device's own ID |
+| m 3.16 | GetInstance | Read; class version 2. 16 random bytes drawn at each start of the device, the same on every connection until it ends; NotImplemented where there are none. Two addresses that answer one device ID and one instance are one device; one device ID with two instances at once is two. No authentication: another device can say it too |
 | p 3.1 | DeviceInfo | Raised on a change of caps, state bits or limits |
 | p 3.2 | States | Raised whole |
 | p 3.3 | SendStates | Raised whole |
 | p 3.4 | DeviceStates | Raised whole |
 | p 3.5 | Clock | Raised when more than the measured values change |
 | p 3.6 | PowerLossRestore | Raised whole |
+| p 3.7 | Instance | Never raised: it changes with the connection's end |
 | e 3.1 | HistoryAdded | One line, with its Source |
 
 On the transport object (4096), ResetEndpointCounterSet needs Administer
@@ -117,6 +119,8 @@ authorize hook; a page greys it for an operator.
 | m 3.14 | SetTrustedLeaders(on, leaders) | Administer; class version 3. Follow only the grandmasters listed (the engine's own clock always counts as listed), each once, at most 64, never all ones or all zero; off carries no list. The engine applies it |
 | m 3.15 | GetHeldStep | Class version 3. AnywayHeldStep: Held, and By, the step of the grandmaster's time the step guard holds, new minus old, in ns |
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
+| m 3.17 | GetOutputGroups | Class version 4. At most 64 AnywayOutputGroup: First and Channels (a run of output ports), Kind (0 the card, 1 the output the computer uses, 2 another), Name, Now, State (0 ready, 1 open, 2 not here, 3 could not be opened), Next and NextID (kind 1: the output the computer uses now; empty when none) |
+| m 3.18 | MoveSpeakers(id) | Operate; class version 4. The group of kind 1 plays on what the computer uses now, only while it is silent (state 2 or 3) and only where `id` is its NextID |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -127,6 +131,7 @@ authorize hook; a page greys it for an operator.
 | p 3.8 | MetricsURL | Never raised |
 | p 3.9 | TrustedLeaders | Raised when it changes |
 | p 3.10 | HeldStep | Raised when it changes |
+| p 3.11 | OutputGroups | Raised whole when it changes |
 | e 3.1 | EventAdded | One event |
 
 A page carries at most 64 items. The face keeps the acknowledged alerts and
@@ -218,7 +223,8 @@ the device's limit is reached.
 
 Flags: 1 unit replaced, 2 renamed, 4 clock holdover, 8 clock changed, 16
 stream clock, 32 second path not played, 64 name conflict, 128 first path
-down, 256 second path down, 512 resyncing.
+down, 256 second path down, 512 resyncing, 1024 channels missing: the send
+lost channels this subscription uses, and the others play on.
 
 ## Send fine states (`send_fine`) and flags (`send_flags`)
 

@@ -39,7 +39,8 @@ use super::link::same_host;
 use super::sources::{Found, NotUsed, DEVELOPMENT_PRIORITY};
 
 /// The most that are remembered and not confirmed; those confirmed longest
-/// ago go first. (How many are confirmed is bounded by whoever browses.)
+/// ago go first, and last of all the best word on an address that
+/// answers or did within [`KEPT_FOR`]. (How many are confirmed is bounded by whoever browses.)
 pub const MAX_REMEMBERED: usize = 64;
 
 /// Whether an address is one of a private network (RFC 1918, RFC 6598's
@@ -155,7 +156,7 @@ impl Registries {
                 (k.confirmed, k.at) = (false, now);
             }
         }
-        self.bound();
+        self.bound(now);
     }
 
     /// It is there, or something of it is another now. `name`: its full name,
@@ -196,19 +197,30 @@ impl Registries {
                 elsewhere: BTreeSet::new(),
             },
         );
-        self.bound();
+        self.bound(now);
     }
 
-    fn bound(&mut self) {
-        let mut old: Vec<(bool, Duration, String)> = (self.known.iter())
+    fn bound(&mut self, now: Duration) {
+        let unconfirmed = self.known.values().filter(|k| !k.confirmed).count();
+        if unconfirmed <= MAX_REMEMBERED {
+            return;
+        }
+        // The best word on each address, of what answers or did a moment
+        // ago: one for each, however many say that they are there or were.
+        // (Not the better word of one that has not answered itself: it can
+        // be gone the next moment.)
+        let best = self.best(now, |k| kept(k, now));
+        let counts: BTreeSet<&str> = best.values().map(|(name, _, _)| *name).collect();
+        let mut old: Vec<(bool, bool, Duration, String)> = (self.known.iter())
             .filter(|(_, k)| !k.confirmed)
-            .map(|(name, k)| (!k.live.is_empty(), k.at, name.clone()))
+            .map(|(name, k)| {
+                let counts = counts.contains(name.as_str());
+                (counts, !k.live.is_empty(), k.at, name.clone())
+            })
             .collect();
-        if old.len() > MAX_REMEMBERED {
-            old.sort_unstable();
-            for (_, _, name) in &old[..old.len() - MAX_REMEMBERED] {
-                self.known.remove(name);
-            }
+        old.sort_unstable();
+        for (_, _, _, name) in &old[..old.len() - MAX_REMEMBERED] {
+            self.known.remove(name);
         }
     }
 
@@ -217,7 +229,7 @@ impl Registries {
         if let Some(k) = self.known.get_mut(name).filter(|k| k.confirmed) {
             (k.confirmed, k.at) = (false, now);
         }
-        self.bound();
+        self.bound(now);
     }
 
     /// It is said that it is not there: by the server, by its goodbye. What
@@ -299,8 +311,21 @@ impl Registries {
     /// The registries, for the list.
     /// `now` as in [`review`](Self::review).
     pub fn list(&self, now: Duration) -> Vec<Found> {
-        let mut best: BTreeMap<SocketAddr, (bool, Found)> = BTreeMap::new();
-        for k in self.known.values() {
+        self.best(now, |_| true)
+            .into_values()
+            .map(|(_, _, f)| f)
+            .collect()
+    }
+
+    /// For each address the best that is said of it by those that `count`, by
+    /// the name of whom, and whether that one is here.
+    fn best(
+        &self,
+        now: Duration,
+        count: impl Fn(&Known) -> bool,
+    ) -> BTreeMap<SocketAddr, (&str, bool, Found)> {
+        let mut best: BTreeMap<SocketAddr, (&str, bool, Found)> = BTreeMap::new();
+        for (name, k) in self.known.iter().filter(|(_, k)| count(k)) {
             // Of what answers, or did a moment ago, nobody says that it
             // cannot be used: if that is so, it stops answering.
             let offer = match k.good {
@@ -327,13 +352,13 @@ impl Registries {
                     let not = f.not_used.is_some() || f.priority >= DEVELOPMENT_PRIORITY;
                     (!here, not, !f.by_dns, f.priority)
                 };
-                let old = best.get(addr).map(|(here, f)| rank(*here, f));
+                let old = best.get(addr).map(|(_, here, f)| rank(*here, f));
                 if old.is_none_or(|old| rank(here, &found) < old) {
-                    best.insert(*addr, (here, found));
+                    best.insert(*addr, (name, here, found));
                 }
             }
         }
-        best.into_values().map(|(_, f)| f).collect()
+        best
     }
 
     /// The name of the registry at an address, to show: of several that are

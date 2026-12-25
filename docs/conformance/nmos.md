@@ -14,7 +14,7 @@ Self-assessed: no outside body has tested or certified it. Clause numbers and st
 - **Evidence, as delivered:** 3 distinct pieces (tests, CI steps, records). The most requirements that rest on one alone: 0; over 8 would leave them open.
 - **When the evidence runs:** 1 of the CI steps named here is in a job that runs for a pull request only once it is ready to merge: not for a draft, and not for one of dependabot's. So a change merged from one of dependabot's own pull requests was not tested by it before the merge, only by a later run. Outside pull requests the job runs whenever its workflow does; when that is, is not read here.
 - **Not answered here:** 4-UM-h, 4-UM-i, 4-UM-j.
-- **Checked for:** 0.1.0-beta.12
+- **Checked for:** 0.1.0-beta.13
 - **Covers:** finding registries, and nothing else of NMOS: for a controller (`anyway-nmos-control`, `browse::Look` in `anyway-control-nmos-net`) and for a program's own Node (`browse::ToRegister` there). The rest of what Anyway Control does with NMOS has not been gone through row by row.
 - **Tried against:** a DNS server and registries of our own, on one machine, in network namespaces. No real site's DNS server, no registry of another maker, and not AMWA's `nmos-testing`.
 - **Not answered yet:** what the page notes on caches (4-UM-h to 4-UM-j): it is Anyway Base's `anyway-dns` that has them, and it has not been gone through for this.
@@ -40,7 +40,7 @@ None.
 |---|---|
 | Supplier | Anyway Audio |
 | Contact | https://github.com/Anyway-Audio/anyway-control/issues |
-| Implementation and version | Anyway Control 0.1.0-beta.12: `anyway-control-nmos`, `anyway-control-nmos-net` and the program `anyway-nmos-control` |
+| Implementation and version | Anyway Control 0.1.0-beta.13: `anyway-control-nmos`, `anyway-control-nmos-net` and the program `anyway-nmos-control` |
 | Protocol | AMWA IS-04 v1.3, Discovery |
 
 ## Statements

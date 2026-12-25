@@ -28,12 +28,17 @@ pub const CORE_VERSION: u16 = 1;
 /// The class version of AnywayDevice (and AnywayEngine's first).
 pub const CLASS_VERSION: u16 = 1;
 
+/// The class version of AnywayDevice: 2 adds the instance of the running
+/// device (method 3.16, property 3.7). Version 1's members are unchanged.
+pub const DEVICE_CLASS_VERSION: u16 = 2;
+
 /// The class version of AnywayEngine: 2 adds the acknowledged alerts,
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
 /// properties 3.6 to 3.8); 3 adds the PTP guards, the trusted-leader list
-/// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10).
+/// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10); 4
+/// adds the groups of outputs (methods 3.17 and 3.18, property 3.11).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 3;
+pub const ENGINE_CLASS_VERSION: u16 = 4;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -153,6 +158,8 @@ pub mod device {
     pub const SET_POWER_LOSS_RESTORE: MethodId = m(13);
     pub const RESTART: MethodId = m(14);
     pub const FACTORY_RESET: MethodId = m(15);
+    /// Class version 2.
+    pub const GET_INSTANCE: MethodId = m(16);
 
     pub const PROP_DEVICE_INFO: PropertyId = p(1);
     pub const PROP_STATES: PropertyId = p(2);
@@ -160,6 +167,8 @@ pub mod device {
     pub const PROP_DEVICE_STATES: PropertyId = p(4);
     pub const PROP_CLOCK: PropertyId = p(5);
     pub const PROP_POWER_LOSS_RESTORE: PropertyId = p(6);
+    /// Class version 2.
+    pub const PROP_INSTANCE: PropertyId = p(7);
 
     pub const EVENT_HISTORY_ADDED: EventId = e(1);
 }
@@ -187,6 +196,9 @@ pub mod engine {
     pub const SET_TRUSTED_LEADERS: MethodId = m(14);
     pub const GET_HELD_STEP: MethodId = m(15);
     pub const ACCEPT_HELD_STEP: MethodId = m(16);
+    /// Class version 4.
+    pub const GET_OUTPUT_GROUPS: MethodId = m(17);
+    pub const MOVE_SPEAKERS: MethodId = m(18);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -200,6 +212,8 @@ pub mod engine {
     /// Class version 3.
     pub const PROP_TRUSTED_LEADERS: PropertyId = p(9);
     pub const PROP_HELD_STEP: PropertyId = p(10);
+    /// Class version 4.
+    pub const PROP_OUTPUT_GROUPS: PropertyId = p(11);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -297,6 +311,9 @@ pub mod flags {
     pub const FIRST_PATH_DOWN: u16 = 128;
     pub const SECOND_PATH_DOWN: u16 = 256;
     pub const RESYNCING: u16 = 512;
+    /// The subscription receives not all the channels it uses: the send
+    /// lost channels this subscription uses, and the others play on.
+    pub const CHANNELS_MISSING: u16 = 1024;
 }
 
 /// A send's fine state, in GetSendStates.
@@ -538,6 +555,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("first_path_down", s(flags::FIRST_PATH_DOWN)),
                 ("second_path_down", s(flags::SECOND_PATH_DOWN)),
                 ("resyncing", s(flags::RESYNCING)),
+                ("channels_missing", s(flags::CHANNELS_MISSING)),
             ],
         ),
         (
@@ -683,6 +701,7 @@ const DEVICE_METHODS: &Members = &[
     ("SetPowerLossRestore", (3, 13)),
     ("Restart", (3, 14)),
     ("FactoryReset", (3, 15)),
+    ("GetInstance", (3, 16)),
 ];
 
 const DEVICE_PROPERTIES: &Members = &[
@@ -692,6 +711,7 @@ const DEVICE_PROPERTIES: &Members = &[
     ("DeviceStates", (3, 4)),
     ("Clock", (3, 5)),
     ("PowerLossRestore", (3, 6)),
+    ("Instance", (3, 7)),
 ];
 
 const DEVICE_EVENTS: &Members = &[("HistoryAdded", (3, 1))];
@@ -713,6 +733,8 @@ const ENGINE_METHODS: &Members = &[
     ("SetTrustedLeaders", (3, 14)),
     ("GetHeldStep", (3, 15)),
     ("AcceptHeldStep", (3, 16)),
+    ("GetOutputGroups", (3, 17)),
+    ("MoveSpeakers", (3, 18)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -726,6 +748,7 @@ const ENGINE_PROPERTIES: &Members = &[
     ("MetricsURL", (3, 8)),
     ("TrustedLeaders", (3, 9)),
     ("HeldStep", (3, 10)),
+    ("OutputGroups", (3, 11)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];
@@ -808,7 +831,7 @@ pub fn numbers_json() -> String {
         &mut out,
         "AnywayDevice",
         class_index::DEVICE,
-        CLASS_VERSION,
+        DEVICE_CLASS_VERSION,
         roles::DEVICE,
         objects::DEVICE,
         device_members(),

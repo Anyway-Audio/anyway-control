@@ -351,10 +351,12 @@ pub struct VirtualHost {
     time_of_day: Option<OcaTime>,
     boot_counter: u32,
     restart_count: u32,
+    instance: Option<[u8; 16]>,
     lazy: LazySaver<u16>,
     hardware: Vec<Hw>,
     pending: Option<Pending>,
     outputs: Vec<String>,
+    more_outputs: Vec<(u16, String)>,
     inputs: Vec<String>,
     limits: DeviceLimits,
     phantom_onos: Vec<u32>,
@@ -414,10 +416,12 @@ impl VirtualHost {
             time_of_day: None,
             boot_counter: 0,
             restart_count: 0,
+            instance: None,
             lazy: LazySaver::new(),
             hardware: Vec::new(),
             pending: None,
             outputs: (1..=outputs).map(|n| format!("Output {n}")).collect(),
+            more_outputs: Vec::new(),
             inputs: (1..=inputs).map(|n| format!("Input {n}")).collect(),
             limits: DeviceLimits::SMALL,
             phantom_onos: Vec::new(),
@@ -542,6 +546,13 @@ impl VirtualHost {
     pub fn set_send_status(&mut self, id: EndpointId, status: SenderStatus) {
         self.send_statuses.insert(id.0, status);
         self.notices.push(Notice::Status);
+    }
+
+    /// Outputs beside those it was made with, by number and name
+    /// ([`Host::more_outputs`]), in ascending order.
+    pub fn set_more_outputs(&mut self, outputs: Vec<(u16, String)>) {
+        self.more_outputs = outputs;
+        self.notices.push(Notice::Ports);
     }
 
     /// The device states, besides the store's own.
@@ -735,6 +746,12 @@ impl VirtualHost {
         self.restart_count += 1;
         self.reset_cause = cause;
         self.boot(true);
+    }
+
+    /// The instance GetInstance answers; none by default. A test that
+    /// starts the device anew gives another.
+    pub fn set_instance(&mut self, instance: Option<[u8; 16]>) {
+        self.instance = instance;
     }
 
     /// A power loss and the power back: what waited to be saved lazily is
@@ -1146,9 +1163,12 @@ impl VirtualHost {
                     PortRef::Input(n) => (&mut self.inputs, format!("input {n} named {name}")),
                 };
                 let (PortRef::Output(n) | PortRef::Input(n)) = port;
+                let more = self.more_outputs.iter_mut();
+                let more = more.filter(|_| matches!(port, PortRef::Output(_)));
                 let slot = usize::from(n)
                     .checked_sub(1)
                     .and_then(|i| names.get_mut(i))
+                    .or(more.filter(|(m, _)| *m == n).map(|(_, name)| name).next())
                     .ok_or(Refused::Unknown)?;
                 *slot = name;
                 self.notices.push(Notice::Ports);
@@ -1213,6 +1233,19 @@ impl VirtualHost {
                 (Applied::Done, 0, line)
             }
             #[cfg(feature = "engine")]
+            Change::MoveSpeakers { id } => {
+                let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
+                let speakers = e.output_groups.iter_mut().find(|g| g.kind == 1);
+                let speakers = speakers.ok_or(Refused::Unknown)?;
+                if speakers.next_id != id {
+                    return Err(Refused::OutOfRange);
+                }
+                speakers.now = speakers.next.clone();
+                speakers.state = 1;
+                self.notices.push(Notice::Ports);
+                (Applied::Done, 0, String::from("speakers moved"))
+            }
+            #[cfg(feature = "engine")]
             Change::AcceptStep { by_ns } => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 if e.step_held != Some(by_ns) {
@@ -1257,6 +1290,7 @@ impl VirtualHost {
             Notice::Alerts,
             Notice::Event,
             Notice::ClockGuards,
+            Notice::Ports,
         ]);
         Some(e)
     }
@@ -1284,6 +1318,9 @@ pub struct VirtualEngine {
     pub trusted_leaders: Option<Vec<String>>,
     /// The step the step guard holds, in nanoseconds.
     pub step_held: Option<i64>,
+    /// The groups of its outputs; [`Change::MoveSpeakers`] opens the one of
+    /// kind 1.
+    pub output_groups: Vec<crate::wire::OutputGroupEntry>,
 }
 
 #[cfg(feature = "engine")]
@@ -1388,6 +1425,10 @@ impl crate::engine::EngineFacts for VirtualEngine {
     fn step_held(&self) -> Option<i64> {
         self.step_held
     }
+
+    fn output_groups(&self, out: &mut Vec<crate::wire::OutputGroupEntry>) {
+        out.extend_from_slice(&self.output_groups);
+    }
 }
 
 /// A minimal reading of a description: each `a=rtpmap:` line's encoding,
@@ -1437,6 +1478,9 @@ pub fn read_sdp(sdp: &str) -> Option<StreamFacts> {
 }
 
 impl Host for VirtualHost {
+    fn instance(&self) -> Option<[u8; 16]> {
+        self.instance
+    }
     fn info(&self) -> DeviceFacts {
         DeviceFacts {
             aid: self.aid,
@@ -1481,6 +1525,12 @@ impl Host for VirtualHost {
         Ports {
             outputs: &self.outputs,
             inputs: &self.inputs,
+        }
+    }
+
+    fn more_outputs(&self, f: &mut dyn FnMut(u16, &str)) {
+        for (n, name) in &self.more_outputs {
+            f(*n, name);
         }
     }
 
@@ -1569,6 +1619,7 @@ impl Host for VirtualHost {
                 | Change::DeletePort(_)
                 | Change::SetObjectLabel { .. }
                 | Change::SetTrustedLeaders(_)
+                | Change::MoveSpeakers { .. }
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();

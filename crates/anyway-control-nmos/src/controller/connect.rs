@@ -94,7 +94,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use super::link::{self, Admitted, At, LinkFault, PeerFilter, Reached, Scheme};
+use super::link::{self, Admitted, At, LinkFault, PeerFilter, Reached, Scheme, Via};
 use super::mirror::Entry;
 pub use super::mirror::{CallId, Failure};
 use super::sources::{Copied, Doubt, Holds};
@@ -129,6 +129,13 @@ pub struct Config {
     pub parallel: usize,
     /// The most Senders' transport files read at a time.
     pub sender_reads: usize,
+    /// The most calls of a [`Take`](super::take::Take) at once to one
+    /// address, of every kind together (reads, files of Senders, and one
+    /// more for a request to change): a device answers few connections from
+    /// one address (Anyway's own answer eight, the ninth gets `503`), and
+    /// the bound leaves room under that for others. A lone [`Operation`]
+    /// is not held to it; its own bounds are `parallel` and `sender_reads`.
+    pub per_address: usize,
     /// How old the reads of `/active` and of the Sender's transport file
     /// may be when a change goes out (default 1 s), counted from when they
     /// were asked for: older ones are made again first. For a device that
@@ -167,6 +174,7 @@ impl Default for Config {
             max_items: 256,
             parallel: 4,
             sender_reads: 8,
+            per_address: 5,
             fresh_for: Duration::from_secs(1),
             gather: Duration::from_millis(250),
             error_chars: 200,
@@ -1579,6 +1587,32 @@ impl Outcome {
     }
 }
 
+/// What differs between two ways to one address, in words.
+struct OtherWay(At, At);
+
+impl fmt::Display for OtherWay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let card = |at: At| match at.via {
+            Via::Routes => None,
+            Via::RoutesBy(card) | Via::Heard(card) | Via::Named(card) => Some(card),
+        };
+        match (card(self.0), card(self.1)) {
+            (None, Some(is)) => write!(f, "through the network card {}", is.own),
+            (Some(was), Some(is)) if was.index != is.index => {
+                write!(f, "through another network card, {}", is.own)
+            }
+            (Some(was), Some(is)) if was.own != is.own => {
+                write!(
+                    f,
+                    "through a network card that now has the address {}",
+                    is.own
+                )
+            }
+            _ => f.write_str("in another way"),
+        }
+    }
+}
+
 impl fmt::Display for Outcome {
     /// For a person, in one line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1626,6 +1660,13 @@ impl fmt::Display for Outcome {
                 }
                 f.write_str(")")
             }
+            Outcome::NoAnswer {
+                stage: stage @ (Stage::Before | Stage::Sender),
+                failure: Failure::Busy(_),
+            } => f.write_str(match stage {
+                Stage::Sender => "the sender's device was busy (503); nothing was sent",
+                _ => "the device was busy (503); nothing was sent",
+            }),
             Outcome::NoAnswer { stage, failure } => {
                 f.write_str(match stage {
                     Stage::Before => "no answer; nothing was sent",
@@ -1662,9 +1703,18 @@ impl fmt::Display for Outcome {
                             } else if is.device != was.device {
                                 write!(f, " (another device, {})", is.device)?;
                             } else {
-                                match &is.manifest {
-                                    Some(m) => write!(f, " (at another address, {})", m.addr())?,
-                                    None => f.write_str(" (with no transport file)")?,
+                                match (&was.manifest, &is.manifest) {
+                                    (Some(was), Some(is)) if was.addr() == is.addr() => {
+                                        let file = is.target();
+                                        write!(f, " (with another transport file, {file})")?;
+                                    }
+                                    (Some(was), Some(is)) if was.addr().addr == is.addr().addr => {
+                                        write!(f, " ({})", OtherWay(was.addr(), is.addr()))?;
+                                    }
+                                    (_, Some(m)) => {
+                                        write!(f, " (at another address, {})", m.addr())?;
+                                    }
+                                    (_, None) => f.write_str(" (with no transport file)")?,
                                 }
                             }
                         }
@@ -1687,6 +1737,12 @@ impl fmt::Display for Outcome {
                     write!(f, " (another device, {})", is.device)
                 } else if let (Some(node), true) = (node(is), node(is) != node(was)) {
                     write!(f, " (on another node, {node})")
+                } else if is.control.addr.addr == was.control.addr.addr {
+                    write!(
+                        f,
+                        " (controlled {})",
+                        OtherWay(was.control.addr, is.control.addr)
+                    )
                 } else {
                     write!(f, " (controlled at another address, {})", is.control.addr)
                 }
@@ -1867,7 +1923,8 @@ struct Slot {
     /// Once it is over: whether its change can be put back.
     back: Option<Back>,
     /// Why it is not to be sent, found while a read of its own was
-    /// under way: its outcome once that read is in.
+    /// under way: its outcome once that read is in. Or found while the
+    /// request for several was out: its outcome if the device takes none.
     changed: Option<Outcome>,
     manifest: Manifest,
     /// Its Sender's file, in the operation's list.
@@ -1880,6 +1937,10 @@ struct Slot {
     /// It got no answer to its read of `/active`, and is asked for once
     /// more from then on.
     again_from: Option<Duration>,
+    /// How often a read of it was answered `503`, busy.
+    busy: u8,
+    /// Whether a lost answer to a read of it was asked for once more.
+    lost: bool,
 }
 
 /// One read before a request: when it was asked, and how long the answer
@@ -1963,6 +2024,16 @@ struct FileRead {
 /// and an end for what can never be young enough.
 const MAX_AGAIN: u8 = 20;
 
+/// How long a read waits when a device said `503` and no more: what
+/// Anyway's own devices ask for.
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+/// What a device's `Retry-After` is held to (at least, at most).
+const BUSY_LEAST: Duration = Duration::from_millis(250);
+const BUSY_MOST: Duration = Duration::from_secs(10);
+/// How often one item's read is answered busy, and tried again, before it
+/// is over: a device that is busy for good is said to be.
+const MAX_BUSY: u8 = 20;
+
 impl Slot {
     /// Whether a read of this item is under way.
     fn reading(&self) -> bool {
@@ -1972,6 +2043,13 @@ impl Slot {
     /// Whether it is still before its request.
     fn unsent(&self) -> bool {
         matches!(self.phase, Phase::Before(_) | Phase::Ready)
+    }
+
+    /// Whether a request may still go out for it: it has none out, or only
+    /// the one for several, which a device without bulk refuses. Then each
+    /// would go out alone.
+    fn may_be_sent(&self) -> bool {
+        self.unsent() || matches!(self.phase, Phase::Sent { bulk: true, .. })
     }
 
     /// Whether every read before its request is in: since when.
@@ -2294,6 +2372,11 @@ pub struct Operation {
     /// The question who it is, while it is out.
     identity_calls: usize,
     sender_calls: usize,
+    /// The addresses that a [`Take`](super::take::Take) holds to its bound
+    /// of calls at once: nothing is asked of them until it says otherwise.
+    held_off: BTreeSet<IpAddr>,
+    /// The same for requests to change, which may take one place more.
+    held_off_requests: BTreeSet<IpAddr>,
     no_bulk: bool,
     /// Whether it has asked for anything yet.
     started: bool,
@@ -2307,6 +2390,10 @@ pub struct Operation {
     known_by: Option<IdentifiedBy>,
     /// When the answer that stands was asked for, or the first one.
     who_read: Check,
+    /// How often who answers was asked and the device was busy, and not
+    /// before when it is asked again.
+    who_busy: u8,
+    who_again: Duration,
     /// The same question once more, while the answer still stands; and
     /// that it got none.
     renewal: Option<(CallId, Duration)>,
@@ -2438,6 +2525,8 @@ impl Operation {
                 manifest_read: Check::default(),
                 again: 0,
                 again_from: None,
+                busy: 0,
+                lost: false,
             };
             if gone {
                 Self::finish(&mut slot, Outcome::OldSenderGone);
@@ -2469,6 +2558,8 @@ impl Operation {
             requests: 0,
             identity_calls: 0,
             sender_calls: 0,
+            held_off: BTreeSet::new(),
+            held_off_requests: BTreeSet::new(),
             no_bulk: false,
             started: false,
             device_answers: None,
@@ -2476,6 +2567,8 @@ impl Operation {
             identity: Identity::NotAsked,
             known_by: None,
             who_read: Check::default(),
+            who_busy: 0,
+            who_again: Duration::ZERO,
             renewal: None,
             renewal_lost: false,
             files: vec![FileRead::default(); links.len()],
@@ -2518,8 +2611,9 @@ impl Operation {
         // decided.
         let known = |doubt: Option<Doubt>| doubt.filter(|d| *d != Doubt::NotConfirmed);
         for slot in &mut self.slots {
-            // Out, or over: the device's own answer is what counts.
-            if !slot.unsent() {
+            // Out, or over: the device's own answer is what counts. (Of a
+            // request for several it may be that it takes none.)
+            if !slot.may_be_sent() {
                 continue;
             }
             if let Some(was) = &slot.item.target {
@@ -2563,10 +2657,22 @@ impl Operation {
     }
 
     /// Sends nothing more: what is not out ends as [`Outcome::Stopped`].
-    /// What is out goes on: its answer is taken, and its result read.
+    /// What is out goes on: its answer is taken, and its result read. When
+    /// that answer is that the device takes no request for several, none
+    /// goes out for each.
     pub fn stop_unsent(&mut self) {
-        for slot in self.slots.iter_mut().filter(|s| s.unsent()) {
-            Self::finish(slot, Outcome::Stopped);
+        for slot in self.slots.iter_mut().filter(|s| s.may_be_sent()) {
+            if slot.unsent() {
+                // A read of its own that is out is no longer waited for: its
+                // answer finds no item to take it, so its place is given
+                // back here, or it would be held for ever.
+                if matches!(slot.phase, Phase::Before(Some(_))) {
+                    self.in_flight -= 1;
+                }
+                Self::finish(slot, Outcome::Stopped);
+            } else {
+                Self::stop(slot, Outcome::Stopped);
+            }
         }
     }
 
@@ -2635,6 +2741,18 @@ impl Operation {
             || (self.started && self.slots.iter().any(Slot::unsent))
     }
 
+    /// Whether it has nothing out and waits only for the time that a busy
+    /// device asked for: it keeps no place among those being read.
+    pub(super) fn resting(&self, now: Duration) -> bool {
+        let out = self.in_flight + self.requests + self.identity_calls + self.sender_calls;
+        let busy = self.who_again > now
+            || self
+                .slots
+                .iter()
+                .any(|s| s.busy > 0 && s.unsent() && s.changed.is_none());
+        self.is_busy() && out == 0 && busy && self.wake_at(now).is_none_or(|at| at > now)
+    }
+
     /// By what the device was known to be the right one; `None` while that
     /// is not known, and when it never was.
     pub fn identified_by(&self) -> Option<IdentifiedBy> {
@@ -2651,11 +2769,14 @@ impl Operation {
 
     /// From when the question who answers there is to be asked (again).
     fn who_from(&self) -> Option<Duration> {
+        if self.held_off.contains(&self.control.addr.addr.ip()) {
+            return None;
+        }
         let mut unsent = self.slots.iter();
         if !unsent.any(|s| s.unsent() && s.changed.is_none()) {
             return None;
         }
-        match self.identity {
+        let from = match self.identity {
             Identity::NotAsked | Identity::List(None) => Some(Duration::ZERO),
             Identity::Known(_) if self.renewal.is_none() => {
                 let early = self.who_read.took * 2;
@@ -2663,7 +2784,8 @@ impl Operation {
                 Some(from.max(self.who_read.came()))
             }
             _ => None,
-        }
+        };
+        from.map(|from| from.max(self.who_again))
     }
 
     fn ask_who(&mut self, now: Duration) -> Call {
@@ -2739,6 +2861,38 @@ impl Operation {
         }
         self.identity_calls -= 1;
         let renewed = self.renewal.take_if(|(c, _)| *c == id);
+        if let Some(wait) = Self::busy_wait(reply) {
+            // Busy: asked again when it said, as often as a read.
+            if renewed.is_none() {
+                self.who_read.answered(now);
+            }
+            match self.busy_until(now, self.who_busy, wait) {
+                Some(until) => {
+                    self.who_busy += 1;
+                    self.who_again = until;
+                    if renewed.is_none() {
+                        self.identity = match self.identity {
+                            Identity::List(_) => Identity::List(None),
+                            _ => Identity::NotAsked,
+                        };
+                    }
+                }
+                // What was said before still stands, as long as it is good:
+                // that is asked again when it is not, and the answer to
+                // that ends the items.
+                None if renewed.is_some() && now <= self.who_until() => {
+                    self.who_again = now + wait;
+                }
+                None => {
+                    let (stage, failure) = (Stage::Before, Failure::Busy(wait));
+                    for slot in self.slots.iter_mut().filter(|s| s.may_be_sent()) {
+                        Self::stop(slot, Outcome::NoAnswer { stage, failure });
+                    }
+                    self.identity = Identity::Refused;
+                }
+            }
+            return true;
+        }
         let by = match self.identity {
             Identity::Node(_) => IdentifiedBy::Node,
             Identity::Known(by) => by,
@@ -2813,7 +2967,7 @@ impl Operation {
                     self.identity = Identity::Known(by);
                     self.known_by = Some(by);
                 }
-                Some(outcome) if slot.unsent() => Self::stop(slot, outcome),
+                Some(outcome) if slot.may_be_sent() => Self::stop(slot, outcome),
                 Some(_) => {}
             }
         }
@@ -2969,10 +3123,32 @@ impl Operation {
         None
     }
 
+    /// How long a device asks to be left alone, when `reply` says it is
+    /// busy: `503` to a read, at its `Retry-After` (held to 250 ms at
+    /// least and 10 s at most).
+    fn busy_wait(reply: &Reply) -> Option<Duration> {
+        match reply {
+            Reply::Failed(Failure::Busy(wait)) => Some(*wait),
+            Reply::Answer { status: 503, .. } => Some(BUSY_WAIT),
+            _ => None,
+        }
+        .map(|wait| wait.clamp(BUSY_LEAST, BUSY_MOST))
+    }
+
+    /// Until when an item that was answered busy `tried` times waits: not
+    /// at all (`None`) when it has tried enough, or the wait would end at
+    /// or after the time of a scheduled change, which must not be sent
+    /// late.
+    fn busy_until(&self, now: Duration, tried: u8, wait: Duration) -> Option<Duration> {
+        let until = now + wait;
+        let late = matches!(self.when, When::At { due, .. } if until >= due);
+        (tried < MAX_BUSY && !late).then_some(until)
+    }
+
     /// Whether one more read of the device may start. While something is
     /// still to be sent one place fewer: it is the request's.
     fn may_read(&self) -> bool {
-        self.free_reads() > 0
+        self.free_reads() > 0 && !self.held_off.contains(&self.control.addr.addr.ip())
     }
 
     fn free_reads(&self) -> usize {
@@ -2994,6 +3170,19 @@ impl Operation {
     /// the reads bring in.)
     fn may_send(&self) -> bool {
         self.requests < self.config.parallel.max(1)
+            && !self
+                .held_off_requests
+                .contains(&self.control.addr.addr.ip())
+    }
+
+    /// Nothing is asked of these addresses until this is said again: the
+    /// [`Take`](super::take::Take) has as many calls out to each as it
+    /// allows.
+    /// A request to change may take one place more than a read: it is the
+    /// call that counts, and what is read is young only until it is sent.
+    pub(super) fn hold_off(&mut self, reads: BTreeSet<IpAddr>, requests: BTreeSet<IpAddr>) {
+        self.held_off = reads;
+        self.held_off_requests = requests;
     }
 
     /// The Sender's file that is to be read next, by one of the items that
@@ -3007,6 +3196,10 @@ impl Operation {
             .iter()
             .enumerate()
             .filter(|(_, s)| s.unsent() && s.manifest == Manifest::Needed && s.changed.is_none())
+            .filter(|(_, s)| {
+                s.link()
+                    .is_none_or(|l| !self.held_off.contains(&l.addr().addr.ip()))
+            })
             .map(|(i, s)| (i, self.file_from(s)))
             .min_by_key(|(_, at)| *at)
     }
@@ -3320,12 +3513,17 @@ impl Operation {
     }
 
     /// Ends an item that is not to be sent: at once, or, while a read
-    /// of its own is under way, when that read is in.
+    /// of its own is under way, when that read is in. One that is out in a
+    /// request for several ends so only if the device takes none. What is
+    /// over stays as it is.
     fn stop(slot: &mut Slot, outcome: Outcome) {
+        if slot.phase == Phase::Done {
+            return;
+        }
         if slot.changed == Some(Outcome::TooLate) && matches!(outcome, Outcome::NoAnswer { .. }) {
             // It was late because nobody answered: that is the reason.
             slot.changed = Some(outcome);
-        } else if slot.reading() {
+        } else if slot.reading() || !slot.unsent() {
             slot.changed.get_or_insert(outcome);
         } else {
             Self::finish(slot, outcome);
@@ -3410,6 +3608,7 @@ impl Operation {
     fn sent(&mut self, now: Duration, i: usize, unanswered: Option<Failure>) {
         let (not_before, tries_left) = self.first_read(now);
         let slot = &mut self.slots[i];
+        slot.changed = None;
         slot.phase = Phase::After {
             call: None,
             not_before,
@@ -3447,6 +3646,34 @@ impl Operation {
             .position(|s| s.phase == Phase::Before(Some(id)))
         {
             self.in_flight -= 1;
+            if let Some(wait) = Self::busy_wait(&reply) {
+                let until = self.busy_until(now, self.slots[i].busy, wait);
+                let slot = &mut self.slots[i];
+                slot.busy += 1;
+                match until {
+                    // Asked again when it asked for that.
+                    Some(until) if slot.changed.is_none() => {
+                        slot.again_from = Some(until);
+                        slot.phase = Phase::Before(None);
+                    }
+                    // Found changed meanwhile: nothing is read of it any
+                    // more, so this read is in, and it ends if no other
+                    // is out.
+                    Some(_) => {
+                        slot.phase = Phase::Ready;
+                        slot.active_read.answered(now);
+                        Self::settle(slot);
+                    }
+                    None => {
+                        slot.phase = Phase::Ready;
+                        slot.active_read.answered(now);
+                        let (stage, failure) = (Stage::Before, Failure::Busy(wait));
+                        Self::stop(slot, Outcome::NoAnswer { stage, failure });
+                        Self::settle(slot);
+                    }
+                }
+                return;
+            }
             let side = self.side;
             let silent = matches!(
                 reply,
@@ -3506,13 +3733,14 @@ impl Operation {
                 Err(outcome) => {
                     // One lost answer is not a dead device: each read is
                     // asked for once more.
-                    if silent && slot.changed.is_none() && slot.again_from.is_none() {
+                    if silent && slot.changed.is_none() && !slot.lost {
                         let refused = outcome
                             == Outcome::NoAnswer {
                                 stage: Stage::Before,
                                 failure: Failure::NoConnection,
                             };
                         let wait = if refused { ASK_AGAIN } else { Duration::ZERO };
+                        slot.lost = true;
                         slot.again_from = Some(now + wait);
                         slot.phase = Phase::Before(None);
                         return;
@@ -3536,6 +3764,37 @@ impl Operation {
             self.sender_calls -= 1;
             for read in self.files.iter_mut().filter(|f| f.out == Some(id)) {
                 read.out = None;
+            }
+            if let Some(wait) = Self::busy_wait(&reply) {
+                for i in of {
+                    let until = self.busy_until(now, self.slots[i].busy, wait);
+                    let slot = &mut self.slots[i];
+                    slot.busy += 1;
+                    match until {
+                        // Asked for again when it asked for that.
+                        Some(until) if slot.changed.is_none() => {
+                            slot.manifest = Manifest::Needed;
+                            if let Some(n) = slot.file {
+                                self.files[n].asked = Some(until.saturating_sub(FILE_EVERY));
+                            }
+                        }
+                        // Found changed meanwhile: this read is in.
+                        Some(_) => {
+                            slot.manifest = Manifest::Same;
+                            slot.manifest_read.answered(now);
+                            Self::settle(slot);
+                        }
+                        None => {
+                            slot.manifest = Manifest::Same;
+                            slot.manifest_read.answered(now);
+                            let (stage, failure) = (Stage::Sender, Failure::Busy(wait));
+                            Self::stop(slot, Outcome::NoAnswer { stage, failure });
+                            Self::settle(slot);
+                        }
+                    }
+                }
+                self.join_files();
+                return;
             }
             // A device that says nothing is not asked for its other
             // files either: each would take as long.
@@ -3806,7 +4065,10 @@ impl Operation {
             } => {
                 self.no_bulk = true;
                 for &i in sent {
-                    self.slots[i].phase = Phase::Ready;
+                    let slot = &mut self.slots[i];
+                    slot.phase = Phase::Ready;
+                    // Stopped meanwhile, or another device answers there.
+                    Self::settle(slot);
                 }
             }
             Reply::Answer { status, body } => {

@@ -18,6 +18,9 @@
 //! guard's held step (a step of the grandmaster's time beyond the engine's
 //! limit, held until accepted). The engine keeps them; the face checks
 //! what a controller sends and passes it to the host as a [`Change`].
+//!
+//! Class version 4 adds the groups of outputs: which sound device of the
+//! engine's computer each output port is of, and how that device fares.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -29,17 +32,18 @@ use anyway_control_device::model::{
     PropertyInfo, TypeDesc, OCA_AGENT,
 };
 use anyway_control_device::ocp1::Params;
-use anyway_control_device::{impl_agent, AgentBase, Context, Object};
+use anyway_control_device::{impl_agent, AgentBase, Context, Object, MAX_TEXT_LEN};
 
 use crate::change::{Change, ChangeSource};
+use crate::control_network::cut;
 use crate::host::{with, Cell, Host};
 use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
     output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, EventEntry,
-    EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, StreamSeenEntry,
-    TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, EVENT, EVENTS_CLEARED,
-    FOUND_DEVICE, HEALTH, HELD_STEP, STREAM_SEEN, TRUSTED_LEADERS,
+    EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
+    StreamSeenEntry, TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, EVENT,
+    EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
 };
 
 /// The most items one page carries.
@@ -51,6 +55,9 @@ pub const CLOCK_HISTORY_MAX: u16 = 300;
 /// The most grandmasters a trusted-leader list holds (as Anyway Stream's
 /// allow-list does).
 pub const TRUSTED_LEADERS_MAX: usize = 64;
+
+/// The most groups of outputs GetOutputGroups answers.
+pub const OUTPUT_GROUPS_MAX: usize = 64;
 
 /// A list's total and generation, with a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +105,44 @@ pub trait EngineFacts {
     /// when it changes.
     fn step_held(&self) -> Option<i64> {
         None
+    }
+    /// The groups its output ports are in, in the order of their numbers;
+    /// none (the default) for an engine that plays on one device. A host
+    /// pushes [`Notice::Ports`](crate::model::Notice::Ports) when they
+    /// change.
+    fn output_groups(&self, out: &mut Vec<OutputGroupEntry>) {
+        let _ = out;
+    }
+}
+
+pub(crate) fn groups_of(e: &dyn EngineFacts) -> Vec<OutputGroupEntry> {
+    let mut all = Vec::new();
+    e.output_groups(&mut all);
+    all.truncate(OUTPUT_GROUPS_MAX);
+    for g in &mut all {
+        for text in [&mut g.name, &mut g.now, &mut g.next] {
+            let end = cut(text, MAX_TEXT_LEN).len();
+            text.truncate(end);
+        }
+        // Half an ID names nothing, and a name without one cannot be
+        // chosen; and only the speakers go anywhere.
+        if g.kind != 1 || g.next_id.is_empty() || g.next_id.len() > MAX_TEXT_LEN {
+            g.next.clear();
+            g.next_id.clear();
+        }
+    }
+    all
+}
+
+/// Whether the speakers may be moved to the output `id`: they are silent
+/// now, and that is the one they would go to.
+fn may_move(e: &dyn EngineFacts, id: &str) -> Result<(), OcaStatus> {
+    let all = groups_of(e);
+    let speakers = all.iter().find(|g| g.kind == 1);
+    match speakers.filter(|g| matches!(g.state, 2 | 3)) {
+        None => Err(OcaStatus::InvalidRequest),
+        Some(g) if id.is_empty() || g.next_id != id => Err(OcaStatus::ParameterOutOfRange),
+        Some(_) => Ok(()),
     }
 }
 
@@ -281,6 +326,13 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             TypeDesc::Struct(&HELD_STEP),
             g::GET_HELD_STEP,
         ),
+        property(
+            "OutputGroups",
+            g::PROP_OUTPUT_GROUPS,
+            "Vec<AnywayOutputGroup>",
+            TypeDesc::List(&TypeDesc::Struct(&OUTPUT_GROUP)),
+            g::GET_OUTPUT_GROUPS,
+        ),
     ],
     methods: &[
         method(
@@ -432,6 +484,22 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[param("By", "OcaInt64", TypeDesc::I64)],
             &[],
         ),
+        method(
+            "GetOutputGroups",
+            g::GET_OUTPUT_GROUPS,
+            &[],
+            &[param(
+                "Groups",
+                "Vec<AnywayOutputGroup>",
+                TypeDesc::List(&TypeDesc::Struct(&OUTPUT_GROUP)),
+            )],
+        ),
+        method(
+            "MoveSpeakers",
+            g::MOVE_SPEAKERS,
+            &[param("ID", "OcaString", TypeDesc::String)],
+            &[],
+        ),
     ],
     events: &[EventInfo {
         name: "EventAdded",
@@ -464,6 +532,7 @@ pub(crate) struct EngineShown {
     pub events: Vec<EventEntry>,
     pub trusted: Option<TrustedLeadersEntry>,
     pub held: Option<HeldStepEntry>,
+    pub groups: Option<Vec<OutputGroupEntry>>,
 }
 
 /// The alerts of `standing` acknowledged as their text reads now, in
@@ -495,15 +564,16 @@ pub struct AnywayEngine {
     cleared: EventsClearedEntry,
     told_trusted: TrustedLeadersEntry,
     told_held: HeldStepEntry,
+    told_groups: Vec<OutputGroupEntry>,
 }
 
 impl AnywayEngine {
     pub(crate) fn new(cell: Cell) -> AnywayEngine {
         // What the engine boots with is what controllers are told from: a list
         // on, or a step held, at start is raised when it changes.
-        let (told_trusted, told_held) = with(&*cell, |h| {
+        let (told_trusted, told_held, told_groups) = with(&*cell, |h| {
             h.engine()
-                .map(|e| (trusted_of(e), held_of(e)))
+                .map(|e| (trusted_of(e), held_of(e), groups_of(e)))
                 .unwrap_or_default()
         });
         AnywayEngine {
@@ -516,6 +586,7 @@ impl AnywayEngine {
             cleared: EventsClearedEntry::default(),
             told_trusted,
             told_held,
+            told_groups,
         }
     }
 
@@ -589,6 +660,10 @@ impl AnywayEngine {
             self.told_alerts = Some(a);
         }
         self.settle_guards(cx, shown.trusted, shown.held);
+        if let Some(groups) = shown.groups.filter(|g| *g != self.told_groups) {
+            cx.property_changed(g::PROP_OUTPUT_GROUPS, &groups);
+            self.told_groups = groups;
+        }
         for e in shown.events {
             if e.seq > self.told_event {
                 self.told_event = e.seq;
@@ -603,12 +678,14 @@ fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
 }
 
 /// What a method of AnywayEngine needs: reads are Read; acknowledging an
-/// alert and clearing the events are Operate, as routing is; the PTP
+/// alert, clearing the events and moving the speakers are Operate, as routing is; the PTP
 /// guards (the trusted-leader list, accepting a held step) are
 /// Administer, as the clock settings are.
 pub fn method_need(method: MethodId) -> anyway_control_device::Need {
     match method {
-        g::ACKNOWLEDGE_ALERT | g::CLEAR_EVENTS => anyway_control_device::Need::Operate,
+        g::ACKNOWLEDGE_ALERT | g::CLEAR_EVENTS | g::MOVE_SPEAKERS => {
+            anyway_control_device::Need::Operate
+        }
         g::SET_TRUSTED_LEADERS | g::ACCEPT_HELD_STEP => anyway_control_device::Need::Administer,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
     }
@@ -802,6 +879,16 @@ impl Object for AnywayEngine {
                     }
                 })?;
                 self.settle_guards(cx, Some(after.0), Some(after.1));
+                Ok(0)
+            }
+            g::GET_OUTPUT_GROUPS => {
+                inputs::<()>(param_count, params)?;
+                output(out, &with(&*self.cell, |h| facts(&*h, groups_of))?)
+            }
+            g::MOVE_SPEAKERS => {
+                let (id,) = inputs::<(String,)>(param_count, params)?;
+                let change = Change::MoveSpeakers { id: id.clone() };
+                self.edit(cx, change, |e| may_move(e, &id))?;
                 Ok(0)
             }
             GET_LABEL => {

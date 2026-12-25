@@ -9,6 +9,7 @@
 
 mod interrupt;
 mod journal;
+mod output;
 mod session;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -179,6 +180,7 @@ async fn run(args: Args) -> Result<bool, String> {
 
 #[tokio::main]
 async fn main() {
+    output::end_when_output_cannot_be_written("anyway-nmos-control");
     let code = match run(Args::parse()).await {
         Ok(true) => 0,
         Ok(false) => 1,

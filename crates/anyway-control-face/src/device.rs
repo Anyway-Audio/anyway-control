@@ -5,6 +5,9 @@
 //! standard classes have no place for, on every core device. A class
 //! derived from OcaAgent with a proprietary class ID; its members are at
 //! level 3 (AES70-1-2024 6.2.2.6.1).
+//!
+//! Class version 2 adds the instance: which running device answers
+//! ([`Host::instance`]).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -100,7 +103,7 @@ const ENDPOINT: ParamInfo = param("Endpoint", "OcaUint32", TypeDesc::U32);
 pub static ANYWAY_DEVICE: ClassInfo = ClassInfo {
     name: "AnywayDevice",
     class_id: &CLASS_ID,
-    version: numbers::CLASS_VERSION,
+    version: numbers::DEVICE_CLASS_VERSION,
     parent: Some(&OCA_AGENT),
     is_abstract: false,
     deprecated: false,
@@ -146,6 +149,13 @@ pub static ANYWAY_DEVICE: ClassInfo = ClassInfo {
             "Vec<AnywayPowerLossRestore>",
             TypeDesc::List(&TypeDesc::Struct(&POWER_LOSS)),
             d::GET_POWER_LOSS_RESTORE,
+        ),
+        property(
+            "Instance",
+            d::PROP_INSTANCE,
+            "OcaBlobFixedLen<16>",
+            TypeDesc::Array(&TypeDesc::U8, 16),
+            d::GET_INSTANCE,
         ),
     ],
     methods: &[
@@ -280,6 +290,16 @@ pub static ANYWAY_DEVICE: ClassInfo = ClassInfo {
                 TypeDesc::Array(&TypeDesc::U8, 16),
             )],
             &[],
+        ),
+        method(
+            "GetInstance",
+            d::GET_INSTANCE,
+            &[],
+            &[param(
+                "Instance",
+                "OcaBlobFixedLen<16>",
+                TypeDesc::Array(&TypeDesc::U8, 16),
+            )],
         ),
     ],
     events: &[EventInfo {
@@ -747,6 +767,13 @@ impl Object for AnywayDevice {
                     self.told.power = Some(now);
                 }
                 Ok(0)
+            }
+            d::GET_INSTANCE => {
+                none(param_count, params)?;
+                // All zero would make every device that says it one.
+                let said = with(&*self.cell, |h| h.instance());
+                let said = said.filter(|i| *i != [0; 16]);
+                output(out, &said.ok_or(OcaStatus::NotImplemented)?)
             }
             d::RESTART => {
                 none(param_count, params)?;

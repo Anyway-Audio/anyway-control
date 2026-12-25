@@ -15,7 +15,7 @@ publish = false
 readme = "README.md"
 
 [dependencies]
-anyway-control-nmos = { path = "../anyway-control-nmos", version = "=0.1.0-beta.12" }
+anyway-control-nmos = { path = "../anyway-control-nmos", version = "=0.1.0-beta.13" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 # Reads the request head. MIT OR Apache-2.0.
 httparse = "=1.10.1"
@@ -57,6 +57,9 @@ client = ["controller", "dep:anyway-http", "anyway-http/client", "dep:tokio-tung
 browse = ["controller", "dep:anyway-dns", "dep:anyway-http", "anyway-http/client", "dep:libc", "dep:windows-sys"]
 
 [dev-dependencies]
+# As a build has it once some crate of it turns this on (anyway-dns does, for
+# Windows' cards with a 169.254 address).
+if-addrs = { version = "=0.16.0", features = ["link-local"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 serde_json = "1.0.157"
 # Drivers on loopback alone, for tests/browse_loopback.rs.

@@ -16,7 +16,7 @@ Alliance or the Audio Engineering Society.
 
 ## Status
 
-Beta releases, at `0.1.0-beta.12`. Any release may break the
+Beta releases, at `0.1.0-beta.13`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
 nine published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
 `-net`, `-discovery`, `-web`, `-face`, the device core's AES70 face, and
@@ -40,20 +40,36 @@ What the first beta promises, and what it does not (in full:
 ## Install
 
 The crates are beta releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-beta.12`:
+picked by a plain requirement. These commands install `0.1.0-beta.13`:
 
-    cargo add anyway-control-model@=0.1.0-beta.12 anyway-control-ocp1@=0.1.0-beta.12
-    cargo add anyway-control-device@=0.1.0-beta.12 anyway-control-client@=0.1.0-beta.12
-    cargo add anyway-control-net@=0.1.0-beta.12 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-beta.12 --features net
-    cargo add anyway-control-web@=0.1.0-beta.12
-    cargo add anyway-control-face@=0.1.0-beta.12 --features std,engine
-    cargo add anyway-control-nmos@=0.1.0-beta.12
+    cargo add anyway-control-model@=0.1.0-beta.13 anyway-control-ocp1@=0.1.0-beta.13
+    cargo add anyway-control-device@=0.1.0-beta.13 anyway-control-client@=0.1.0-beta.13
+    cargo add anyway-control-net@=0.1.0-beta.13 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-beta.13 --features net
+    cargo add anyway-control-web@=0.1.0-beta.13
+    cargo add anyway-control-face@=0.1.0-beta.13 --features std,engine
+    cargo add anyway-control-nmos@=0.1.0-beta.13
+
+## Download
+
+From the first release made by `release.yml` on, the command line programs are
+ready-made on the
+[release page](https://github.com/Anyway-Audio/anyway-control/releases) (pre-releases
+for now; earlier releases have none): `anyway-control` (an AES70 controller),
+`anyway-nmos-control` (an NMOS controller) and `anyway-nmos-registry` (an
+NMOS registry), three in each archive.
+
+- Linux (x86-64, arm64; glibc 2.35 or later, or Alpine and other musl systems) and macOS on Apple silicon:
+  `curl -fsSL https://raw.githubusercontent.com/Anyway-Audio/anyway-control/main/scripts/install.sh | sh`
+  (read it first if you like). It checks the download and installs into `~/.local/bin`.
+- Windows x86-64: the `.zip` of the release page; unpack it. Not signed: SmartScreen may warn.
+- The macOS programs are not signed or notarized yet; the script's download runs as it is.
+- Check a file yourself: [docs/verifying-downloads.md](docs/verifying-downloads.md).
 
 ## Quick start
 
-The command-line controller, `anyway-control`, is built from this repository
-(it is not published). The `virtual-amp` example of `anyway-control-net` is a
+The command-line controller, `anyway-control`, is on the release pages
+(above), or built from this repository (it is not on crates.io). The `virtual-amp` example of `anyway-control-net` is a
 two-channel amplifier you can control with it. See the
 [wiki](https://github.com/Anyway-Audio/anyway-control/wiki) for walkthroughs.
 

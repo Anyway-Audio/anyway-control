@@ -49,7 +49,7 @@ fn the_classes_have_the_registers_members_ids_and_versions() {
             &ANYWAY_DEVICE,
             device_members(),
             class_index::DEVICE,
-            numbers::CLASS_VERSION,
+            numbers::DEVICE_CLASS_VERSION,
         ),
         (
             &ANYWAY_ENGINE,
@@ -170,4 +170,30 @@ fn the_faces_device_ids_are_nmoss() {
         id::DEVICE_ID_NAMESPACE,
         *anyway_control_nmos::DEVICE_ID_NAMESPACE.as_bytes()
     );
+}
+
+#[test]
+fn receiver_flags_are_single_bits_each_once_and_the_register_names_them() {
+    use anyway_control_face::numbers::flags;
+    let all = [
+        flags::UNIT_REPLACED,
+        flags::RENAMED,
+        flags::CLOCK_HOLDOVER,
+        flags::CLOCK_CHANGED,
+        flags::STREAM_CLOCK,
+        flags::SECOND_PATH_NOT_PLAYED,
+        flags::NAME_CONFLICT,
+        flags::FIRST_PATH_DOWN,
+        flags::SECOND_PATH_DOWN,
+        flags::RESYNCING,
+        flags::CHANNELS_MISSING,
+    ];
+    assert!(all.iter().all(|f| f.count_ones() == 1));
+    assert_eq!(
+        all.iter().fold(0, |a, f| a | f).count_ones(),
+        11,
+        "each once"
+    );
+    assert_eq!(flags::CHANNELS_MISSING, 1024);
+    assert!(numbers::numbers_json().contains("\"channels_missing\": 1024"));
 }

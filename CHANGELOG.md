@@ -7,7 +7,40 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
-## Unreleased
+## 0.1.0-beta.13 (2026-12-25), programs to download, output groups and blocks of outputs, a take of many receivers that works
+
+The nine crates on crates.io move to `0.1.0-beta.13` together, each requiring the others at exactly that version. They require `anyway-http` at `0.1.0-beta.14`, `anyway-dns` at `0.1.0-beta.13` and `anyway-trust` at `0.1.0-beta.11`, crates of Anyway Base.
+
+### What breaks, and what to change
+
+One, in a test helper. `scripts/semver-report.sh` finds no other break against `0.1.0-beta.12`; what is new in the `controller` feature is additive (`Failure` and `Config` are `#[non_exhaustive]`, the new methods of `Host` and `EngineFacts` have defaults).
+
+1. `anyway-control-face`, **Breaking:** `VirtualEngine.output_groups` (feature `engine`, module `testing`): `VirtualEngine` has a new public field. **Change:** a literal `VirtualEngine { .. }` gets `output_groups: Vec::new()`, or ends with `..Default::default()` (it implements `Default`).
+
+### New
+
+- **Programs to download.** `anyway-control`, `anyway-nmos-control` and `anyway-nmos-registry` are on the release page as ready-made archives (`.github/workflows/release.yml`, started by a `v*` tag): Linux x86-64 and arm64 (glibc 2.35 or later; both also static, on musl), macOS on Apple silicon (not signed or notarized yet) and Windows x86-64 (not signed). Each has the licence texts and third-party notices, a `SHA256SUMS` file and a build attestation (docs/verifying-downloads.md). `scripts/install.sh` downloads, checks and installs them on Linux and macOS.
+- **Outputs in blocks** (`anyway-control-face`). `Host::more_outputs` lists output ports whose numbers don't follow on from the others, as of a second sound output of the machine (257 and on). They are listed, named and routed to like the others; AddPort and DeletePort go on meaning the ports of `Host::ports`. The contract (ascending, after the last of `ports`, none twice, at most 65,535) is asserted in a debug build, and a receiver's channel map is checked against the outputs with their numbers made once (10,000 entries with 1,024 outputs took 35 ms).
+- **Output groups** (`anyway-control-face`, feature `engine`). AnywayEngine is class version 4: GetOutputGroups (method 3.17) and OutputGroups (property 3.11) say which sound device of the engine's computer each output port is of, and whether it is there (`EngineFacts::output_groups`, none by default). The group that is the computer's own choice says which output the computer uses now (Next, NextID; both empty when the host gives no ID), and MoveSpeakers(id) (3.18, `Change::MoveSpeakers`) has it play there, only while it is silent and only on the output the person was shown.
+- **Which engine is this** (`anyway-control-face`). AnywayDevice is class version 2: GetInstance (method 3.16) and Instance (property 3.7) answer 16 random bytes the host drew when it started (`Host::instance`; none by default, which answers NotImplemented). A controller can tell one device at two addresses from two devices with one device ID (cards cloned from one image). It is no authentication. `numbers::DEVICE_CLASS_VERSION` is new; `CLASS_VERSION` stays 1.
+- **A new receiver flag** (`anyway-control-face`): 1024, `flags::CHANNELS_MISSING` (`channels_missing` in `numbers.json`): the send lost channels this subscription uses, and the others play on.
+- `anyway-control-nmos` (feature `controller`): `Config::per_address` and `Failure::Busy`; `anyway-control-nmos-net`: `Head::retry_after`.
+
+### Fixed in `anyway-nmos-control` and `anyway-control-nmos` (feature `controller`)
+
+- **A take of 15 or more Receivers from one device** left part or all undone, with "the sender's device did not answer; nothing was sent (the answer could not be read)". Anyway's own devices answer eight connections from one address at once and say `503` to the ninth, and a `503` to the read of a Sender's file ended the item. A Take now holds its calls to one address, of every kind together, to `Config::per_address` (5 by default; a request to change may take one more place), and a `503` to a read before the change is a wait and a new try: at the device's `Retry-After` (a second if it says none, 250 ms to 10 s), at most 20 times, never past the time of a scheduled take. What is still busy then is said as "the device was busy (503); nothing was sent". Against five real Routes (beta.5), takes of 10, 15, 30 and 50 Receivers, 20 each: all 2,100 changed (before: 15 Receivers 88 of 300 reported done, 30: 176 of 600, 50: 199 of 1,000). A `503` to a request to change is as before.
+- **A take that never ended**, with some changes left at "waiting for the device": a device took no request for several Receivers or Senders at once (`404`, `405` or `501`) and, while that request was out, something else answered at its address or it no longer said who it is. Those changes now end with that as the reason, and nothing is sent. After `stop_unsent` (on a `Take` or an `Operation`) a device that had refused the request for several was still sent each change alone: now none follows (`Outcome::Stopped`), and a stopped change stays stopped, whatever a read still out says. A read of `/active` still out kept its place for ever, so with `Config::parallel` of 1 a change already sent never got its confirmation: the place is given back.
+- **The words** where a Take stops because something changed meanwhile: a device reached through another network card was said to be "at another address", with the same address behind it; now the card is named by its address. A sender whose transport file is another one at the same place is said to have that, with the file's path.
+- **The registry in use** could go from the list, though it had just answered, when this computer's network changed and more than 64 registries were remembered: the best word on an address that answers, or did in the last two minutes, is now the last to be forgotten. Nodes that were known already were not read when the registry in use was found no more while it still answered: the list stayed empty until something found changed again. `Sources::take_events` could tell a resource as removed that it had never told as added; it now keeps the IDs of what it told (some 30 bytes each).
+- `list` of `anyway-nmos-control` with a `--wait` under 6 s said that no registry and no Node was found where two were there and a person had to choose. It says that now.
+
+### Fixed in all three programs
+
+- **Fixed** `anyway-control`, `anyway-nmos-control` and `anyway-nmos-registry`: a program that could not write its output (a full disk, `/dev/full`) panicked (exit 101) with a message that went to the same place, so nothing was seen. It now ends with exit 1 and one line on stderr (`anyway-control: cannot write its output: No space left on device (os error 28)`). A closed pipe (`anyway-control ... | head`) used to panic too; it now ends quietly with exit 141, as a shell command does.
+
+### Fixed in `anyway-control-nmos`
+
+- When an immediate activation (`activate_immediate`) is refused by the device (a `400` or `500`), `/staged` of that Sender or Receiver goes back to what it was before that request, not to `/active`, so earlier staging stays. Before, what the refused request staged stayed there, and a later request for another Sender used it. It holds for `PATCH` and for the bulk endpoints, each entry for itself; scheduled activations (`202`) are as before. If anything staged more meanwhile, that is kept and nothing is put back (`Connection::staged_back`, new).
 
 ## 0.1.0-beta.12 (2026-12-23), an NMOS controller for a terminal, the secure transport in a WebSocket, every IS-12 change told
 

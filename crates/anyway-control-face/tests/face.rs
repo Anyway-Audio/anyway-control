@@ -258,7 +258,7 @@ fn the_objects_are_found_by_role_with_their_class_ids() {
         objects::DEVICE,
         anyway_control_device::model::MethodId {
             level: 3,
-            index: 16,
+            index: 17,
         },
         &(),
     );
@@ -1473,6 +1473,44 @@ fn latencies_and_link_offsets() {
     assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
 }
 
+/// Which running device answers: the same on every connection, another after a start, and
+/// NotImplemented where the host says none.
+#[test]
+fn the_instance_is_the_hosts_and_the_same_on_every_connection() {
+    let mut r = rig();
+    let mut viewer = r.peer(Role::Viewer);
+    let version = |p: &mut Peer, r: &mut Rig| {
+        let id: (OcaClassIdentification,) = p
+            .call(
+                &mut r.dev,
+                objects::DEVICE,
+                oca_root::GET_CLASS_IDENTIFICATION,
+                &(),
+            )
+            .unwrap();
+        id.0.class_version
+    };
+    assert_eq!(version(&mut viewer, &mut r), 2);
+    let read = |p: &mut Peer, r: &mut Rig| -> Result<([u8; 16],), OcaStatus> {
+        p.call(&mut r.dev, objects::DEVICE, d::GET_INSTANCE, &())
+    };
+    assert_eq!(read(&mut viewer, &mut r), Err(OcaStatus::NotImplemented));
+    // Zeros would make every device that says them one.
+    r.host.lock().set_instance(Some([0; 16]));
+    assert_eq!(read(&mut viewer, &mut r), Err(OcaStatus::NotImplemented));
+    let first = [0x11; 16];
+    r.host.lock().set_instance(Some(first));
+    assert_eq!(read(&mut viewer, &mut r), Ok((first,)));
+    let mut second = r.peer(Role::Viewer);
+    assert_eq!(read(&mut second, &mut r), Ok((first,)));
+    // Started anew on the same store: one device ID, another instance.
+    let host = r.host.clone();
+    host.lock().set_instance(Some([0x22; 16]));
+    let mut r = rig_on(host);
+    let mut viewer = r.peer(Role::Viewer);
+    assert_eq!(read(&mut viewer, &mut r), Ok(([0x22; 16],)));
+}
+
 #[test]
 fn restart_and_factory_reset_are_refused_while_locked_and_need_the_devices_id() {
     let mut r = rig();
@@ -2001,6 +2039,91 @@ fn ports_are_fixed_unless_the_device_says_they_are_settable() {
     assert_eq!(port_names(&mut admin, &mut r).len(), 4);
 }
 
+/// A host that lists further outputs out of order, twice, or not after the
+/// card's breaks the contract of `Host::more_outputs`: a debug build says so.
+#[cfg(debug_assertions)]
+#[test]
+fn further_outputs_that_break_the_contract_are_caught_in_a_debug_build() {
+    let bad: [&[u16]; 3] = [&[300, 258], &[257, 257], &[2, 300]];
+    for numbers in bad {
+        let caught = std::panic::catch_unwind(|| {
+            let mut r = settable();
+            let outputs = numbers.iter().map(|n| (*n, format!("Out {n}")));
+            r.host.lock().set_more_outputs(outputs.collect());
+            let mut p = r.peer(Role::Viewer);
+            let _: Result<(Vec<OcaPort>,), _> =
+                p.call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &());
+        });
+        assert!(caught.is_err(), "{numbers:?} was not caught");
+    }
+}
+
+/// Outputs beside the card's have numbers with a gap before them: ports to
+/// name and to route to like the others, while AddPort and DeletePort go on
+/// meaning the card's, whose last is not the last output of all.
+#[test]
+fn outputs_with_a_gap_in_their_numbers_are_ports_like_the_others() {
+    let mut r = settable();
+    let speakers = [257, 258].map(|n| (n, format!("Speakers {}", n - 256)));
+    r.host.lock().set_more_outputs(speakers.to_vec());
+    let mut admin = r.peer(Role::Admin);
+    let all = |p: &mut Peer, r: &mut Rig| -> Vec<(OcaPortID, String)> {
+        let (ports,): (Vec<OcaPort>,) = p
+            .call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &())
+            .unwrap();
+        ports.into_iter().map(|p| (p.id, p.role)).collect()
+    };
+    let numbers: Vec<OcaPortID> = all(&mut admin, &mut r).into_iter().map(|p| p.0).collect();
+    let want = [out(1), out(2), out(257), out(258), input(1), input(2)];
+    assert_eq!(numbers, want);
+    let name = |p: &mut Peer, r: &mut Rig, port: OcaPortID| -> Result<(String,), OcaStatus> {
+        p.call(&mut r.dev, objects::STREAMS, mta::GET_PORT_NAME, &(port,))
+    };
+    assert_eq!(
+        name(&mut admin, &mut r, out(258)),
+        Ok(("Speakers 2".into(),))
+    );
+    set_port_name(&mut admin, &mut r, out(258), "Right").unwrap();
+    assert_eq!(name(&mut admin, &mut r, out(258)), Ok(("Right".into(),)));
+    // The numbers between, and an input of that number, are none.
+    for port in [out(3), out(256), out(259), input(257)] {
+        assert_eq!(
+            name(&mut admin, &mut r, port.clone()),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+        assert_eq!(
+            set_port_name(&mut admin, &mut r, port, "x"),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+    }
+    let there = add(
+        &mut admin,
+        &mut r,
+        endpoint("Desk", None, &[(1, 1), (2, 258)], 0),
+    );
+    assert!(there.is_ok(), "{there:?}");
+    for n in [3, 256, 259] {
+        assert_eq!(
+            add(&mut admin, &mut r, endpoint("Hall", None, &[(1, n)], 0)),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+    }
+    // The card's own: the next is 3, and the last is 3.
+    assert_eq!(
+        add_port(&mut admin, &mut r, "", OcaIODirection::Output),
+        Ok(out(3))
+    );
+    for port in [out(258), out(257)] {
+        assert_eq!(
+            delete_port(&mut admin, &mut r, port),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+    }
+    delete_port(&mut admin, &mut r, out(3)).unwrap();
+    let numbers: Vec<OcaPortID> = all(&mut admin, &mut r).into_iter().map(|p| p.0).collect();
+    assert_eq!(numbers, want);
+}
+
 #[test]
 fn settable_ports_are_added_and_deleted_at_the_end_saved_and_raised() {
     let mut r = settable();
@@ -2167,7 +2290,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_3_and_says_its_metrics_url() {
+fn the_engine_is_class_version_4_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2178,8 +2301,7 @@ fn the_engine_is_class_version_3_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 3);
-    assert_eq!(ANYWAY_DEVICE.version, 1, "AnywayDevice stays at 1");
+    assert_eq!(id.class_version, 4);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
@@ -2965,6 +3087,111 @@ fn a_held_step_is_shown_and_accepted_only_as_it_reads() {
         Change::AcceptStep { by_ns: 1 }.need(),
         anyway_control_face::engine::method_need(numbers::engine::ACCEPT_HELD_STEP)
     );
+}
+
+#[test]
+fn the_groups_of_outputs_are_told_whole_when_they_change() {
+    let mut r = engine_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let read = |p: &mut Peer, r: &mut Rig| -> Vec<OutputGroupEntry> {
+        let method = numbers::engine::GET_OUTPUT_GROUPS;
+        let (groups,) = p.call(&mut r.dev, objects::ENGINE, method, &()).unwrap();
+        groups
+    };
+    assert!(read(&mut viewer, &mut r).is_empty(), "none by default");
+    let speakers = |state| OutputGroupEntry {
+        first: 257,
+        channels: 2,
+        kind: 1,
+        name: "Speakers".into(),
+        now: "Example USB".into(),
+        state,
+        next: "Laptop".into(),
+        next_id: "id:laptop".into(),
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(2)];
+    let raised = |p: &mut Peer, r: &mut Rig| {
+        r.announce();
+        let told = notified(p, r);
+        value::<Vec<OutputGroupEntry>>(&told, objects::ENGINE, numbers::engine::PROP_OUTPUT_GROUPS)
+    };
+    assert_eq!(raised(&mut viewer, &mut r), Some(vec![speakers(2)]));
+    assert_eq!(read(&mut viewer, &mut r), [speakers(2)]);
+    r.host.lock().engine_mut().unwrap();
+    assert_eq!(raised(&mut viewer, &mut r), None, "nothing changed");
+
+    let moves = |p: &mut Peer, r: &mut Rig, id: &str| -> Result<(), OcaStatus> {
+        let method = numbers::engine::MOVE_SPEAKERS;
+        p.call(&mut r.dev, objects::ENGINE, method, &(id.to_string(),))
+    };
+    let refused = Err(OcaStatus::PermissionDenied);
+    assert_eq!(moves(&mut viewer, &mut r, "id:laptop"), refused);
+    let mut op = r.peer(Role::Operator);
+    // Only where the person was told they go.
+    for other in ["", "id:tv", "Laptop"] {
+        let refused = Err(OcaStatus::ParameterOutOfRange);
+        assert_eq!(moves(&mut op, &mut r, other), refused, "{other}");
+    }
+    assert_eq!(read(&mut op, &mut r)[0].state, 2, "nothing moved");
+    moves(&mut op, &mut r, "id:laptop").unwrap();
+    let moved = OutputGroupEntry {
+        now: "Laptop".into(),
+        ..speakers(1)
+    };
+    assert_eq!(raised(&mut viewer, &mut r), Some(vec![moved]));
+    // A second press, by the same person or another, moves nothing; nor one just after the
+    // device came back.
+    let refused = Err(OcaStatus::InvalidRequest);
+    assert_eq!(moves(&mut op, &mut r, "id:laptop"), refused);
+    let mut admin = r.peer(Role::Admin);
+    assert_eq!(moves(&mut admin, &mut r, "id:laptop"), refused);
+    r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(0)];
+    assert_eq!(moves(&mut op, &mut r, "id:laptop"), refused);
+    // One that could not be opened is as silent as one that is gone.
+    r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(3)];
+    moves(&mut op, &mut r, "id:laptop").unwrap();
+    // Nowhere to go, and no speakers.
+    let nowhere = OutputGroupEntry {
+        next: String::new(),
+        next_id: String::new(),
+        ..speakers(2)
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![nowhere];
+    let refused = Err(OcaStatus::ParameterOutOfRange);
+    assert_eq!(moves(&mut op, &mut r, ""), refused);
+    // A host that names where they would go and gives no ID shows no name that nobody can choose.
+    let nameless = OutputGroupEntry {
+        next_id: String::new(),
+        ..speakers(2)
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![nameless];
+    let shown = read(&mut op, &mut r);
+    assert_eq!(
+        (shown[0].next.as_str(), shown[0].next_id.as_str()),
+        ("", "")
+    );
+    r.host.lock().engine_mut().unwrap().output_groups = Vec::new();
+    assert_eq!(moves(&mut op, &mut r, "x"), Err(OcaStatus::InvalidRequest));
+
+    // Names of any length are cut, so that the answer still fits; half an ID names nothing.
+    let long = OutputGroupEntry {
+        name: "é".repeat(30_000),
+        now: "x".repeat(60_000),
+        next: "y".repeat(60_000),
+        next_id: "z".repeat(300),
+        ..speakers(2)
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![long; 64];
+    let all = read(&mut viewer, &mut r);
+    assert_eq!(
+        (all.len(), all[0].name.len(), all[0].now.len()),
+        (64, 254, 255)
+    );
+    assert_eq!((all[0].next.as_str(), all[0].next_id.as_str()), ("", ""));
+    // At most 64, whatever the host says.
+    r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(0); 70];
+    assert_eq!(read(&mut viewer, &mut r).len(), 64);
 }
 
 #[test]

@@ -29,6 +29,23 @@ pub trait Host {
     fn info(&self) -> DeviceFacts;
     /// Now.
     fn now(&self) -> FaceTime;
+    /// The instance of the running device: 16 random bytes, drawn anew at
+    /// each start and the same on every connection until it ends, for
+    /// GetInstance. None (the default) answers NotImplemented; so do 16
+    /// zeros.
+    ///
+    /// Two connections that read one device ID and one instance lead to one
+    /// device (at two addresses, or at another than before). One device ID
+    /// and two instances at the same time are two devices, made from one
+    /// image say. An instance that changed is a restart, or another device.
+    ///
+    /// It is no proof of who answers: any device can read another's and say
+    /// it. A host takes it from the system's random source, never from its
+    /// device ID, clock or address, and keeps it in memory only: written to
+    /// a disk it would be copied with it, and it belongs in no log.
+    fn instance(&self) -> Option<[u8; 16]> {
+        None
+    }
     /// The device's name.
     fn name(&self) -> &str;
     /// The device manager's DeviceRole (3.6), set with
@@ -45,6 +62,18 @@ pub trait Host {
     fn senders(&self, f: &mut dyn FnMut(EndpointId, &SenderConfig, Option<&SenderStatus>));
     /// The output and input ports.
     fn ports(&self) -> Ports<'_>;
+    /// Outputs beside those of [`Host::ports`], each by its number and
+    /// name, in ascending order: numbers after the last of those
+    /// (`ports().outputs.len()`), none twice, with gaps, as of a second
+    /// sound output of the machine. A number is a `u16`: 65,535 is the
+    /// most of any output, these included. They are ports like the
+    /// others, listed after them; AddPort and DeletePort mean those of
+    /// `ports` alone. A host that breaks the order or repeats a number is
+    /// caught by a debug assertion when its ports are listed. None by
+    /// default.
+    fn more_outputs(&self, f: &mut dyn FnMut(u16, &str)) {
+        let _ = f;
+    }
     /// The device states, in code order.
     fn device_states(&self) -> &[DeviceState];
     /// The clock; `None` for a device that runs none (read as no clock).

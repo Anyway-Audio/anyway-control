@@ -406,7 +406,9 @@ fn a_device_cannot_make_the_client_take_many_times_its_answer() {
     println!(
         "272 silent devices, {calls} calls out: {made} bytes before the first, {asked} with all"
     );
-    assert_eq!(calls, 3 * (16 + 256));
+    // (Two each, and to the Sender's device, one address, no more than
+    // `per_address` at once: no answer comes, so no more go out.)
+    assert_eq!(calls, 2 * (16 + 256) + Config::default().per_address);
     // (A quarter of a kB each: the list by which the devices of a Take
     // share the reads of a Sender's file.)
     assert!(asked < made + (96 << 10), "{asked}");

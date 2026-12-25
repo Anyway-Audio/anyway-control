@@ -39,6 +39,7 @@ fn ip(s: &str) -> IpAddr {
 #[derive(Default)]
 struct TestFace {
     refuse: Option<NmosError>,
+    refuse_activation: Option<NmosError>,
     activated: Vec<(Uuid, TaiTime)>,
     sdp_for: Option<Uuid>,
     files_read: usize,
@@ -91,6 +92,9 @@ impl Face for TestFace {
         params: &SenderStaged,
         at: TaiTime,
     ) -> Result<Applied<SenderStaged>, NmosError> {
+        if let Some(e) = self.refuse_activation.clone() {
+            return Err(e);
+        }
         self.activated.push((id, at));
         let auto = SenderAuto {
             source_ip: ip("192.0.2.10"),
@@ -117,6 +121,9 @@ impl Face for TestFace {
         params: &ReceiverStaged,
         at: TaiTime,
     ) -> Result<Applied<ReceiverStaged>, NmosError> {
+        if let Some(e) = self.refuse_activation.clone() {
+            return Err(e);
+        }
         self.activated.push((id, at));
         let auto = ReceiverAuto {
             interface_ip: ip("192.0.2.10"),
@@ -1232,4 +1239,174 @@ fn one_that_is_removed_takes_nothing_from_the_others() {
     assert_eq!(f.api.receiver_active(rid), Some(&before));
     assert!(f.api.remove_receiver(rid));
     assert!(f.api.receiver_active(rid).is_none());
+}
+
+/// A refused immediate activation puts /staged back to what it was before
+/// that request (not to /active): earlier staging survives, and a later
+/// request for another resource does not find the refused change.
+#[test]
+fn a_refused_immediate_activation_puts_staged_back() {
+    for (code, bulk) in [(400u16, false), (500, false), (500, true)] {
+        for sender in [true, false] {
+            let mut f = fixture(Cors::default());
+            let (kind, id) = if sender {
+                ("senders", f.sender)
+            } else {
+                ("receivers", f.receiver)
+            };
+            let path = format!("/x-nmos/connection/v1.2/single/{kind}/{id}/staged");
+            let active = format!("/x-nmos/connection/v1.2/single/{kind}/{id}/active");
+            // Earlier staging, not activated: stays.
+            let earlier = if sender {
+                json!({"transport_params": [{"destination_port": 6000}]})
+            } else {
+                json!({"transport_params": [{"destination_port": 6000}, {}]})
+            };
+            assert_eq!(f.body("PATCH", &path, earlier).status, 200);
+            let before = json_of(&f.req("GET", &path));
+            let active_before = json_of(&f.req("GET", &active));
+            // This request stages a change and activates at once; refused.
+            f.face.refuse_activation = Some(NmosError::new(code, "the device refused"));
+            let now_and_more = if sender {
+                json!({"master_enable": true, "transport_params": [{"destination_port": 7000}],
+                       "activation": {"mode": "activate_immediate"}})
+            } else {
+                json!({"master_enable": true, "transport_params": [{"destination_port": 7000}, {}],
+                       "activation": {"mode": "activate_immediate"}})
+            };
+            if bulk {
+                let r = f.body(
+                    "POST",
+                    &format!("/x-nmos/connection/v1.2/bulk/{kind}"),
+                    json!([{"id": id, "params": now_and_more}]),
+                );
+                assert_eq!(json_of(&r)[0]["code"], json!(code));
+            } else {
+                assert_eq!(f.body("PATCH", &path, now_and_more).status, code);
+            }
+            assert_eq!(
+                json_of(&f.req("GET", &path)),
+                before,
+                "{kind} {code} bulk={bulk}"
+            );
+            assert_eq!(json_of(&f.req("GET", &active)), active_before);
+            // The device recovers; a plain activation of what is staged
+            // carries only the earlier staging.
+            f.face.refuse_activation = None;
+            let r = f.body(
+                "PATCH",
+                &path,
+                json!({"activation": {"mode": "activate_immediate"}}),
+            );
+            assert_eq!(r.status, 200);
+            let got = json_of(&r);
+            assert_eq!(got["transport_params"][0]["destination_port"], json!(6000));
+            assert_eq!(got["master_enable"], json!(false));
+        }
+    }
+}
+
+/// In a bulk request each entry stands for itself: the refused one goes
+/// back, the one before it stays staged and active.
+#[test]
+fn in_bulk_a_refused_entry_goes_back_alone() {
+    let mut f = fixture(Cors::default());
+    let (s, rid) = (f.sender, f.receiver);
+    let sp = format!("/x-nmos/connection/v1.2/single/senders/{s}/staged");
+    let body = json!([
+        {"id": s, "params": {"master_enable": true, "activation": {"mode": "activate_immediate"}}},
+        {"id": s, "params": {"master_enable": false, "transport_params": [{"destination_port": 7000}],
+                             "activation": {"mode": "activate_immediate"}}}
+    ]);
+    // The first is applied; the face refuses from then on.
+    struct Once<'a>(&'a mut TestFace, usize);
+    impl Face for Once<'_> {
+        fn read_transport_file(
+            &mut self,
+            i: Uuid,
+            f: &TransportFile,
+        ) -> Result<Vec<ReceiverLeg>, NmosError> {
+            self.0.read_transport_file(i, f)
+        }
+        fn activate_sender(
+            &mut self,
+            i: Uuid,
+            p: &SenderStaged,
+            at: TaiTime,
+        ) -> Result<Applied<SenderStaged>, NmosError> {
+            self.1 += 1;
+            if self.1 > 1 {
+                return Err(NmosError::new(500, "refused"));
+            }
+            self.0.activate_sender(i, p, at)
+        }
+        fn activate_receiver(
+            &mut self,
+            i: Uuid,
+            p: &ReceiverStaged,
+            at: TaiTime,
+        ) -> Result<Applied<ReceiverStaged>, NmosError> {
+            self.0.activate_receiver(i, p, at)
+        }
+        fn sender_transport_file(&self, i: Uuid) -> Option<TransportFileAnswer> {
+            self.0.sender_transport_file(i)
+        }
+    }
+    let r = f.api.handle(
+        &Request::new("POST", "/x-nmos/connection/v1.2/bulk/senders")
+            .with_host("192.0.2.10")
+            .with_json(body.to_string().as_bytes()),
+        NOW,
+        &mut Once(&mut f.face, 0),
+    );
+    let codes: Vec<u64> = json_of(&r)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["code"].as_u64().unwrap())
+        .collect();
+    assert_eq!(codes, [200, 500]);
+    let staged = json_of(&f.req("GET", &sp));
+    assert_eq!(staged["master_enable"], json!(true));
+    assert_ne!(
+        staged["transport_params"][0]["destination_port"],
+        json!(7000)
+    );
+    let _ = rid;
+}
+
+/// A scheduled activation was accepted with 202: it stays staged.
+#[test]
+fn a_scheduled_activation_stays_staged() {
+    let mut f = fixture(Cors::default());
+    let rid = f.receiver;
+    let path = format!("/x-nmos/connection/v1.2/single/receivers/{rid}/staged");
+    f.face.refuse_activation = Some(NmosError::new(500, "refused"));
+    let r = f.body(
+        "PATCH",
+        &path,
+        json!({"master_enable": true, "activation": {"mode": "activate_scheduled_absolute", "requested_time": "1900000000:0"}}),
+    );
+    assert_eq!(r.status, 202);
+    assert_eq!(json_of(&f.req("GET", &path))["master_enable"], json!(true));
+}
+
+/// If anything staged more after the refused request staged its change,
+/// that newer staging is kept: nothing is put back over it.
+#[test]
+fn staged_back_keeps_newer_staging() {
+    let f = fixture(Cors::default());
+    let mut c = f.api.sender(f.sender).unwrap().clone();
+    let before = c.staged().clone();
+    let patch = serde_json::from_value(json!({"master_enable": true})).unwrap();
+    c.patch_with(&patch, NOW, |_| Ok(())).unwrap();
+    let ours = c.staged().clone();
+    let patch =
+        serde_json::from_value(json!({"transport_params": [{"destination_port": 8000}]})).unwrap();
+    c.patch_with(&patch, NOW, |_| Ok(())).unwrap();
+    let newer = c.staged().clone();
+    assert!(!c.staged_back(before.clone(), &ours));
+    assert_eq!(c.staged(), &newer);
+    assert!(c.staged_back(before.clone(), &newer));
+    assert_eq!(c.staged(), &before);
 }

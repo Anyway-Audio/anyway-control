@@ -42,7 +42,7 @@ CHANGELOG.md, marked "Breaking", with a migration note.
 (under "## Unreleased", or under the heading of the version being released:
 a line naming the crate and each broken item in backquotes, marked "Breaking");
 `anyway-control-nmos` is reported only. When a release is made, the
-"## Unreleased" heading becomes the version's ("## 0.1.0-beta.12 (date), ..."),
+"## Unreleased" heading becomes the version's ("## 0.1.0-beta.13 (date), ..."),
 which the check reads until that version is on crates.io. Which crates are
 stable at 1.0 is decided for that release.
 
@@ -98,10 +98,14 @@ it.
    the environment "release"), the crates as
    `anyway-control-model@VERSION ...` in publish order, with
    `discovery_trusted_publisher` and `nmos_trusted_publisher` "yes".
-7. The GitHub release page, a pre-release for a beta:
-   `gh release create vVERSION --verify-tag --prerelease --title "Anyway
-   Control VERSION" --notes-file NOTES`, NOTES being that version's
-   CHANGELOG.md section.
+7. The GitHub release page, a pre-release for a beta. Pushing the tag
+   (step 5) starts `release.yml`, which builds the programs (below) and
+   creates the page itself, a pre-release when the version has a
+   pre-release part, with the programs' archives and SHA256SUMS. To write
+   the page by hand first instead: `gh release create vVERSION --verify-tag
+   --prerelease --title "Anyway Control VERSION" --notes-file NOTES`, NOTES
+   being that version's CHANGELOG.md section; the workflow then adds its
+   files to it and never replaces one.
 8. From crates.io: a scratch project that depends on the published crates
    at `=VERSION` builds.
 
@@ -201,10 +205,52 @@ on the index, so the dry runs go in the loop, one before each publish.
 Make the release's signed tag `v0.1.0-alpha.10` after the last crate is
 published.
 
-## Not written yet
+## Programs
 
-- TODO (owner): whether `anyway-control-cli` is published and binaries are
-  attached to the release page (scored as a beta question; not ruled).
+`.github/workflows/release.yml` builds the three command line programs,
+`anyway-control` (package `anyway-control-cli`), `anyway-nmos-control` and
+`anyway-nmos-registry`, for the release page, as Anyway Stream's and
+Anyway Route's do. They are not published to crates.io (`publish = false`).
+
+- **What a release holds**: one archive per target,
+  `anyway-control-VERSION-TARGET.tar.gz` (`.zip` for Windows), with the three
+  programs, LICENSE, README.md, CHANGELOG.md, COMMERCIAL.md, TRADEMARKS.md and
+  THIRD-PARTY-NOTICES.txt (`scripts/third-party-notices.py`: each linked
+  crate's licence texts, and AMWA's Apache-2.0 notices for the specification
+  files the NMOS programs hold); and `SHA256SUMS`. Targets:
+  `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (built on Ubuntu
+  22.04, so glibc 2.35 or later), `x86_64-unknown-linux-musl` and
+  `aarch64-unknown-linux-musl` (static, built in Alpine:
+  `packaging/musl/build-musl.sh`), `aarch64-apple-darwin` (Apple silicon, built
+  on `macos-26-intel` across, named in one line of the workflow), and
+  `x86_64-pc-windows-msvc`. The macOS and Windows programs are not signed.
+- **When it runs**: on a pushed tag `v*` (the real run), and by hand
+  (`workflow_dispatch`: a dry run, nothing published). There is no
+  pull-request trigger. A run by hand on `main` ends with the job
+  "Would this be released", which prints `would release: yes` or fails; the
+  job `release` runs only on a tag push and only when that job passed. It asks
+  `needs.ready.result` alone: an `if` with `needs.*` also sees skipped jobs
+  further up (Anyway Route's 0.1.0-beta.4 had every job green and no release).
+- **The tag**: the first job refuses a tag whose commit is not on `main`'s history.
+  A ruleset ("release tags: only the owner creates", `v*`) lets only the owner make the
+  tag; the job "Would this be released" also fails when the
+  tag `v<version>` exists already (in a run by hand) or its release already holds
+  files (on a tag).
+- **Before the tag**: run it by hand on `main` at the commit that is about to
+  be tagged (with the `publish.yml` dry run of step 4): it must be green and
+  say `would release: yes`.
+- **Pinned**: the Rust toolchain (`RUST_TOOLCHAIN`, the same as
+  `rust-toolchain.toml`), the runners by image version, the Alpine image by
+  digest, every action by commit. The release job alone has `contents: write`,
+  `id-token: write` and `attestations: write`, and attests every file and
+  SHA256SUMS; `docs/verifying-downloads.md` says what that proves.
+- **Install**: `scripts/install.sh` (README, "Download"), tested by the
+  workflow on Linux x86-64 and arm64, Alpine and an Apple silicon Mac, and
+  its attestation check by `scripts/test-install-attestation.sh` with a
+  stand-in `gh`.
+- **Not done**: Developer ID signing and notarization of the Mac programs (the
+  TODO in the `build` job says how it would be a job of its own under an
+  environment), a Windows installer or `install.ps1`, `.deb`/`.rpm` packages.
 
 ## Trusted publisher registration
 

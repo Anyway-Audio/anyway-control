@@ -49,6 +49,10 @@ name = "cli"
 required-features = ["test-hooks"]
 
 [[test]]
+name = "output_full"
+required-features = ["test-hooks"]
+
+[[test]]
 name = "watch"
 required-features = ["test-hooks"]
 
