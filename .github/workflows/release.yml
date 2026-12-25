@@ -1,0 +1,642 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Chase Fiore
+
+# The prebuilt command line programs of a release (docs/RELEASING.md, "Programs"),
+# modelled on Anyway Stream's and Anyway Route's release.yml: `anyway-control` (an
+# AES70 controller), `anyway-nmos-control` (an NMOS controller) and
+# `anyway-nmos-registry` (an IS-04 registry), in one archive per target.
+#
+# On a pushed tag `v<version>` (the workspace's line; per-crate tags do not start with
+# `v` and do not run this), it checks the tag against `[workspace.package] version`,
+# builds the three programs for six targets (Linux x86-64 and arm64 on glibc 2.35 or
+# later, the same two static on musl, macOS on Apple silicon, Windows x86-64), packs each
+# with LICENSE, README.md, CHANGELOG.md, COMMERCIAL.md, TRADEMARKS.md and the third-party
+# licence notices, writes SHA256SUMS, runs scripts/install.sh against those files on Linux
+# (x86-64, arm64, and Alpine) and macOS, and creates the tag's GitHub release (a
+# pre-release when the version has a pre-release part) or adds the files to the release
+# if it already exists. It does not publish to crates.io (publish.yml does) and does not
+# tag (the tag is signed by hand).
+#
+# By hand (workflow_dispatch) it is a dry run: the same builds, tests and SHA256SUMS, kept
+# as the run's artifacts, and no release and nothing published. Run by hand on main it ends
+# with the job "ready", which says "would release: yes" or fails: what a tag would do.
+# There is no pull-request trigger: the owner's rule is local review and one batch in CI,
+# and a change to this file is tried by a run by hand on its branch (the same jobs, but
+# not "ready").
+#
+# The token: no job has more than `contents: read` (each job says what it has), but the
+# `release` job, on a tag push only: it writes this repository's contents (the release and
+# its files) and makes the build provenance attestation of every release file and of
+# SHA256SUMS (GitHub artifact attestations: `id-token` and `attestations`), from the very
+# files it then uploads. docs/verifying-downloads.md says how a download is checked against
+# it, and what is still trusted. No secrets are used: nothing here is signed with a key of
+# ours, and the macOS programs are not Developer ID signed or notarized yet (see the TODO
+# in the build job).
+#
+# What a release is built with is pinned: the Rust toolchain (RUST_TOOLCHAIN below), the
+# runners by image version, the Alpine container by digest, the actions by commit. Each
+# archive's SHA-256 and SHA256SUMS's own pass from job to job as job outputs, beside the
+# files, and a file that does not have its SHA-256 is refused. The jobs that only test may
+# float. No build cache: a release is built from nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Nothing by default: each job names what it needs.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The Rust toolchain every released program is built with (docs/RELEASING.md, "Programs"):
+  # the one of rust-toolchain.toml; moved by a change to both, which a run by hand tries.
+  RUST_TOOLCHAIN: "1.100.1"
+  # The programs of a release, in the order of the archive's listing.
+  PROGRAMS: "anyway-control anyway-nmos-control anyway-nmos-registry"
+  # The Macs, named here and nowhere else (the job "version" hands the names on, since
+  # `runs-on` cannot read `env`).
+  # MAC_BUILD_RUNNER builds the Mac programs: one of GitHub's own machines, named by its
+  # version. THE SWITCH is this one line: `macos-26` is an Apple silicon Mac, `macos-26-intel`
+  # an Intel one that builds for Apple silicon (aarch64-apple-darwin) across, for when GitHub
+  # starts no Apple silicon Mac for this repository (2026-12-22). Every step that depends on
+  # the machine asks `uname -m`.
+  # The Mac that only tests what was built (it installs it and runs it) is MAC_TEST_RUNNER.
+  # An Intel Mac cannot run an Apple silicon program, so with an Intel MAC_BUILD_RUNNER the
+  # tests go to MAC_TEST_RUNNER_FOR_INTEL_BUILD instead: an Apple silicon Mac that is not
+  # GitHub's, thrown away after the job. It builds nothing that is released and reads no
+  # secret.
+  MAC_BUILD_RUNNER: macos-26-intel
+  MAC_TEST_RUNNER: macos-26
+  MAC_TEST_RUNNER_FOR_INTEL_BUILD: warp-macos-26-arm64-6x
+  # The Alpine image of the static builds and their test, by digest (both architectures).
+  ALPINE_IMAGE: alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+
+jobs:
+  version:
+    name: Version and tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # the checkout
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      mac_build_runner: ${{ steps.v.outputs.mac_build_runner }}
+      mac_test_runner: ${{ steps.v.outputs.mac_test_runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The whole history, to ask whether the tag's commit is on main.
+          fetch-depth: 0
+      - name: On a tag, its commit is on main's history
+        if: ${{ github.event_name == 'push' }}
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::the tag's commit $SHA is not on main's history: a release is built from main"
+            exit 1
+          fi
+          echo "the tag's commit $SHA is on main"
+      - name: Read the version; on a tag, check the tag against it
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::workspace version '$version' is not a SemVer version"
+            exit 1
+          fi
+          if [ "$EVENT" = push ]; then
+            if [ "$REF_TYPE" != tag ] || [ "$REF_NAME" != "v$version" ]; then
+              echo "::error::tag '$REF_NAME' is not v$version, the workspace's version in Cargo.toml"
+              exit 1
+            fi
+          fi
+          core=${version%%+*}
+          if [[ "$core" == *-* ]]; then prerelease=true; else prerelease=false; fi
+          # The Macs (the workflow's env, above), for the jobs' `runs-on`.
+          case "$MAC_BUILD_RUNNER" in
+            *-intel) mac_test_runner=$MAC_TEST_RUNNER_FOR_INTEL_BUILD ;;
+            *) mac_test_runner=$MAC_TEST_RUNNER ;;
+          esac
+          {
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "mac_build_runner=$MAC_BUILD_RUNNER"
+            echo "mac_test_runner=$mac_test_runner"
+          } >>"$GITHUB_OUTPUT"
+          echo "the Mac files are built on $MAC_BUILD_RUNNER and tried on $mac_test_runner"
+          echo "version $version, pre-release $prerelease, event $EVENT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read # the checkout
+    # Each archive's SHA-256, one output per target (each leg of the matrix sets its own).
+    outputs:
+      sha256_x86_64_unknown_linux_gnu: ${{ steps.pack.outputs.sha256_x86_64_unknown_linux_gnu }}
+      sha256_aarch64_unknown_linux_gnu: ${{ steps.pack.outputs.sha256_aarch64_unknown_linux_gnu }}
+      sha256_aarch64_apple_darwin: ${{ steps.pack.outputs.sha256_aarch64_apple_darwin }}
+      sha256_x86_64_pc_windows_msvc: ${{ steps.pack.outputs.sha256_x86_64_pc_windows_msvc }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 (glibc 2.35), so the programs also run on older systems than the
+          # build machine: Debian 12 and Raspberry Pi OS (glibc 2.36), Fedora.
+          # scripts/install.sh checks for glibc 2.35.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            archive: tar.gz
+          # GitHub's arm64 Linux runner, so it is built and run natively.
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            archive: tar.gz
+          # Apple silicon; for Intel Macs, build from source. Built on MAC_BUILD_RUNNER (the
+          # workflow's env), which is named by its version, not macos-latest: a release is
+          # not built on an image that changed by itself. On an Intel Mac it is built across,
+          # with `--target`, as on any.
+          - target: aarch64-apple-darwin
+            os: ${{ needs.version.outputs.mac_build_runner }}
+            archive: tar.gz
+          # The C runtime is linked in, so no Visual C++ redistributable is needed.
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            archive: zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      ARCHIVE: ${{ matrix.archive }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - name: Build
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+          # The pinned toolchain, said outright: rust-toolchain.toml at the root names its
+          # own version and targets, which cargo would otherwise take here in place of the
+          # one installed above (with no aarch64-apple-darwin target on an Intel Mac).
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustc -Vv
+          cargo build --release --locked --target "$TARGET" \
+            -p anyway-control-cli -p anyway-nmos-control -p anyway-nmos-registry
+      - name: The programs run and say their version
+        run: |
+          set -euo pipefail
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          for p in $PROGRAMS; do
+            bin="target/$TARGET/release/$p$exe"
+            # Built across on an Intel Mac, the Apple silicon programs cannot run here. They
+            # are checked to be such, and they are run, and their version read, by the job
+            # "install.sh on ..." on an Apple silicon Mac, which a release waits for.
+            if [ "$RUNNER_OS" = macOS ] && [ "$(uname -m)" != arm64 ]; then
+              archs=$(lipo -archs "$bin")
+              [ "$archs" = arm64 ] || { echo "::error::$bin is built for '$archs', not arm64"; exit 1; }
+              echo "::notice::$bin is for arm64 and this Mac is $(uname -m): NOT RUN here; the job 'install.sh on ...' runs it"
+              continue
+            fi
+            out=$("$bin" --version)
+            echo "$out"
+            if [ "$out" != "$p $VERSION" ]; then
+              echo "::error::'$bin --version' said '$out', not '$p $VERSION'"
+              exit 1
+            fi
+            "$bin" --help >/dev/null
+          done
+          if [ "$RUNNER_OS" = macOS ] && [ "$(uname -m)" != arm64 ]; then
+            echo "The Apple silicon programs were built on an Intel Mac and NOT RUN in the build job; the job \"install.sh on ...\" runs them." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # TODO(macOS Developer ID signing and notarization): not done, so the Mac programs are
+      # unsigned beyond the linker's ad-hoc signature, and a copy downloaded by a browser is
+      # quarantined by Gatekeeper (README, "Install"). If it is done here, it is not a step of
+      # this job, which runs cargo and every dependency's build script: it is a job of its own,
+      # under an environment `signing`, that is handed the built files and runs only Apple's
+      # tools on them, as the job "mac-sign" of Anyway Route's release.yml. Signing must come
+      # after the build and before packing, so the archive's checksum is of the signed files.
+      - name: macOS signing (not yet)
+        if: runner.os == 'macOS'
+        run: echo "::notice::the macOS programs are not Developer ID signed or notarized yet"
+
+      - name: Third-party licence notices
+        run: |
+          set -euo pipefail
+          py=python3; [ "$RUNNER_OS" = Windows ] && py=python
+          "$py" -I scripts/third-party-notices.py --target "$TARGET" -o THIRD-PARTY-NOTICES.txt
+      - name: Pack
+        id: pack
+        run: |
+          set -euo pipefail
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          name="anyway-control-$VERSION-$TARGET"
+          mkdir -p "dist/$name"
+          for p in $PROGRAMS; do cp "target/$TARGET/release/$p$exe" "dist/$name/"; done
+          cp LICENSE README.md CHANGELOG.md COMMERCIAL.md TRADEMARKS.md THIRD-PARTY-NOTICES.txt "dist/$name/"
+          cd dist
+          if [ "$ARCHIVE" = zip ]; then
+            7z a -tzip -bd "$name.zip" "$name" >/dev/null
+          else
+            # COPYFILE_DISABLE: no macOS ._ files in the archive.
+            COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name"
+          fi
+          rm -rf "$name"
+          ls -l
+          echo "file=$name.$ARCHIVE" >>"$GITHUB_OUTPUT"
+          if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$name.$ARCHIVE"); else sum=$(shasum -a 256 "$name.$ARCHIVE"); fi
+          echo "sha256_${TARGET//-/_}=${sum%% *}" >>"$GITHUB_OUTPUT"
+      - name: The archive holds the programs, the licence and the notices (on Windows they run from it)
+        run: |
+          set -euo pipefail
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          name="anyway-control-$VERSION-$TARGET"
+          check="check-unpacked"
+          rm -rf "$check"; mkdir -p "$check"
+          if [ "$ARCHIVE" = zip ]; then
+            7z x -bd -o"$check" "dist/$name.zip" >/dev/null
+          else
+            tar -xzf "dist/$name.tar.gz" -C "$check"
+          fi
+          for f in LICENSE README.md CHANGELOG.md COMMERCIAL.md TRADEMARKS.md THIRD-PARTY-NOTICES.txt; do
+            test -s "$check/$name/$f" || { echo "::error::$name has no $f"; exit 1; }
+          done
+          for p in $PROGRAMS; do
+            test -s "$check/$name/$p$exe" || { echo "::error::$name has no $p$exe"; exit 1; }
+            if [ "$RUNNER_OS" = Windows ]; then
+              out=$("$check/$name/$p$exe" --version)
+              [ "$out" = "$p $VERSION" ] || { echo "::error::$p$exe from the zip says '$out'"; exit 1; }
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anyway-control-${{ matrix.target }}
+          path: dist/${{ steps.pack.outputs.file }}
+          if-no-files-found: error
+
+  # The static programs (packaging/musl/build-musl.sh): built in Alpine on each Linux
+  # architecture, run there, checked to have no interpreter and no library to load.
+  build-musl:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read # the checkout
+    outputs:
+      sha256_x86_64_unknown_linux_musl: ${{ steps.pack.outputs.sha256_x86_64_unknown_linux_musl }}
+      sha256_aarch64_unknown_linux_musl: ${{ steps.pack.outputs.sha256_aarch64_unknown_linux_musl }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-22.04-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build in Alpine
+        run: |
+          set -euo pipefail
+          docker run --rm -e RUST_TOOLCHAIN -v "$PWD:/src" -w /src "$ALPINE_IMAGE" \
+            sh packaging/musl/build-musl.sh out/musl
+      - name: The programs run, say their version, and are static; their size
+        run: |
+          set -euo pipefail
+          for p in $PROGRAMS; do
+            bin="out/musl/$p"
+            out=$("$bin" --version)
+            [ "$out" = "$p $VERSION" ] || { echo "::error::'$bin --version' said '$out'"; exit 1; }
+            file "$bin"
+            if readelf -l "$bin" | grep -q INTERP; then echo "::error::$bin has an interpreter"; exit 1; fi
+            echo "$TARGET $p: $(stat -c %s "$bin") bytes (stripped)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Pack
+        id: pack
+        run: |
+          set -euo pipefail
+          name="anyway-control-$VERSION-$TARGET"
+          sudo chown -R "$(id -u)" out
+          mkdir -p "out/$name"
+          for p in $PROGRAMS; do cp "out/musl/$p" "out/$name/"; done
+          cp out/musl/THIRD-PARTY-NOTICES.txt "out/$name/"
+          cp LICENSE README.md CHANGELOG.md COMMERCIAL.md TRADEMARKS.md "out/$name/"
+          cd out
+          tar -czf "$name.tar.gz" "$name"
+          rm -rf "$name"
+          ls -l
+          echo "file=$name.tar.gz" >>"$GITHUB_OUTPUT"
+          sum=$(sha256sum "$name.tar.gz")
+          echo "sha256_${TARGET//-/_}=${sum%% *}" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anyway-control-${{ matrix.target }}
+          path: out/${{ steps.pack.outputs.file }}
+          if-no-files-found: error
+
+  checksums:
+    name: SHA256SUMS
+    needs: [version, build, build-musl]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      sha256sums: ${{ steps.sums.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: anyway-control-*
+          path: dist
+          merge-multiple: true
+      - name: Write and check SHA256SUMS
+        id: sums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          # What each build job said its archive's SHA-256 is.
+          SUM_x86_64_unknown_linux_gnu: ${{ needs.build.outputs.sha256_x86_64_unknown_linux_gnu }}
+          SUM_aarch64_unknown_linux_gnu: ${{ needs.build.outputs.sha256_aarch64_unknown_linux_gnu }}
+          SUM_aarch64_apple_darwin: ${{ needs.build.outputs.sha256_aarch64_apple_darwin }}
+          SUM_x86_64_pc_windows_msvc: ${{ needs.build.outputs.sha256_x86_64_pc_windows_msvc }}
+          SUM_x86_64_unknown_linux_musl: ${{ needs.build-musl.outputs.sha256_x86_64_unknown_linux_musl }}
+          SUM_aarch64_unknown_linux_musl: ${{ needs.build-musl.outputs.sha256_aarch64_unknown_linux_musl }}
+        run: |
+          set -euo pipefail
+          cd dist
+          n=0
+          for t in x86_64-unknown-linux-gnu.tar.gz aarch64-unknown-linux-gnu.tar.gz \
+                   x86_64-unknown-linux-musl.tar.gz aarch64-unknown-linux-musl.tar.gz \
+                   aarch64-apple-darwin.tar.gz x86_64-pc-windows-msvc.zip; do
+            f="anyway-control-$VERSION-$t"
+            [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }
+            # The file fetched here is the one its build job packed: the SHA-256 came as the
+            # job's output, not with the file.
+            target=${t%.tar.gz}; target=${target%.zip}
+            var="SUM_${target//-/_}"
+            want=${!var}
+            [ "${#want}" = 64 ] || { echo "::error::the build of $target gave no SHA-256"; exit 1; }
+            echo "$want  $f" | sha256sum -c
+            n=$((n + 1))
+          done
+          [ "$(find . -type f | wc -l)" = "$n" ] || { echo "::error::a file no build job is known to have made:"; ls -l; exit 1; }
+          LC_ALL=C sha256sum anyway-control-* | LC_ALL=C sort -k2 >SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+          sum=$(sha256sum SHA256SUMS)
+          echo "sha256=${sum%% *}" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  # scripts/install.sh run (by /bin/sh: dash on Ubuntu) against this run's own archives and
+  # SHA256SUMS, laid out as a release's download folder, on each system it supports. Into a
+  # temporary prefix; nothing else is changed.
+  install-script:
+    name: install.sh on ${{ matrix.os }}
+    needs: [version, checksums]
+    if: ${{ !cancelled() && !failure() && needs.checksums.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # the checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Mac is the one that tests (the workflow's env): an Apple silicon one, since the
+        # programs are for Apple silicon.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, "${{ needs.version.outputs.mac_test_runner }}"]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/releases/v${{ needs.version.outputs.version }}
+      - name: Install from the archives, then run them
+        run: |
+          set -eu
+          ANYWAY_CONTROL_RELEASES_URL="file://$RUNNER_TEMP/releases" \
+            sh scripts/install.sh --version "$VERSION" --prefix "$RUNNER_TEMP/prefix" --no-attestation
+          for p in $PROGRAMS; do
+            out=$("$RUNNER_TEMP/prefix/bin/$p" --version)
+            [ "$out" = "$p $VERSION" ] || { echo "::error::installed $p says '$out'"; exit 1; }
+          done
+          ls "$RUNNER_TEMP/prefix/share/doc/anyway-control/"
+          test -s "$RUNNER_TEMP/prefix/share/doc/anyway-control/THIRD-PARTY-NOTICES.txt"
+      - name: A changed archive is refused, and nothing is installed
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/releases/v$VERSION"
+          for f in "$dir"/anyway-control-*.tar.gz; do printf 'x' >>"$f"; done
+          if ANYWAY_CONTROL_RELEASES_URL="file://$RUNNER_TEMP/releases" \
+            sh scripts/install.sh --version "$VERSION" --prefix "$RUNNER_TEMP/bad" --no-attestation; then
+            echo "::error::install.sh accepted an archive that does not match SHA256SUMS"
+            exit 1
+          fi
+          [ ! -e "$RUNNER_TEMP/bad/bin/anyway-control" ]
+      # The check of the build attestation (docs/verifying-downloads.md), with a stand-in gh:
+      # passed, refused, the tag not on main or not there, gh not signed in or too old,
+      # required, turned off. (The steps above pass --no-attestation: this run's files have no
+      # attestation, which is made at the very end, on a tag only.)
+      - name: The build attestation is checked, and a file without one refused
+        run: sh scripts/test-install-attestation.sh
+
+  # scripts/install.sh in Alpine, which picks the static programs there (musl), on each Linux
+  # architecture.
+  install-script-musl:
+    name: install.sh in Alpine on ${{ matrix.os }}
+    needs: [version, checksums]
+    if: ${{ !cancelled() && !failure() && needs.checksums.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # the checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/releases/v${{ needs.version.outputs.version }}
+      - name: Install in Alpine, then run the programs
+        run: |
+          set -eu
+          docker run --rm -e VERSION -e PROGRAMS \
+            -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/releases:/releases:ro" "$ALPINE_IMAGE" sh -c '
+              set -eu
+              apk add --no-cache curl >/dev/null
+              ANYWAY_CONTROL_RELEASES_URL="file:///releases" sh /scripts/install.sh --version "$VERSION" --prefix /tmp/prefix --no-attestation
+              for p in $PROGRAMS; do
+                out=$(/tmp/prefix/bin/$p --version)
+                [ "$out" = "$p $VERSION" ] || { echo "installed $p says $out"; exit 1; }
+              done
+              test -s /tmp/prefix/share/doc/anyway-control/THIRD-PARTY-NOTICES.txt
+            '
+
+  # Asked in the rehearsal too (a run by hand on `main`), where the job "release" itself never
+  # runs: in Anyway Route 0.1.0-beta.4 every job was green and there was no release, as that
+  # job's own condition was false. It asks in a step, not in an `if`: there `needs.*` takes in
+  # the jobs further up as well, and a skipped one of them would count as a failure.
+  ready:
+    name: Would this be released
+    needs: [version, checksums, install-script, install-script-musl]
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # the tag and the release, read
+    steps:
+      - name: Every job above is a success
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.value.result)  \(.key)"' <<<"$NEEDS"
+          if ! jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null; then
+            echo "::error::would release: no (each job above has to be a success)"
+            exit 1
+          fi
+      # A rehearsal by hand: the tag v<version> must not exist yet (a tag cannot be moved once
+      # pushed, and a release made from another one is not this one). On a tag push the tag is
+      # this run's own; then its release must not hold files already (the release job adds
+      # files and never replaces one).
+      - name: The tag is free
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            if out=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets | length' 2>&1); then
+              [ "$out" = 0 ] || { echo "::error::would release: no (the release $TAG already has $out files)"; exit 1; }
+            elif grep -q 'HTTP 404' <<<"$out"; then
+              echo "release $TAG: none yet"
+            else
+              echo "::error::could not ask about the release $TAG: $out"; exit 1
+            fi
+          else
+            if out=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .ref 2>&1); then
+              echo "::error::would release: no (the tag $TAG exists already: bump the version)"; exit 1
+            elif grep -q 'HTTP 404' <<<"$out"; then
+              echo "the tag $TAG is free"
+            else
+              echo "::error::could not ask about the tag $TAG: $out"; exit 1
+            fi
+          fi
+          echo "would release: yes"
+
+  release:
+    name: GitHub release
+    needs: [version, checksums, ready]
+    # On a tag push only, and only when "ready" said yes. `!cancelled()` has to stand here:
+    # without it a job is skipped when one further up was. Only `needs.ready.result` is asked:
+    # `needs.*` here would see the jobs further up too.
+    if: ${{ !cancelled() && needs.ready.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release and upload its files
+      id-token: write # this run's identity, for the attestation's signing certificate (Sigstore)
+      attestations: write # keep the attestation with this repository
+      # Not artifact-metadata: actions/attest's README lists it, for the "storage record" it
+      # makes of a container image pushed to a registry (push-to-registry), which this is not.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: dist
+      - name: The release's files, and only they
+        env:
+          SHA256SUMS_SHA256: ${{ needs.checksums.outputs.sha256sums }}
+        run: |
+          set -euo pipefail
+          cd dist
+          # SHA256SUMS is the one the checksums job wrote (its SHA-256 came as that job's output).
+          [ "${#SHA256SUMS_SHA256}" = 64 ] || { echo "::error::the checksums job gave no SHA-256"; exit 1; }
+          echo "$SHA256SUMS_SHA256  SHA256SUMS" | sha256sum -c
+          sha256sum -c SHA256SUMS
+          # Every file here is in SHA256SUMS: nothing is attested or released that it does not list.
+          for f in *; do
+            [ "$f" = SHA256SUMS ] || grep -q -F -x -- "$(sha256sum -- "$f")" SHA256SUMS || { echo "::error::$f is not in SHA256SUMS"; exit 1; }
+          done
+      # Build provenance (GitHub artifact attestations, SLSA provenance v1, signed through
+      # Sigstore with this run's identity): one attestation naming every release file and
+      # SHA256SUMS by SHA-256, saying that this workflow, at this tag and commit, on a runner of
+      # GitHub's, made them. Made here, from the very files uploaded below, so a file put into
+      # the release any other way has none. Checked by scripts/install.sh, and by hand:
+      # docs/verifying-downloads.md.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/anyway-control-*
+            dist/SHA256SUMS
+      - name: Create the release, or add the files to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          files=(anyway-control-* SHA256SUMS)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Made by hand first (docs/RELEASING.md): add the files, never
+            # replace one already there.
+            gh release upload "$TAG" "${files[@]}"
+          else
+            notes=$(mktemp)
+            cat >"$notes" <<EOF
+          Anyway Control $VERSION. What changed: [CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md). The checks run and not run are added to this note by the maintainer (docs/RELEASING.md).
+
+          The command line programs, prebuilt, three in each archive: \`anyway-control\` (an AES70 controller), \`anyway-nmos-control\` (an NMOS controller) and \`anyway-nmos-registry\` (an NMOS IS-04 registry):
+
+          - Linux x86-64 and arm64 (glibc 2.35 or later; Raspberry Pi OS 64-bit), macOS on Apple silicon: \`scripts/install.sh\` downloads, checks and installs them (README, "Download").
+          - Alpine, containers, small boards (x86-64, arm64): \`anyway-control-$VERSION-<arch>-unknown-linux-musl.tar.gz\`, static programs with no library to install; \`scripts/install.sh\` picks it on a musl system.
+          - The macOS programs are not signed with a Developer ID or notarized yet.
+          - Windows x86-64: \`anyway-control-$VERSION-x86_64-pc-windows-msvc.zip\` (unpack it; not signed, so Windows SmartScreen may warn). Built and tested on loopback only.
+
+          Check a download against SHA256SUMS: \`grep ' anyway-control-$VERSION-<target>' SHA256SUMS | sha256sum -c\` (macOS: \`shasum -a 256 -c\` in place of \`sha256sum -c\`). That shows the download is whole, not where it came from. Check that this repository's release workflow built it, at this tag (GitHub CLI): \`gh attestation verify <file> --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --deny-self-hosted-runners\` ([what that proves](https://github.com/$GH_REPO/blob/$TAG/docs/verifying-downloads.md)).
+          EOF
+            args=(--verify-tag --title "$VERSION" --notes-file "$notes")
+            [ "$PRERELEASE" = true ] && args+=(--prerelease)
+            gh release create "$TAG" "${args[@]}" "${files[@]}"
+          fi
