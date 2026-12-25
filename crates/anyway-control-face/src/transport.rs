@@ -303,19 +303,33 @@ pub(crate) fn statuses(h: &dyn Host) -> OcaMap<u32, OcaMediaStreamEndpointStatus
     OcaMap(all)
 }
 
+/// The name of the output port `index`; `None` for one the device does not
+/// have.
+fn output_name(h: &dyn Host, index: u16) -> Option<String> {
+    let first = usize::from(index).checked_sub(1)?;
+    if let Some(name) = h.ports().outputs.get(first) {
+        return Some(name.clone());
+    }
+    let mut found = None;
+    h.more_outputs(&mut |n, name| {
+        if n == index {
+            found = Some(String::from(name));
+        }
+    });
+    found
+}
+
 /// A receiver's channel map as the face's, every port checked against the
 /// outputs and every channel against the most a stream may have.
 pub(crate) fn to_map(
     map: &OcaMultiMap<u16, OcaPortID>,
-    outputs: usize,
+    h: &dyn Host,
     max_channels: u16,
 ) -> Result<Vec<MapEntry>, OcaStatus> {
     map.0
         .iter()
         .map(|(channel, p)| {
-            let known = p.direction == OcaIODirection::Output
-                && p.index >= 1
-                && usize::from(p.index) <= outputs;
+            let known = p.direction == OcaIODirection::Output && output_name(h, p.index).is_some();
             if !known || !(1..=max_channels).contains(channel) {
                 return Err(OcaStatus::ParameterOutOfRange);
             }
@@ -608,16 +622,15 @@ pub struct Transport {
 /// inputs, each named.
 pub(crate) fn ports(h: &dyn Host, owner: u32) -> Vec<OcaPort> {
     let p = h.ports();
-    let outputs = (1..).zip(p.outputs).map(|(i, n)| (output_port(i), n));
-    let inputs = (1..).zip(p.inputs).map(|(i, n)| (input_port(i), n));
-    outputs
-        .chain(inputs)
-        .map(|(id, name)| OcaPort {
-            owner,
-            id,
-            role: name.clone(),
-        })
-        .collect()
+    let port = |id, role| OcaPort { owner, id, role };
+    let outputs = (1..).zip(p.outputs);
+    let mut all: Vec<OcaPort> = outputs
+        .map(|(i, name)| port(output_port(i), name.clone()))
+        .collect();
+    h.more_outputs(&mut |i, name| all.push(port(output_port(i), String::from(name))));
+    let inputs = (1..).zip(p.inputs);
+    all.extend(inputs.map(|(i, name)| port(input_port(i), name.clone())));
+    all
 }
 
 impl Transport {
@@ -850,16 +863,15 @@ impl OcaMediaTransportApplication for Transport {
 
     fn get_port_name(&mut self, _cx: &mut Context<'_>, id: OcaPortID) -> Result<String, OcaStatus> {
         with(&*self.cell, |h| {
-            let p = h.ports();
-            let names = match id.direction {
-                OcaIODirection::Output => p.outputs,
-                OcaIODirection::Input => p.inputs,
+            let input = |h: &dyn Host| {
+                let i = usize::from(id.index).checked_sub(1)?;
+                h.ports().inputs.get(i).cloned()
             };
-            usize::from(id.index)
-                .checked_sub(1)
-                .and_then(|i| names.get(i))
-                .cloned()
-                .ok_or(OcaStatus::ParameterOutOfRange)
+            let name = match id.direction {
+                OcaIODirection::Output => output_name(&*h, id.index),
+                OcaIODirection::Input => input(&*h),
+            };
+            name.ok_or(OcaStatus::ParameterOutOfRange)
         })
     }
 
@@ -876,12 +888,11 @@ impl OcaMediaTransportApplication for Transport {
         let src = ChangeSource::of(cx.grant());
         let (before, now) = with(&*self.cell, |h| {
             let before = ports(&*h, owner);
-            let p = h.ports();
-            let (count, port) = match id.direction {
-                OcaIODirection::Output => (p.outputs.len(), PortRef::Output(id.index)),
-                OcaIODirection::Input => (p.inputs.len(), PortRef::Input(id.index)),
+            let port = match id.direction {
+                OcaIODirection::Output => PortRef::Output(id.index),
+                OcaIODirection::Input => PortRef::Input(id.index),
             };
-            if id.index == 0 || usize::from(id.index) > count {
+            if !before.iter().any(|p| p.id == id) {
                 return Err(OcaStatus::ParameterOutOfRange);
             }
             submit(h, &src, Change::SetPortName { port, name })?;
@@ -1052,7 +1063,7 @@ impl OcaMediaTransportApplication for Transport {
         let applied = self.edit(cx, |h| {
             check_stream(h, a.sdp.as_deref())?;
             let max = h.info().limits.max_channels_per_receive;
-            let map = to_map(&endpoint.channel_map, h.ports().outputs.len(), max)?;
+            let map = to_map(&endpoint.channel_map, h, max)?;
             let set = endpoint.redundant_set_id;
             // A second path must name its set's stream; a set has two paths
             // at most. Its own map, label and initial status are not used.
@@ -1168,11 +1179,7 @@ impl OcaMediaTransportApplication for Transport {
             match target(h, endpoint_id)? {
                 Target::Receiver(id) => Ok(Change::SetMap {
                     id,
-                    map: to_map(
-                        &channel_map,
-                        ports.outputs.len(),
-                        limits.max_channels_per_receive,
-                    )?,
+                    map: to_map(&channel_map, h, limits.max_channels_per_receive)?,
                 }),
                 Target::SecondPath { .. } => Err(OcaStatus::InvalidRequest),
                 Target::Send(id) => Ok(Change::SetSenderSources {

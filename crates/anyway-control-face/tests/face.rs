@@ -2001,6 +2001,72 @@ fn ports_are_fixed_unless_the_device_says_they_are_settable() {
     assert_eq!(port_names(&mut admin, &mut r).len(), 4);
 }
 
+/// Outputs beside the card's have numbers with a gap before them: ports to
+/// name and to route to like the others, while AddPort and DeletePort go on
+/// meaning the card's, whose last is not the last output of all.
+#[test]
+fn outputs_with_a_gap_in_their_numbers_are_ports_like_the_others() {
+    let mut r = settable();
+    let speakers = [257, 258].map(|n| (n, format!("Speakers {}", n - 256)));
+    r.host.lock().set_more_outputs(speakers.to_vec());
+    let mut admin = r.peer(Role::Admin);
+    let all = |p: &mut Peer, r: &mut Rig| -> Vec<(OcaPortID, String)> {
+        let (ports,): (Vec<OcaPort>,) = p
+            .call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &())
+            .unwrap();
+        ports.into_iter().map(|p| (p.id, p.role)).collect()
+    };
+    let numbers: Vec<OcaPortID> = all(&mut admin, &mut r).into_iter().map(|p| p.0).collect();
+    let want = [out(1), out(2), out(257), out(258), input(1), input(2)];
+    assert_eq!(numbers, want);
+    let name = |p: &mut Peer, r: &mut Rig, port: OcaPortID| -> Result<(String,), OcaStatus> {
+        p.call(&mut r.dev, objects::STREAMS, mta::GET_PORT_NAME, &(port,))
+    };
+    assert_eq!(
+        name(&mut admin, &mut r, out(258)),
+        Ok(("Speakers 2".into(),))
+    );
+    set_port_name(&mut admin, &mut r, out(258), "Right").unwrap();
+    assert_eq!(name(&mut admin, &mut r, out(258)), Ok(("Right".into(),)));
+    // The numbers between, and an input of that number, are none.
+    for port in [out(3), out(256), out(259), input(257)] {
+        assert_eq!(
+            name(&mut admin, &mut r, port.clone()),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+        assert_eq!(
+            set_port_name(&mut admin, &mut r, port, "x"),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+    }
+    let there = add(
+        &mut admin,
+        &mut r,
+        endpoint("Desk", None, &[(1, 1), (2, 258)], 0),
+    );
+    assert!(there.is_ok(), "{there:?}");
+    for n in [3, 256, 259] {
+        assert_eq!(
+            add(&mut admin, &mut r, endpoint("Hall", None, &[(1, n)], 0)),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+    }
+    // The card's own: the next is 3, and the last is 3.
+    assert_eq!(
+        add_port(&mut admin, &mut r, "", OcaIODirection::Output),
+        Ok(out(3))
+    );
+    for port in [out(258), out(257)] {
+        assert_eq!(
+            delete_port(&mut admin, &mut r, port),
+            Err(OcaStatus::ParameterOutOfRange)
+        );
+    }
+    delete_port(&mut admin, &mut r, out(3)).unwrap();
+    let numbers: Vec<OcaPortID> = all(&mut admin, &mut r).into_iter().map(|p| p.0).collect();
+    assert_eq!(numbers, want);
+}
+
 #[test]
 fn settable_ports_are_added_and_deleted_at_the_end_saved_and_raised() {
     let mut r = settable();

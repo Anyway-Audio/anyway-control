@@ -13,6 +13,7 @@ note were written under the old names and stay as written.
 - **Added** `anyway-control-nmos` (feature `controller`): `Config::per_address`, and `Failure::Busy`, a read answered `503` with the seconds it asked to wait. `anyway-control-nmos-net`: `Head::retry_after`.
 - **Fixed** `anyway-nmos-control` and `anyway-control-nmos` (feature `controller`): the words where a Take stops because something changed meanwhile. A device that is reached through another network card was said to be "at another address", with the same address behind it; now the card is named by its address. A sender whose transport file is another one at the same place is said to have that, with the file's path.
 - **Fixed** `anyway-nmos-control`: `list` with a `--wait` under 6 s said that no registry and no Node was found where two were there and a person had to choose. It says that now.
+- **Added** (`anyway-control-face`): `Host::more_outputs`, output ports whose numbers don't follow on from the others, as of a second sound output of the machine (257 and on). They are listed, named and routed to like the others; AddPort and DeletePort go on meaning the ports of `Host::ports`. A host that doesn't have it is as before.
 
 ## 0.1.0-beta.12 (2026-12-23), an NMOS controller for a terminal, the secure transport in a WebSocket, every IS-12 change told
 

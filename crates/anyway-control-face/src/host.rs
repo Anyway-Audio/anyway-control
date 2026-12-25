@@ -45,6 +45,14 @@ pub trait Host {
     fn senders(&self, f: &mut dyn FnMut(EndpointId, &SenderConfig, Option<&SenderStatus>));
     /// The output and input ports.
     fn ports(&self) -> Ports<'_>;
+    /// Outputs beside those of [`Host::ports`], each by its number and
+    /// name, in ascending order: numbers after the last of those, with
+    /// gaps, as of a second sound output of the machine. They are ports
+    /// like the others, listed after them; AddPort and DeletePort mean
+    /// those of `ports` alone. None by default.
+    fn more_outputs(&self, f: &mut dyn FnMut(u16, &str)) {
+        let _ = f;
+    }
     /// The device states, in code order.
     fn device_states(&self) -> &[DeviceState];
     /// The clock; `None` for a device that runs none (read as no clock).
