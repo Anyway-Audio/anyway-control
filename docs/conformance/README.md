@@ -4,7 +4,7 @@
 
 # Anyway Control: standards
 
-Self-assessed, for 0.1.0-beta.12. A standard without a statement has not been gone through row by row: nothing is claimed for it. The departures known for it are in Anyway Base's registry (docs/design/conformance.md there), and are not listed here.
+Self-assessed, for 0.1.0-beta.13. A standard without a statement has not been gone through row by row: nothing is claimed for it. The departures known for it are in Anyway Base's registry (docs/design/conformance.md there), and are not listed here.
 
 | Standard | As delivered | Under strict | Statement |
 |---|---|---|---|

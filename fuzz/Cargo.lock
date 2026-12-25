@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-client"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-model",
  "anyway-control-ocp1",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-device"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-model",
  "anyway-control-ocp1",
@@ -43,14 +43,14 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-discovery"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-model",
 ]
 
 [[package]]
 name = "anyway-control-face"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-device",
  "anyway-control-discovery",
@@ -78,11 +78,11 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-model"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 
 [[package]]
 name = "anyway-control-net"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-nmos"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "boon",
  "serde",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-nmos-net"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-nmos",
  "httparse",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-ocp1"
-version = "0.1.0-beta.12"
+version = "0.1.0-beta.13"
 dependencies = [
  "anyway-control-model",
 ]
