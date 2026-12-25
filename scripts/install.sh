@@ -147,8 +147,13 @@ check_attestation() {
     if [ "$_status" = 0 ] && [ "${_ref%% *}" = tag ]; then
       _ref=$(gh api "repos/$repo/git/tags/${_ref#* }" --jq '.object.type + " " + .object.sha' 2>&1) || _status=$?
     fi
+    # An expired or revoked token (GH_TOKEN or GITHUB_TOKEN in the environment) is answered
+    # with 401 and gh's status 1, not 4: the same as not signed in.
+    if [ "$_status" != 0 ] && printf '%s\n' "$_ref" | grep -q 'HTTP 401'; then
+      _status=4
+    fi
     if [ "$_status" = 4 ]; then
-      _why="gh is not signed in (gh auth login, then run this again)"
+      _why="gh is not signed in, or its token is no longer good (gh auth login, then run this again)"
     else
       _refused="Nothing was installed. (If GitHub could not be reached, try again; --no-attestation installs on SHA256SUMS alone.)"
       _commit=${_ref#* }

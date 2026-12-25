@@ -54,7 +54,7 @@ esac
 printf '%s\n' "$@" >>"$GH_FAKE_LOG"
 case "$1 $2" in
   "api repos/"*)
-    [ "${GH_FAKE_API_STATUS:-0}" = 0 ] || { echo "stand-in gh api, status $GH_FAKE_API_STATUS" >&2; exit "$GH_FAKE_API_STATUS"; }
+    [ "${GH_FAKE_API_STATUS:-0}" = 0 ] || { echo "${GH_FAKE_API_MSG:-stand-in gh api, status $GH_FAKE_API_STATUS}" >&2; exit "$GH_FAKE_API_STATUS"; }
     case "$2" in
       */git/ref/tags/*) echo "$GH_FAKE_REF" ;;
       */git/tags/*) echo "commit $GH_FAKE_SHA" ;;
@@ -86,7 +86,7 @@ run() {
 # Before each run that sets a variable for itself: none of an earlier run's is left. A shell
 # may keep what is written before a function's name after the function returns, and hand it
 # to what runs next (macOS's /bin/sh does), so `X=1 run a` then `run b` would give b X too.
-clean() { unset GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
+clean() { unset GH_FAKE_API_MSG GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
 installed() { [ -x "$work/prefix-$1/bin/anyway-control" ] && [ -x "$work/prefix-$1/bin/anyway-nmos-registry" ]; }
 said() { grep -q -- "$2" "$work/out-$1" || { cat "$work/out-$1"; fail "$1: did not say '$2'"; }; }
 
@@ -125,6 +125,22 @@ clean; GH_FAKE_API_STATUS=4 run signedout-required 9.9.9 --require-attestation
 [ "$status" != 0 ] || fail "signedout-required: install.sh went on"
 installed signedout-required && fail "signedout-required: installed all the same"
 said signedout-required "could not be checked"
+
+# 3b. gh holds an expired token (GH_TOKEN in the environment): GitHub answers 401 and gh ends
+#     with status 1, not 4. The same as not signed in: said, installed on the checksum;
+#     required: not.
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Bad credentials (HTTP 401)" run expired 9.9.9
+[ "$status" = 0 ] || { cat "$work/out-expired"; fail "expired: install.sh failed"; }
+installed expired || fail "expired: not installed"
+said expired "NOT checked: gh is not signed in"
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Bad credentials (HTTP 401)" run expired-required 9.9.9 --require-attestation
+[ "$status" != 0 ] || fail "expired-required: install.sh went on"
+installed expired-required && fail "expired-required: installed all the same"
+said expired-required "could not be checked"
+# A 404 or another failure is still a refusal (the tag cannot be read).
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Not Found (HTTP 404)" run notfound 9.9.9
+[ "$status" != 0 ] || fail "notfound: install.sh went on"
+said notfound "could not read"
 
 # 4. A gh too old to check: said, installed; required: not.
 clean; GH_FAKE_OLD=1 GH_FAKE_STATUS=1 run old 9.9.9
