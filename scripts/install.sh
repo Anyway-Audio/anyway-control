@@ -253,25 +253,27 @@ case "$os" in
       die "this is a 32-bit system on a 64-bit kernel; the prebuilt programs are 64-bit only. $build_hint"
     fi
     # glibc 2.35 or later gets the `-gnu` programs; a musl system (Alpine) the static `-musl`
-    # ones, which need no library.
-    if is_musl; then
-      target="$arch-unknown-linux-musl"
-    else
-      glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
-      case "$glibc" in
-        "glibc "*) glibc=${glibc#glibc } ;;
-        *) die "no GNU C library found, and not musl either; the prebuilt programs need glibc $min_glibc or later, or musl. $build_hint" ;;
-      esac
-      g_major=${glibc%%.*}; g_rest=${glibc#*.}; g_minor=${g_rest%%.*}
-      m_major=${min_glibc%%.*}; m_minor=${min_glibc#*.}
-      case "$g_major$g_minor" in
-        *[!0-9]*|"") die "could not read the glibc version ('$glibc')" ;;
-      esac
-      if [ "$g_major" -lt "$m_major" ] || { [ "$g_major" -eq "$m_major" ] && [ "$g_minor" -lt "$m_minor" ]; }; then
-        die "glibc $glibc is older than $min_glibc, which the prebuilt programs need. $build_hint"
-      fi
-      target="$arch-unknown-linux-gnu"
-    fi
+    # ones, which need no library. A system that answers for glibc is glibc, whatever else is
+    # installed (musl's loader can be there for cross builds).
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+    case "$glibc" in
+      "glibc "*)
+        glibc=${glibc#glibc }
+        g_major=${glibc%%.*}; g_rest=${glibc#*.}; g_minor=${g_rest%%.*}
+        m_major=${min_glibc%%.*}; m_minor=${min_glibc#*.}
+        case "$g_major$g_minor" in
+          *[!0-9]*|"") die "could not read the glibc version ('$glibc')" ;;
+        esac
+        if [ "$g_major" -lt "$m_major" ] || { [ "$g_major" -eq "$m_major" ] && [ "$g_minor" -lt "$m_minor" ]; }; then
+          die "glibc $glibc is older than $min_glibc, which the prebuilt programs need. $build_hint"
+        fi
+        target="$arch-unknown-linux-gnu"
+        ;;
+      *)
+        is_musl || die "no GNU C library found, and not musl either; the prebuilt programs need glibc $min_glibc or later, or musl. $build_hint"
+        target="$arch-unknown-linux-musl"
+        ;;
+    esac
     ;;
   Darwin)
     # Under Rosetta, uname says x86_64 on an Apple silicon Mac.
