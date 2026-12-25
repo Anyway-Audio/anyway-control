@@ -77,9 +77,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-conformance"
-version = "0.1.0-beta.14"
+version = "0.1.0-beta.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f331a6ee00feb7dd91479c212c782b5b064d2f08d47f5e8c32969dcbe0e9e7a0"
+checksum = "298df6865faee5450c8b1f22888e66656ecf03a9bcd2c9677e167ca328fb24c8"
 dependencies = [
  "toml",
 ]
@@ -250,9 +250,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b206299af158d0ef0dae3240eda8c84afd69dabaffa7ece6e6ec71cedc82eb3b"
+checksum = "c0bbd18f426c4b1aff37f49ef99d52875fa9f66fc3a6141c5cd11a3161cdd5ec"
 dependencies = [
  "if-addrs",
  "libc",
@@ -262,9 +262,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.14"
+version = "0.1.0-beta.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "076658872c822636e4ef18ec6f640cf8b41d8fa73110b551bd0cf46918edb476"
+checksum = "84cc43c11ec3219bab64fddb880088de8e2d868b60eabeebb1ce0cddcbe59033"
 dependencies = [
  "base64ct",
  "httparse",

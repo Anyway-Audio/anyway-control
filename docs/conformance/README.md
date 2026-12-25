@@ -10,6 +10,6 @@ Self-assessed, for 0.1.0-beta.12. A standard without a statement has not been go
 |---|---|---|---|
 | SMPTE ST 2110-10:2022 | no claim | no claim | none yet |
 | AES70-1, AES70-2 and AES70-3, 2024 editions | no claim | no claim | none yet |
-| AMWA IS-04 v1.3, IS-05 v1.1 and v1.2, BCP-002 | implements one part (how a registry is found; 3 of what it asks not answered), with 1 departure and 0 open requirements | implements one part (how a registry is found; 3 of what it asks not answered), with 0 departures and 0 open requirements | [nmos.md](nmos.md) |
+| AMWA NMOS | implements one part (how a registry is found; 3 of what it asks not answered), with 1 departure and 0 open requirements | implements one part (how a registry is found; 3 of what it asks not answered), with 0 departures and 0 open requirements | [nmos.md](nmos.md) |
 | RFC 6762, RFC 6763 | no claim | no claim | none yet |
 | AES70-2018 | no claim | no claim | none yet |
