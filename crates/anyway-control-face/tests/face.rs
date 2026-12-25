@@ -3123,6 +3123,17 @@ fn the_groups_of_outputs_are_told_whole_when_they_change() {
     r.host.lock().engine_mut().unwrap().output_groups = vec![nowhere];
     let refused = Err(OcaStatus::ParameterOutOfRange);
     assert_eq!(moves(&mut op, &mut r, ""), refused);
+    // A host that names where they would go and gives no ID shows no name that nobody can choose.
+    let nameless = OutputGroupEntry {
+        next_id: String::new(),
+        ..speakers(2)
+    };
+    r.host.lock().engine_mut().unwrap().output_groups = vec![nameless];
+    let shown = read(&mut op, &mut r);
+    assert_eq!(
+        (shown[0].next.as_str(), shown[0].next_id.as_str()),
+        ("", "")
+    );
     r.host.lock().engine_mut().unwrap().output_groups = Vec::new();
     assert_eq!(moves(&mut op, &mut r, "x"), Err(OcaStatus::InvalidRequest));
 

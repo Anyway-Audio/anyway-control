@@ -124,8 +124,9 @@ pub(crate) fn groups_of(e: &dyn EngineFacts) -> Vec<OutputGroupEntry> {
             let end = cut(text, MAX_TEXT_LEN).len();
             text.truncate(end);
         }
-        // Half an ID names nothing; and only the speakers go anywhere.
-        if g.kind != 1 || g.next_id.len() > MAX_TEXT_LEN {
+        // Half an ID names nothing, and a name without one cannot be
+        // chosen; and only the speakers go anywhere.
+        if g.kind != 1 || g.next_id.is_empty() || g.next_id.len() > MAX_TEXT_LEN {
             g.next.clear();
             g.next_id.clear();
         }
