@@ -999,7 +999,7 @@ fn number(v: &ParamValue) -> Option<f64> {
         ParamValue::Number(n) => Some(*n),
         ParamValue::Rational(r) => {
             let d = r.denominator.unwrap_or(1);
-            (d != 0).then(|| r.numerator as f64 / d as f64)
+            (d != 0).then_some(r.numerator as f64 / d as f64)
         }
         _ => None,
     }
