@@ -6,7 +6,7 @@
 //! sends as its output endpoints; the device's output ports (where received
 //! channels play) and input ports (what sends take).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -319,6 +319,17 @@ fn output_name(h: &dyn Host, index: u16) -> Option<String> {
     found
 }
 
+/// The numbers of the outputs the device has: the card's, then the further
+/// ones ([`Host::more_outputs`]).
+fn output_numbers(h: &dyn Host) -> BTreeSet<u16> {
+    let card = u16::try_from(h.ports().outputs.len()).unwrap_or(u16::MAX);
+    let mut all: BTreeSet<u16> = (1..=card).collect();
+    h.more_outputs(&mut |n, _| {
+        all.insert(n);
+    });
+    all
+}
+
 /// A receiver's channel map as the face's, every port checked against the
 /// outputs and every channel against the most a stream may have.
 pub(crate) fn to_map(
@@ -326,10 +337,12 @@ pub(crate) fn to_map(
     h: &dyn Host,
     max_channels: u16,
 ) -> Result<Vec<MapEntry>, OcaStatus> {
+    // (Made once: a map of thousands of entries asks for it for each.)
+    let outputs = output_numbers(h);
     map.0
         .iter()
         .map(|(channel, p)| {
-            let known = p.direction == OcaIODirection::Output && output_name(h, p.index).is_some();
+            let known = p.direction == OcaIODirection::Output && outputs.contains(&p.index);
             if !known || !(1..=max_channels).contains(channel) {
                 return Err(OcaStatus::ParameterOutOfRange);
             }
@@ -627,7 +640,15 @@ pub(crate) fn ports(h: &dyn Host, owner: u32) -> Vec<OcaPort> {
     let mut all: Vec<OcaPort> = outputs
         .map(|(i, name)| port(output_port(i), name.clone()))
         .collect();
-    h.more_outputs(&mut |i, name| all.push(port(output_port(i), String::from(name))));
+    let mut last = u16::try_from(all.len()).unwrap_or(u16::MAX);
+    h.more_outputs(&mut |i, name| {
+        debug_assert!(
+            i > last,
+            "Host::more_outputs: {i} is not after {last}: numbers ascend, after the last of ports(), none twice"
+        );
+        last = i;
+        all.push(port(output_port(i), String::from(name)));
+    });
     let inputs = (1..).zip(p.inputs);
     all.extend(inputs.map(|(i, name)| port(input_port(i), name.clone())));
     all

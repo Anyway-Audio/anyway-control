@@ -87,7 +87,9 @@ impl Level {
 pub struct MeterFrame {
     /// By input port.
     pub inputs: Vec<Option<Level>>,
-    /// By output port.
+    /// By output port: the card's outputs, then the further outputs of
+    /// [`Host::more_outputs`](crate::Host::more_outputs), in the order of
+    /// GetPorts.
     pub outputs: Vec<Option<Level>>,
     /// By output port: the received audio routed to it.
     pub receives: Vec<Option<Level>>,

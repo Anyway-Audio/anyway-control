@@ -2001,6 +2001,25 @@ fn ports_are_fixed_unless_the_device_says_they_are_settable() {
     assert_eq!(port_names(&mut admin, &mut r).len(), 4);
 }
 
+/// A host that lists further outputs out of order, twice, or not after the
+/// card's breaks the contract of `Host::more_outputs`: a debug build says so.
+#[cfg(debug_assertions)]
+#[test]
+fn further_outputs_that_break_the_contract_are_caught_in_a_debug_build() {
+    let bad: [&[u16]; 3] = [&[300, 258], &[257, 257], &[2, 300]];
+    for numbers in bad {
+        let caught = std::panic::catch_unwind(|| {
+            let mut r = settable();
+            let outputs = numbers.iter().map(|n| (*n, format!("Out {n}")));
+            r.host.lock().set_more_outputs(outputs.collect());
+            let mut p = r.peer(Role::Viewer);
+            let _: Result<(Vec<OcaPort>,), _> =
+                p.call(&mut r.dev, objects::STREAMS, mta::GET_PORTS, &());
+        });
+        assert!(caught.is_err(), "{numbers:?} was not caught");
+    }
+}
+
 /// Outputs beside the card's have numbers with a gap before them: ports to
 /// name and to route to like the others, while AddPort and DeletePort go on
 /// meaning the card's, whose last is not the last output of all.
