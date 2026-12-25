@@ -8,7 +8,7 @@
     "AnywayDevice": {
       "index": 2,
       "class_id": [1, 2, 65535, 0, 0, 2],
-      "class_version": 1,
+      "class_version": 2,
       "role": "Anyway Device",
       "object": 4097,
       "methods": {
@@ -26,7 +26,8 @@
         "GetPowerLossRestore": "3.12",
         "SetPowerLossRestore": "3.13",
         "Restart": "3.14",
-        "FactoryReset": "3.15"
+        "FactoryReset": "3.15",
+        "GetInstance": "3.16"
       },
       "properties": {
         "DeviceInfo": "3.1",
@@ -34,7 +35,8 @@
         "SendStates": "3.3",
         "DeviceStates": "3.4",
         "Clock": "3.5",
-        "PowerLossRestore": "3.6"
+        "PowerLossRestore": "3.6",
+        "Instance": "3.7"
       },
       "events": {
         "HistoryAdded": "3.1"

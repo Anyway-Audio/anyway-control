@@ -258,7 +258,7 @@ fn the_objects_are_found_by_role_with_their_class_ids() {
         objects::DEVICE,
         anyway_control_device::model::MethodId {
             level: 3,
-            index: 16,
+            index: 17,
         },
         &(),
     );
@@ -1473,6 +1473,44 @@ fn latencies_and_link_offsets() {
     assert_eq!(x, Err(OcaStatus::ParameterOutOfRange));
 }
 
+/// Which running device answers: the same on every connection, another after a start, and
+/// NotImplemented where the host says none.
+#[test]
+fn the_instance_is_the_hosts_and_the_same_on_every_connection() {
+    let mut r = rig();
+    let mut viewer = r.peer(Role::Viewer);
+    let version = |p: &mut Peer, r: &mut Rig| {
+        let id: (OcaClassIdentification,) = p
+            .call(
+                &mut r.dev,
+                objects::DEVICE,
+                oca_root::GET_CLASS_IDENTIFICATION,
+                &(),
+            )
+            .unwrap();
+        id.0.class_version
+    };
+    assert_eq!(version(&mut viewer, &mut r), 2);
+    let read = |p: &mut Peer, r: &mut Rig| -> Result<([u8; 16],), OcaStatus> {
+        p.call(&mut r.dev, objects::DEVICE, d::GET_INSTANCE, &())
+    };
+    assert_eq!(read(&mut viewer, &mut r), Err(OcaStatus::NotImplemented));
+    // Zeros would make every device that says them one.
+    r.host.lock().set_instance(Some([0; 16]));
+    assert_eq!(read(&mut viewer, &mut r), Err(OcaStatus::NotImplemented));
+    let first = [0x11; 16];
+    r.host.lock().set_instance(Some(first));
+    assert_eq!(read(&mut viewer, &mut r), Ok((first,)));
+    let mut second = r.peer(Role::Viewer);
+    assert_eq!(read(&mut second, &mut r), Ok((first,)));
+    // Started anew on the same store: one device ID, another instance.
+    let host = r.host.clone();
+    host.lock().set_instance(Some([0x22; 16]));
+    let mut r = rig_on(host);
+    let mut viewer = r.peer(Role::Viewer);
+    assert_eq!(read(&mut viewer, &mut r), Ok(([0x22; 16],)));
+}
+
 #[test]
 fn restart_and_factory_reset_are_refused_while_locked_and_need_the_devices_id() {
     let mut r = rig();
@@ -2264,7 +2302,6 @@ fn the_engine_is_class_version_4_and_says_its_metrics_url() {
         )
         .unwrap();
     assert_eq!(id.class_version, 4);
-    assert_eq!(ANYWAY_DEVICE.version, 1, "AnywayDevice stays at 1");
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
