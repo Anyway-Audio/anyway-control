@@ -48,8 +48,7 @@ for p in anyway-control anyway-nmos-control anyway-nmos-registry; do
   # Stripped (a small board's storage).
   strip -o "$out/$p" "${CARGO_TARGET_DIR:-target}/$target/release/$p"
 done
-musl_version=$(apk list -I musl | head -n 1 | cut -d' ' -f1 | sed 's/^musl-//; s/-r[0-9]*$//')
-python3 -I scripts/third-party-notices.py --target "$target" --musl-version "$musl_version" -o "$out/THIRD-PARTY-NOTICES.txt"
+python3 -I scripts/third-party-notices.py --target "$target" -o "$out/THIRD-PARTY-NOTICES.txt"
 rm -rf "$work"
 # No interpreter, no shared library: static programs.
 for p in anyway-control anyway-nmos-control anyway-nmos-registry; do
