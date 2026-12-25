@@ -351,6 +351,7 @@ pub struct VirtualHost {
     time_of_day: Option<OcaTime>,
     boot_counter: u32,
     restart_count: u32,
+    instance: Option<[u8; 16]>,
     lazy: LazySaver<u16>,
     hardware: Vec<Hw>,
     pending: Option<Pending>,
@@ -415,6 +416,7 @@ impl VirtualHost {
             time_of_day: None,
             boot_counter: 0,
             restart_count: 0,
+            instance: None,
             lazy: LazySaver::new(),
             hardware: Vec::new(),
             pending: None,
@@ -744,6 +746,12 @@ impl VirtualHost {
         self.restart_count += 1;
         self.reset_cause = cause;
         self.boot(true);
+    }
+
+    /// The instance GetInstance answers; none by default. A test that
+    /// starts the device anew gives another.
+    pub fn set_instance(&mut self, instance: Option<[u8; 16]>) {
+        self.instance = instance;
     }
 
     /// A power loss and the power back: what waited to be saved lazily is
@@ -1470,6 +1478,9 @@ pub fn read_sdp(sdp: &str) -> Option<StreamFacts> {
 }
 
 impl Host for VirtualHost {
+    fn instance(&self) -> Option<[u8; 16]> {
+        self.instance
+    }
     fn info(&self) -> DeviceFacts {
         DeviceFacts {
             aid: self.aid,

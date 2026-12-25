@@ -28,6 +28,10 @@ pub const CORE_VERSION: u16 = 1;
 /// The class version of AnywayDevice (and AnywayEngine's first).
 pub const CLASS_VERSION: u16 = 1;
 
+/// The class version of AnywayDevice: 2 adds the instance of the running
+/// device (method 3.16, property 3.7). Version 1's members are unchanged.
+pub const DEVICE_CLASS_VERSION: u16 = 2;
+
 /// The class version of AnywayEngine: 2 adds the acknowledged alerts,
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
 /// properties 3.6 to 3.8); 3 adds the PTP guards, the trusted-leader list
@@ -154,6 +158,8 @@ pub mod device {
     pub const SET_POWER_LOSS_RESTORE: MethodId = m(13);
     pub const RESTART: MethodId = m(14);
     pub const FACTORY_RESET: MethodId = m(15);
+    /// Class version 2.
+    pub const GET_INSTANCE: MethodId = m(16);
 
     pub const PROP_DEVICE_INFO: PropertyId = p(1);
     pub const PROP_STATES: PropertyId = p(2);
@@ -161,6 +167,8 @@ pub mod device {
     pub const PROP_DEVICE_STATES: PropertyId = p(4);
     pub const PROP_CLOCK: PropertyId = p(5);
     pub const PROP_POWER_LOSS_RESTORE: PropertyId = p(6);
+    /// Class version 2.
+    pub const PROP_INSTANCE: PropertyId = p(7);
 
     pub const EVENT_HISTORY_ADDED: EventId = e(1);
 }
@@ -689,6 +697,7 @@ const DEVICE_METHODS: &Members = &[
     ("SetPowerLossRestore", (3, 13)),
     ("Restart", (3, 14)),
     ("FactoryReset", (3, 15)),
+    ("GetInstance", (3, 16)),
 ];
 
 const DEVICE_PROPERTIES: &Members = &[
@@ -698,6 +707,7 @@ const DEVICE_PROPERTIES: &Members = &[
     ("DeviceStates", (3, 4)),
     ("Clock", (3, 5)),
     ("PowerLossRestore", (3, 6)),
+    ("Instance", (3, 7)),
 ];
 
 const DEVICE_EVENTS: &Members = &[("HistoryAdded", (3, 1))];
@@ -817,7 +827,7 @@ pub fn numbers_json() -> String {
         &mut out,
         "AnywayDevice",
         class_index::DEVICE,
-        CLASS_VERSION,
+        DEVICE_CLASS_VERSION,
         roles::DEVICE,
         objects::DEVICE,
         device_members(),

@@ -23,7 +23,7 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 1 for AnywayDevice, 3 for AnywayEngine
+in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 4 for AnywayEngine
 (versions 2 and 3 add members; earlier versions' are unchanged).
 
 | Index | Class | Status |
@@ -85,12 +85,14 @@ has them:
 | m 3.13 | SetPowerLossRestore(ono, restore) | Administer |
 | m 3.14 | Restart | Administer, refused while locked |
 | m 3.15 | FactoryReset(device ID) | Administer, refused while locked, the device's own ID |
+| m 3.16 | GetInstance | Read; class version 2. 16 random bytes drawn at each start of the device, the same on every connection until it ends; NotImplemented where there are none. Two addresses that answer one device ID and one instance are one device; one device ID with two instances at once is two. No authentication: another device can say it too |
 | p 3.1 | DeviceInfo | Raised on a change of caps, state bits or limits |
 | p 3.2 | States | Raised whole |
 | p 3.3 | SendStates | Raised whole |
 | p 3.4 | DeviceStates | Raised whole |
 | p 3.5 | Clock | Raised when more than the measured values change |
 | p 3.6 | PowerLossRestore | Raised whole |
+| p 3.7 | Instance | Never raised: it changes with the connection's end |
 | e 3.1 | HistoryAdded | One line, with its Source |
 
 On the transport object (4096), ResetEndpointCounterSet needs Administer
