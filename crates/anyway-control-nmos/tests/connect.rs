@@ -5366,3 +5366,217 @@ fn takes_end_whatever_devices_do_answer_be_busy_get_lost_or_change() {
         assert_eq!(report.done.len() + report.not_done.len(), count, "{seed}");
     }
 }
+
+fn rev_op(n: &Node, items: Vec<Item>, config: Config) -> Operation {
+    new_op(
+        n.control(),
+        Side::Receiver,
+        items,
+        When::Now,
+        CallId(0),
+        config,
+        &still,
+    )
+    .unwrap()
+}
+
+/// REV 1: stopped while reads are out and a request too: does the one sent
+/// still get its confirmation, with one place / the default ones?
+fn rev_stop_with_reads_out(parallel: usize) -> Result<(), String> {
+    let mut n = node();
+    let items = n.receivers.iter().map(|id| connect(*id)).collect();
+    let mut config = Config::default();
+    config.parallel = parallel;
+    let mut o = rev_op(&n, items, config);
+    let mut now = secs(1);
+    let mut out: Vec<Call> = Vec::new();
+    let mut request = None;
+    // One read of /active is answered; the later ones hang.
+    let mut answered = 0;
+    for _ in 0..200 {
+        while let Some(c) = o.poll(now) {
+            if c.method != "GET" {
+                request = Some(c);
+                break;
+            }
+            if c.target.ends_with("/active") {
+                if answered >= 1 {
+                    out.push(c);
+                    continue;
+                }
+                answered += 1;
+            }
+            let r = n.answer(&c, tai(now));
+            o.answer(now, c.id, r);
+        }
+        if request.is_some() {
+            break;
+        }
+        now += Duration::from_millis(50);
+    }
+    let request = request.ok_or("no request came")?;
+    if out.is_empty() {
+        return Err("no read out".into());
+    }
+    o.stop_unsent();
+    for c in out {
+        let r = n.answer(&c, tai(now));
+        o.answer(now, c.id, r);
+    }
+    let r = n.answer(&request, tai(now));
+    o.answer(now, request.id, r);
+    for _ in 0..1000 {
+        while let Some(c) = o.poll(now) {
+            let r = n.answer(&c, tai(now));
+            o.answer(now, c.id, r);
+        }
+        if o.is_done() {
+            return Ok(());
+        }
+        now = o
+            .wake_at(now)
+            .ok_or(format!(
+                "HANGS: {:?}",
+                o.outcomes().map(|(_, o)| o.clone()).collect::<Vec<_>>()
+            ))?
+            .max(now + Duration::from_millis(1));
+    }
+    Err("no end".into())
+}
+
+#[test]
+fn rev_stopped_reads_give_their_places_back_1() {
+    rev_stop_with_reads_out(1).unwrap();
+}
+#[test]
+fn rev_stopped_reads_give_their_places_back_2() {
+    rev_stop_with_reads_out(2).unwrap();
+}
+#[test]
+fn rev_stopped_reads_give_their_places_back_4() {
+    rev_stop_with_reads_out(4).unwrap();
+}
+
+/// REV 2: the address changes hands while the bulk request is out for long:
+/// refused after that, nothing goes out before the device said again who it is.
+#[test]
+fn rev_a_long_bulk_and_then_who_again() {
+    for other in [false, true] {
+        let mut n = node();
+        let items = n.receivers[..3].iter().map(|id| connect(*id)).collect();
+        let mut o = op(&n, items, When::Now);
+        let request = to_request(&mut o, &mut n, secs(1));
+        let now = secs(5);
+        assert_eq!(o.poll(now), None);
+        n.no_bulk = true;
+        if other {
+            n.who.insert(
+                "v1.3",
+                Reply::Answer {
+                    status: 200,
+                    body: json!({"id": Uuid::new_v4([0x55; 16])})
+                        .to_string()
+                        .into_bytes(),
+                },
+            );
+        }
+        n.asked_who.clear();
+        n.log.clear();
+        o.answer(now, request.id, NO_BULK);
+        while let Some(c) = o.poll(now) {
+            if c.method != "GET" {
+                assert!(!n.asked_who.is_empty() && !other, "blind");
+            }
+            let r = n.answer(&c, tai(now));
+            o.answer(now, c.id, r);
+        }
+        if !o.is_done() {
+            run(&mut o, &mut [&mut n], now);
+        }
+        let patched = n.log.iter().filter(|(m, _)| m == "PATCH").count();
+        assert_eq!(patched, if other { 0 } else { 3 });
+        assert!(
+            o.outcomes().all(|(_, x)| x.is_shown() != other),
+            "{:?}",
+            o.outcomes().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// REV 3: every order of {who: other / silent / busy, stop, compare} against
+/// every answer to the bulk request: it ends, and stopped or refused never
+/// sends a PATCH; a taken one is never "Stopped".
+#[test]
+fn rev_all_orders_against_all_answers() {
+    let is_other = Reply::Answer {
+        status: 200,
+        body: json!({"id": Uuid::new_v4([0x55; 16])})
+            .to_string()
+            .into_bytes(),
+    };
+    let whos = [
+        is_other,
+        Reply::Failed(Failure::Timeout),
+        Reply::Answer {
+            status: 503,
+            body: vec![],
+        },
+        Reply::Answer {
+            status: 404,
+            body: vec![],
+        },
+    ];
+    for (w, who_says) in whos.iter().enumerate() {
+        for order in 0..4 {
+            for answer in 0..5 {
+                let mut n = node();
+                let now = secs(1) + Duration::from_millis(600);
+                let (mut o, who, request) = both_out(&mut n, secs(1));
+                let stop = order & 1 != 0;
+                if stop && order & 2 != 0 {
+                    o.stop_unsent();
+                }
+                o.answer(now, who.id, who_says.clone());
+                if stop && order & 2 == 0 {
+                    o.stop_unsent();
+                }
+                n.log.clear();
+                let taken = answer == 3;
+                let reply = match answer {
+                    0 => NO_BULK,
+                    1 => Reply::Answer {
+                        status: 501,
+                        body: vec![],
+                    },
+                    2 => Reply::Answer {
+                        status: 500,
+                        body: vec![],
+                    },
+                    3 => n.answer(&request, tai(now)),
+                    _ => Reply::Failed(Failure::Timeout),
+                };
+                n.log.clear();
+                n.no_bulk = answer < 2;
+                o.answer(now, request.id, reply);
+                if !o.is_done() {
+                    run(&mut o, &mut [&mut n], now);
+                }
+                let sent = n.log.iter().filter(|(m, _)| m != "GET").count();
+                let all: Vec<_> = o.outcomes().map(|(_, x)| x.clone()).collect();
+                if stop || w == 0 {
+                    assert_eq!(sent, 0, "{w} {order} {answer} {all:?}");
+                }
+                if taken {
+                    assert!(all.iter().all(|x| x.is_shown()), "{w} {order} {all:?}");
+                }
+                if answer == 4 || answer == 2 {
+                    assert!(
+                        all.iter().all(|x| !x.is_shown() && *x != Outcome::Stopped),
+                        "{all:?}"
+                    );
+                }
+                assert!(all.iter().all(|x| x.is_final()));
+            }
+        }
+    }
+}

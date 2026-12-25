@@ -334,7 +334,9 @@ pub trait Face {
     /// every `auto` resolved, with the TAI time the change actually took
     /// effect (IS-05: `activation_time` "should be the time the activation
     /// actually occurred"). An error is the answer to an immediate
-    /// activation, and the staged parameters stay staged (IS-05 allows a
+    /// activation, and the staged parameters go back to what they were
+    /// before that request (the standard leaves open what /staged holds
+    /// after a refused immediate activation; IS-05 allows a
     /// 500 for a failure caused by activation; checks in
     /// [`check_sender`](Self::check_sender) avoid most such failures).
     fn activate_sender(
@@ -893,13 +895,23 @@ impl Api {
                 .senders
                 .get_mut(&id)
                 .ok_or_else(|| NmosError::not_found("no such Sender"))?;
+            let before = side.connection.staged().clone();
             let staging = side
                 .connection
                 .patch_with(&patch, now, |m| face.check_sender(id, m))?;
             let status = staging.status();
             let out = match staging {
                 Staging::Immediate(params) => {
-                    let at = self.activate_sender(id, &params, immediate(now), face)?;
+                    let at = match self.activate_sender(id, &params, immediate(now), face) {
+                        Ok(at) => at,
+                        Err(e) => {
+                            // Refused: staged goes back to before this request.
+                            if let Some(s) = self.senders.get_mut(&id) {
+                                s.connection.staged_back(before, &params);
+                            }
+                            return Err(e);
+                        }
+                    };
                     self.senders[&id].connection.immediate_response(at)
                 }
                 _ => side.connection.staged_response(),
@@ -923,13 +935,23 @@ impl Api {
                 let legs = face.read_transport_file(id, &file)?;
                 patch.fill_from_transport_file(side.connection.leg_count(), legs);
             }
+            let before = side.connection.staged().clone();
             let staging = side
                 .connection
                 .patch_with(&patch, now, |m| face.check_receiver(id, m))?;
             let status = staging.status();
             let out = match staging {
                 Staging::Immediate(params) => {
-                    let at = self.activate_receiver(id, &params, immediate(now), face)?;
+                    let at = match self.activate_receiver(id, &params, immediate(now), face) {
+                        Ok(at) => at,
+                        Err(e) => {
+                            // Refused: staged goes back to before this request.
+                            if let Some(r) = self.receivers.get_mut(&id) {
+                                r.connection.staged_back(before, &params);
+                            }
+                            return Err(e);
+                        }
+                    };
                     self.receivers[&id].connection.immediate_response(at)
                 }
                 _ => side.connection.staged_response(),

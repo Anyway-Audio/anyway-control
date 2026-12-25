@@ -40,7 +40,9 @@ pub enum Staging<E> {
     /// Activate now. Apply these parameters to the Sender or Receiver
     /// (resolving `auto`), then answer 200 with
     /// [`Connection::immediate_response`] and the time it took effect. The
-    /// parameters stay staged; nothing is pending.
+    /// parameters stay staged until the activation is refused, then
+    /// [`staged_back`](Connection::staged_back) puts the old ones back;
+    /// nothing is pending.
     Immediate(E),
     /// Scheduled: answer 202 with [`Connection::staged_response`]. Call
     /// [`Connection::take_due`] at or after [`Pending::activation_time`].
@@ -97,6 +99,25 @@ impl<E: Endpoint> Connection<E> {
     /// The staged parameters.
     pub fn staged(&self) -> &E {
         &self.staged
+    }
+
+    /// Puts the staged parameters back to `before` after an immediate
+    /// activation (staged as `ours`, returned by [`patch_with`](Self::patch_with))
+    /// was refused, so that what an earlier request staged survives and
+    /// the refused request leaves nothing behind. It does so only while
+    /// the staged parameters still are `ours`: if anything staged more in
+    /// between, that newer staging is kept and nothing is put back. Returns
+    /// whether it put them back.
+    pub fn staged_back(&mut self, before: E, ours: &E) -> bool
+    where
+        E: PartialEq,
+    {
+        if self.staged == *ours {
+            self.staged = before;
+            true
+        } else {
+            false
+        }
     }
 
     /// The pending scheduled activation, if any.
