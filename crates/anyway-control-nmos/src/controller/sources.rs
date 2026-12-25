@@ -690,6 +690,8 @@ impl Sources {
 
     /// Whether the registry that was found answers, so that no Nodes are
     /// needed: against Nodes that answer it must have proved itself.
+    ///
+    /// When registries are swapped in one call while Nodes are set, the Nodes are read at once and the new registry has to prove itself first.
     fn found_answers(&self, now: Duration) -> bool {
         let nodes = self.has_live_nodes();
         // (One that is found no more, or may not be used now, is not read

@@ -2663,6 +2663,12 @@ impl Operation {
     pub fn stop_unsent(&mut self) {
         for slot in self.slots.iter_mut().filter(|s| s.may_be_sent()) {
             if slot.unsent() {
+                // A read of its own that is out is no longer waited for: its
+                // answer finds no item to take it, so its place is given
+                // back here, or it would be held for ever.
+                if matches!(slot.phase, Phase::Before(Some(_))) {
+                    self.in_flight -= 1;
+                }
                 Self::finish(slot, Outcome::Stopped);
             } else {
                 Self::stop(slot, Outcome::Stopped);
