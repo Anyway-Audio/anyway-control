@@ -4904,7 +4904,11 @@ fn crowd(
             .min();
         let next = next.expect("not over, and nothing is awaited");
         let ended = out.iter().position(|(at, ..)| *at <= next);
-        assert!(next > now || ended.is_some(), "it would spin at {now:?}");
+        assert!(
+            next > now || ended.is_some(),
+            "it would spin at {now:?}, seed {:?}",
+            busy.chaos
+        );
         now = next;
         let Some(i) = ended else { continue };
         let (_, call, full) = out.remove(i);
