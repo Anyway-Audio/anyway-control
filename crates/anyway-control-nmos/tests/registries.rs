@@ -214,6 +214,19 @@ fn many_that_say_they_moved_do_not_push_out_the_one_that_answers() {
     assert_eq!(all.len(), MAX_REMEMBERED);
     assert!(all.contains(&(at(1), None)), "it is taken away");
 
+    // Nor does somebody who announces a better one at its address, which goes
+    // elsewhere before it ever answered.
+    let mut b = Registries::default();
+    b.found(s(1), "a", SERVER, said("Hall", &[at(1)]));
+    b.review(s(2), &|a| a == at(1));
+    b.found(s(2), "better", SERVER, with_priority("", &[at(1)], 0));
+    for n in 0..100u8 {
+        b.found(s(2), &format!("b{n}"), SERVER, said("", &[at(n + 2)]));
+    }
+    b.moved(s(3), &ALL, &NOBODY);
+    b.found(s(3), "better", SERVER, with_priority("", &[at(150)], 0));
+    assert!(listed(&b).contains(&(at(1), None)), "it is taken away");
+
     // One that is announced at one address after another is the same one:
     // what it leaves behind at each is no reason to forget another.
     let mut b = Registries::default();

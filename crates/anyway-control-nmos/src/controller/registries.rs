@@ -39,7 +39,7 @@ use super::link::same_host;
 use super::sources::{Found, NotUsed, DEVELOPMENT_PRIORITY};
 
 /// The most that are remembered and not confirmed; those confirmed longest
-/// ago go first, and last of all what the list says of an address that
+/// ago go first, and last of all the best word on an address that
 /// answers or did within [`KEPT_FOR`]. (How many are confirmed is bounded by whoever browses.)
 pub const MAX_REMEMBERED: usize = 64;
 
@@ -205,13 +205,12 @@ impl Registries {
         if unconfirmed <= MAX_REMEMBERED {
             return;
         }
-        // Those that the list goes by, of what answers or did a moment ago:
-        // one for each address, however many say that they are there or were.
-        let best = self.best(now);
-        let counts: BTreeSet<&str> = (best.values())
-            .filter(|(name, _, _)| self.known.get(*name).is_some_and(|k| kept(k, now)))
-            .map(|(name, _, _)| *name)
-            .collect();
+        // The best word on each address, of what answers or did a moment
+        // ago: one for each, however many say that they are there or were.
+        // (Not the better word of one that has not answered itself: it can
+        // be gone the next moment.)
+        let best = self.best(now, |k| kept(k, now));
+        let counts: BTreeSet<&str> = best.values().map(|(name, _, _)| *name).collect();
         let mut old: Vec<(bool, bool, Duration, String)> = (self.known.iter())
             .filter(|(_, k)| !k.confirmed)
             .map(|(name, k)| {
@@ -312,14 +311,21 @@ impl Registries {
     /// The registries, for the list.
     /// `now` as in [`review`](Self::review).
     pub fn list(&self, now: Duration) -> Vec<Found> {
-        self.best(now).into_values().map(|(_, _, f)| f).collect()
+        self.best(now, |_| true)
+            .into_values()
+            .map(|(_, _, f)| f)
+            .collect()
     }
 
-    /// For each address what the list says of it, by the name of whom, and
-    /// whether that one is here.
-    fn best(&self, now: Duration) -> BTreeMap<SocketAddr, (&str, bool, Found)> {
+    /// For each address the best that is said of it by those that `count`, by
+    /// the name of whom, and whether that one is here.
+    fn best(
+        &self,
+        now: Duration,
+        count: impl Fn(&Known) -> bool,
+    ) -> BTreeMap<SocketAddr, (&str, bool, Found)> {
         let mut best: BTreeMap<SocketAddr, (&str, bool, Found)> = BTreeMap::new();
-        for (name, k) in &self.known {
+        for (name, k) in self.known.iter().filter(|(_, k)| count(k)) {
             // Of what answers, or did a moment ago, nobody says that it
             // cannot be used: if that is so, it stops answering.
             let offer = match k.good {
