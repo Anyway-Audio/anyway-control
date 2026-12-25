@@ -40,12 +40,11 @@ release, and nothing else in this repository can make one for that workflow and 
 is the one reviewed on `main`: a `v*` tag runs `release.yml` as it is in the tagged commit,
 wherever that commit is. Two things stand against a tag made on some other commit:
 
-- The release workflow's first job refuses a tag whose commit is not on `main`'s history
-  (`git merge-base --is-ancestor`). That guards against a slip, not an attacker: a tag on
-  another commit runs that commit's own copy of the workflow. A ruleset that lets only the
-  owner make a `v*` tag is wanted and not set yet
-  ([RELEASING.md](RELEASING.md#programs)); until it is, anyone who can push to this
-  repository can push a tag.
+- Only the owner can make a `v*` tag: a ruleset of this repository ("release tags: only the
+  owner creates"; [RELEASING.md](RELEASING.md#programs)). It is a setting, which a download
+  cannot check. The release workflow's first job also refuses a tag whose commit is not on
+  `main`'s history (`git merge-base --is-ancestor`); that guards against a slip, since a tag on
+  another commit runs that commit's own copy of the workflow.
 - `scripts/install.sh` does check it: it reads the tag (`refs/tags/v<version>`), refuses it
   unless its commit is on `main`, and asks for the attestation of that commit
   (`--source-digest`). By hand:
@@ -78,7 +77,7 @@ of it is checked by anything of ours.
 - **Whoever can change this repository's `main` branch or push a `v*` tag.** The attestation
   says the release workflow built the file from the tagged source; it does not say the source
   is good. A change to `main` needs a pull request with green CI; who may push a `v*` tag is
-  not limited by a ruleset yet (see above).
+  limited to the owner by a ruleset (see above).
 - **What the build is made from**: the crates in `Cargo.lock` (checksummed, crates.io only),
   the Rust toolchain (a pinned version) and the runner images. Pinned so that they do not
   change unseen, not audited line by line.
