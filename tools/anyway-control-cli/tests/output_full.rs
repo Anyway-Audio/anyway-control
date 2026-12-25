@@ -5,17 +5,20 @@
 //! on stderr, not with a panic; one whose reader has closed the pipe ends
 //! quietly (exit 141).
 
-use std::ffi::OsString;
-use std::process::{Command, Stdio};
+#![cfg(unix)]
 
-const BIN: &str = env!("CARGO_BIN_EXE_anyway-control");
+use std::ffi::OsString;
+use std::process::Stdio;
+
+#[path = "support/anyway_control.rs"]
+mod run_support;
 
 fn args() -> Vec<OsString> {
     vec!["--version".into()]
 }
 
 fn run(stdout: Stdio) -> (Option<i32>, String) {
-    let mut child = Command::new(BIN)
+    let mut child = run_support::anyway_control_command()
         .args(args())
         .stdin(Stdio::piped())
         .stdout(stdout)
