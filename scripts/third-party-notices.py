@@ -68,32 +68,72 @@ def linked_packages(meta):
     return [packages[p] for p in seen if packages[p]["source"] is not None]
 
 
+SKIP_DIRS = {"target", ".git", "node_modules"}
+
+
 def licence_texts(pkg):
+    """Every licence file of a crate's package, from its top folder and from below (a crate may
+    carry a vendored part under its own licence, as ring's third_party/fiat). Names are relative
+    to the crate; a file whose text is already given for this crate is not given twice."""
     folder = os.path.dirname(pkg["manifest_path"])
     names = set()
-    try:
-        for name in os.listdir(folder):
-            if LICENCE_FILE.match(name) and os.path.isfile(os.path.join(folder, name)):
-                names.add(name)
-    except OSError:
-        pass
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        for name in files:
+            if LICENCE_FILE.match(name) and os.path.isfile(os.path.join(root, name)):
+                names.add(os.path.relpath(os.path.join(root, name), folder))
     if pkg.get("license_file"):
         names.add(os.path.normpath(pkg["license_file"]))
     texts = []
-    for name in sorted(names):
+    seen = set()
+    for name in sorted(names, key=lambda n: (n.count(os.sep), n)):
         path = os.path.join(folder, name)
         try:
             with open(path, "rb") as f:
-                texts.append((name.replace(os.sep, "/"), f.read().decode("utf-8", "replace")))
+                text = f.read().decode("utf-8", "replace")
         except OSError:
-            pass
+            continue
+        key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if key in seen:
+            continue
+        seen.add(key)
+        texts.append((name.replace(os.sep, "/"), text))
     return texts
+
+
+MIT_MUSL = """musl as a whole is licensed under the following standard MIT license:
+
+Copyright (c) 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+(The authoritative text is musl's COPYRIGHT file, https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT;
+it also lists the licences of a few parts of musl that are not the authors' own.)
+"""
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", required=True)
     ap.add_argument("-o", "--output", default="-")
+    ap.add_argument("--musl-version", default="", help="the musl libc version linked in (a *-musl target)")
     args = ap.parse_args()
 
     try:
@@ -129,6 +169,16 @@ def main():
                 by_text[key] = (text, [])
                 order.append(key)
             by_text[key][1].append(f"{label} ({name})")
+    # Not crates, and linked in: Rust's standard library (std, core, alloc: every Rust program has
+    # it; its code is under these licences, whose texts are among those below), and, for a musl
+    # target, musl libc itself.
+    lines.append("- Rust standard library (std, core, alloc, built with the Rust toolchain): MIT OR Apache-2.0 (https://github.com/rust-lang/rust)")
+    if args.target.endswith("-musl"):
+        ver = f" {args.musl_version}" if args.musl_version else ""
+        lines.append(f"- musl libc{ver}, linked in statically: MIT (https://musl.libc.org)")
+        key = hashlib.sha256(MIT_MUSL.encode("utf-8")).hexdigest()
+        by_text[key] = (MIT_MUSL, [f"musl libc{ver}"])
+        order.append(key)
     # The AMWA specification files that anyway-control-nmos holds (JSON schemas and class
     # descriptors, Apache-2.0, unchanged): each folder keeps the repository's LICENSE and NOTICE.
     here = os.path.dirname(os.path.abspath(__file__))
