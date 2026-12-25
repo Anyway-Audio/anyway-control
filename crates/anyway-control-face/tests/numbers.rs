@@ -49,7 +49,7 @@ fn the_classes_have_the_registers_members_ids_and_versions() {
             &ANYWAY_DEVICE,
             device_members(),
             class_index::DEVICE,
-            numbers::CLASS_VERSION,
+            numbers::DEVICE_CLASS_VERSION,
         ),
         (
             &ANYWAY_ENGINE,
