@@ -5,7 +5,8 @@
 //! the Receivers and Senders change in the list. Nothing is sent to a
 //! device that has not just said who it is, nor for a Receiver or Sender
 //! that is another by then; "active" is said only when the device's own
-//! last `/active` shows what was asked; and it always ends.
+//! last `/active` shows what was asked; nothing goes out once a person has
+//! stopped it; and it always ends.
 
 #![no_main]
 
@@ -306,6 +307,9 @@ fuzz_target!(|data: &[u8]| {
     let mut knows = Knows::default();
     let texts: Vec<&str> = templates().iter().map(String::as_str).collect();
     let (mut steps, mut calls) = (0, 0);
+    // A person stops it while the first requests are out.
+    let stops = how & 2 != 0;
+    let mut stopped = false;
     while !take.is_done() {
         steps += 1;
         assert!(steps < 20_000, "it does not end");
@@ -315,6 +319,7 @@ fuzz_target!(|data: &[u8]| {
             calls += 1;
             assert!(polls < 2_000, "calls without end");
             if call.method != "GET" {
+                assert!(!stopped, "sent after it was stopped");
                 let device = device_of(&call).expect("sent to a device of the take");
                 let (asked, took) = knows
                     .who
@@ -343,6 +348,10 @@ fuzz_target!(|data: &[u8]| {
                 asked: now,
                 place: calls,
             });
+        }
+        if stops && !stopped && take.is_sending() {
+            take.stop_unsent();
+            stopped = true;
         }
         if take.is_done() {
             break;
