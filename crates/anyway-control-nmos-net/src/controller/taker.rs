@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::reader::Reader;
-use super::transport::{http, Calls, HttpCall, HttpEnd, Transport};
+use super::transport::{http, Calls, Heard, HttpCall, HttpEnd, Transport};
 
 /// How often all that is still to be sent is compared with what is held
 /// now, for a change to end as soon as that is known. What must hold when a
@@ -132,7 +132,7 @@ pub async fn carry_out_until(
                 let told = Arc::new(move || {
                     let _ = to_us.send(id);
                 });
-                let end = tokio::time::timeout(late, http(&*net, call, told))
+                let end = tokio::time::timeout(late, http_pausing(&*net, call, told))
                     .await
                     .unwrap_or(HttpEnd::Failed(Failure::Timeout));
                 reply(end, get)
@@ -178,6 +178,32 @@ pub async fn carry_out_until(
     }
 }
 
+/// How long a read waits before it is asked once more, when a device said
+/// `503` and not how long to wait.
+const BUSY_PAUSE: Duration = Duration::from_millis(250);
+
+/// [`http`], and a read (`GET`) that a device refused with a bare `503` (no
+/// `Retry-After`) once more after [`BUSY_PAUSE`]: Anyway's own devices say
+/// that when the place of a connection that was closed a moment ago is not
+/// free yet, and the Take would wait out a whole second for it. A `503`
+/// that says how long to wait, a second one, and any other request are
+/// answered as they are (the Take waits, or ends the item).
+async fn http_pausing(net: &dyn Transport, call: HttpCall, heard: Heard) -> HttpEnd {
+    let from = Instant::now();
+    let end = http(net, call.clone(), Arc::clone(&heard)).await;
+    let bare = matches!(&end, HttpEnd::Answer(head, _)
+        if call.method == "GET" && head.status == 503 && head.retry_after.is_none());
+    if !bare {
+        return end;
+    }
+    tokio::time::sleep(BUSY_PAUSE).await;
+    let call = HttpCall {
+        timeout: call.timeout.saturating_sub(from.elapsed()),
+        ..call
+    };
+    http(net, call, heard).await
+}
+
 /// What a call came to. A `503` to a read is a busy device that says how
 /// long to wait (`Retry-After` in seconds, one second if it does not say,
 /// at most 30): the Take waits and asks again. To a request to change it
@@ -198,5 +224,105 @@ fn reply(end: HttpEnd, read: bool) -> Reply {
         },
         HttpEnd::TooLarge(_) => Reply::Failed(Failure::TooLarge),
         HttpEnd::Failed(failure) => Reply::Failed(failure),
+    }
+}
+
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+    use anyway_control_nmos::controller::link::At;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::super::transport::{Head, Later, Socket};
+
+    /// A device that is busy (`503`) for its first `busy` calls, saying how
+    /// long to wait when `after` is set, and answers after that.
+    struct Busy {
+        busy: usize,
+        after: Option<&'static str>,
+        calls: AtomicUsize,
+    }
+
+    impl Transport for Busy {
+        fn http(&self, _: HttpCall, _: Heard) -> Later<'static, HttpEnd> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            let (status, retry_after) = if n < self.busy {
+                (503, self.after.map(str::to_owned))
+            } else {
+                (200, None)
+            };
+            let head = Head {
+                status,
+                retry_after,
+                ..Head::default()
+            };
+            Box::pin(async move { HttpEnd::Answer(head, Vec::new()) })
+        }
+
+        fn open(&self, _: At, _: String, _: Duration) -> Later<'static, Option<Box<dyn Socket>>> {
+            Box::pin(async { None })
+        }
+    }
+
+    fn call(method: &'static str) -> HttpCall {
+        HttpCall {
+            addr: "192.0.2.10:80"
+                .parse::<std::net::SocketAddr>()
+                .unwrap()
+                .into(),
+            method,
+            target: "/x".into(),
+            body: None,
+            limit: 1000,
+            timeout: Duration::from_secs(5),
+        }
+    }
+
+    async fn through(busy: &Busy, method: &'static str) -> (u16, Duration) {
+        let heard: Heard = Arc::new(|| {});
+        let from = Instant::now();
+        let end = http_pausing(busy, call(method), heard).await;
+        let HttpEnd::Answer(head, _) = end else {
+            panic!("no answer")
+        };
+        (head.status, from.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_a_busy_device_refuses_without_saying_how_long_is_asked_once_more_soon() {
+        // B-2026-12-23-take1s: a bare 503 made a take wait out a whole second.
+        let net = Busy {
+            busy: 1,
+            after: None,
+            calls: AtomicUsize::new(0),
+        };
+        let (status, took) = through(&net, "GET").await;
+        assert_eq!(status, 200);
+        assert_eq!(net.calls.load(Ordering::SeqCst), 2);
+        assert!(took <= Duration::from_millis(300), "{took:?}");
+        // Still busy the second time: said so, for the Take to wait for.
+        let net = Busy {
+            busy: 2,
+            after: None,
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(through(&net, "GET").await.0, 503);
+        assert_eq!(net.calls.load(Ordering::SeqCst), 2);
+        // A device that says how long it wants is obeyed by the Take.
+        let net = Busy {
+            busy: 1,
+            after: Some("3"),
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(through(&net, "GET").await.0, 503);
+        assert_eq!(net.calls.load(Ordering::SeqCst), 1);
+        // A request to change is never sent twice here.
+        let net = Busy {
+            busy: 1,
+            after: None,
+            calls: AtomicUsize::new(0),
+        };
+        assert_eq!(through(&net, "PATCH").await.0, 503);
+        assert_eq!(net.calls.load(Ordering::SeqCst), 1);
     }
 }
