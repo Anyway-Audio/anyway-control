@@ -170,4 +170,47 @@ clean; ref="tree $sha" run notcommit 9.9.9
 [ "$status" != 0 ] || fail "notcommit: installed from a tag that names no commit"
 installed notcommit && fail "notcommit: installed all the same"
 
-echo "test-install-attestation: ok (10 cases)"
+# 11. All three or none. A program's name that is a folder in the bin folder: refused before
+#     anything is copied. A copy that fails for the third program (an unreadable file in the
+#     archive; not tried as root, which reads it): none of the three is replaced, the old ones
+#     stay, and no temporary file is left.
+mkdir -p "$work/prefix-dir/bin/anyway-nmos-registry"
+clean; run dir 9.9.9 --no-attestation
+[ "$status" != 0 ] || fail "dir: installed over a folder"
+said dir "is a folder"
+[ ! -e "$work/prefix-dir/bin/anyway-control" ] || fail "dir: a program was installed all the same"
+if [ "$(id -u)" != 0 ]; then
+  make_release 9.9.8
+  _d="$work/releases/v9.9.8"
+  for _f in "$_d"/anyway-control-9.9.8-*.tar.gz; do
+    python3 -I - "$_f" <<'PY'
+import sys, tarfile, io
+path = sys.argv[1]
+with tarfile.open(path) as t:
+    members = [(m, t.extractfile(m).read() if m.isfile() else None) for m in t.getmembers()]
+with tarfile.open(path, "w:gz") as t:
+    for m, data in members:
+        if m.name.endswith("/anyway-nmos-registry"):
+            m.mode = 0
+        t.addfile(m, io.BytesIO(data) if data is not None else None)
+PY
+  done
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$_d" && sha256sum anyway-control-* >SHA256SUMS)
+  else
+    (cd "$_d" && shasum -a 256 anyway-control-* >SHA256SUMS)
+  fi
+  mkdir -p "$work/prefix-half/bin"
+  for _p in anyway-control anyway-nmos-control anyway-nmos-registry; do echo old >"$work/prefix-half/bin/$_p"; done
+  clean; run half 9.9.8 --no-attestation
+  [ "$status" != 0 ] || fail "half: install.sh went on with an unreadable program"
+  said half "Nothing was installed"
+  for _p in anyway-control anyway-nmos-control anyway-nmos-registry; do
+    [ "$(cat "$work/prefix-half/bin/$_p")" = old ] || fail "half: $_p was replaced"
+  done
+  for _l in "$work"/prefix-half/bin/.*.new.*; do
+    [ ! -e "$_l" ] || fail "half: a temporary file was left: $_l"
+  done
+fi
+
+echo "test-install-attestation: ok (12 cases)"

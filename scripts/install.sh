@@ -378,14 +378,29 @@ done
 
 mkdir -p "$bindir" 2>/dev/null || die "could not create $bindir; give a --prefix you can write to"
 [ -w "$bindir" ] || die "$bindir is not writable by $(id -un 2>/dev/null || echo you); give a --prefix you can write to (this script never runs sudo)"
-# Each is copied beside the old one, then renamed over it: a running copy is not
-# disturbed, and a failed copy leaves the old one in place.
+# Nothing is changed until all three are ready: a program's name that is a folder is refused,
+# then each is copied beside the old one under a temporary name (the trap removes what is left
+# of them if the script ends first), and only then are all three renamed over the old ones. A
+# running copy is not disturbed, and a failed copy leaves the old ones in place.
+for p in $programs; do
+  [ ! -d "$bindir/$p" ] || die "$bindir/$p is a folder; remove or move it. Nothing was installed."
+done
+staged=""
+cleanup() {
+  rm -rf "$tmp"
+  for _s in $staged; do rm -f "$_s"; done
+}
+trap cleanup EXIT
 for p in $programs; do
   new="$bindir/.$p.new.$$"
-  cp "$src/$p" "$new" || { rm -f "$new"; die "could not write into $bindir"; }
-  chmod 755 "$new" || { rm -f "$new"; die "could not make $new executable"; }
-  mv -f "$new" "$bindir/$p" || { rm -f "$new"; die "could not replace $bindir/$p"; }
+  staged="$staged $new"
+  cp "$src/$p" "$new" || die "could not write into $bindir. Nothing was installed."
+  chmod 755 "$new" || die "could not make $new executable. Nothing was installed."
 done
+for p in $programs; do
+  mv -f "$bindir/.$p.new.$$" "$bindir/$p" || die "could not replace $bindir/$p"
+done
+staged=""
 
 docs_ok=no
 if mkdir -p "$docdir" 2>/dev/null; then
