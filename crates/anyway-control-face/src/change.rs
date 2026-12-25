@@ -97,6 +97,10 @@ pub enum Change {
     /// one the controller read: `by_ns`, new minus old, in nanoseconds.
     /// The face checks it is the one held now.
     AcceptStep { by_ns: i64 },
+    /// The group of outputs that is the computer's own choice (kind 1 of
+    /// AnywayEngine's OutputGroups) plays on what the computer uses now:
+    /// for when the output it played on is gone.
+    MoveSpeakers,
 }
 
 impl Change {
@@ -116,6 +120,7 @@ impl Change {
             | Change::RepickGroup(_)
             | Change::SetLinkOffset { .. }
             | Change::AcknowledgeAlert { .. }
+            | Change::MoveSpeakers
             | Change::ClearEvents => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }

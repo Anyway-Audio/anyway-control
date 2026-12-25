@@ -43,7 +43,7 @@
     "AnywayEngine": {
       "index": 3,
       "class_id": [1, 2, 65535, 0, 0, 3],
-      "class_version": 3,
+      "class_version": 4,
       "role": "Anyway Engine",
       "object": 4098,
       "methods": {
@@ -62,7 +62,9 @@
         "GetTrustedLeaders": "3.13",
         "SetTrustedLeaders": "3.14",
         "GetHeldStep": "3.15",
-        "AcceptHeldStep": "3.16"
+        "AcceptHeldStep": "3.16",
+        "GetOutputGroups": "3.17",
+        "MoveSpeakers": "3.18"
       },
       "properties": {
         "StreamsSeen": "3.1",
@@ -74,7 +76,8 @@
         "EventsCleared": "3.7",
         "MetricsURL": "3.8",
         "TrustedLeaders": "3.9",
-        "HeldStep": "3.10"
+        "HeldStep": "3.10",
+        "OutputGroups": "3.11"
       },
       "events": {
         "EventAdded": "3.1"
