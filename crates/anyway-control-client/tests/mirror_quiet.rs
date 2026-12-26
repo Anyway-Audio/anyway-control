@@ -235,6 +235,7 @@ fn watched(n: u32, limits: MirrorLimits) -> Scripted {
 fn no_recheck() -> MirrorLimits {
     let mut limits = MirrorLimits::default();
     limits.recheck_ms = 0;
+    limits.quiet_recheck_ms = 0;
     limits
 }
 
@@ -410,6 +411,62 @@ fn a_silent_change_is_found_by_the_slow_re_read() {
     assert_eq!(s.changes(), [Change::Property { ono: 4096, id }]);
 }
 
+/// B-2026-12-22-d: while the device is quiet (its notifications are off, or it
+/// ended a subscription) what is `Stale` is read again within
+/// `quiet_recheck_ms`, not only at the pace of the slow re-read of everything
+/// (10 minutes, and 5 s a value); the values that are `Current` are not.
+#[test]
+fn what_is_stale_because_the_device_is_quiet_is_read_again_soon() {
+    // Notifications off.
+    let mut s = watched(2, MirrorLimits::default());
+    notify_at(&mut s, 1_000, &off());
+    assert_eq!(gain(&s, 4096), ValueState::Stale(db(0.0)));
+    let mut reads = 0;
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 40_000) {
+        reads += serve_at(&mut s, at, gains(2, -5.0)).len();
+    }
+    assert_eq!(
+        gain(&s, 4096),
+        ValueState::Stale(db(-5.0)),
+        "read again, still stale"
+    );
+    assert_eq!(gain(&s, 4097), ValueState::Stale(db(-5.0)));
+    assert!(reads >= 2, "{reads}");
+    // The other controller turns them on again: nothing is stale, so
+    // nothing is read at that pace any more.
+    notify_at(&mut s, 41_000, &back(Vec::new()));
+    assert_eq!(gain(&s, 4096), ValueState::Current(db(-5.0)));
+    let again: usize = (0..3)
+        .map(|n| serve_at(&mut s, 41_000 + n * 30_000, gains(2, -5.0)).len())
+        .sum();
+    assert!(again <= 1, "{again}");
+    // One object whose subscription the device ended and does not let be made
+    // again: only its values are read again.
+    let mut s = watched(2, MirrorLimits::default());
+    notify_at(&mut s, 1_000, &exception(4096, false));
+    let mut asked = Vec::new();
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 40_000) {
+        asked.extend(
+            serve_at(&mut s, at, gains(2, -7.0))
+                .into_iter()
+                .map(|c| c.target),
+        );
+    }
+    assert_eq!(gain(&s, 4096), ValueState::Stale(db(-7.0)));
+    assert_eq!(gain(&s, 4097), ValueState::Current(db(0.0)), "not read");
+    assert!(asked.iter().all(|&o| o == 4096), "{asked:?}");
+    // Off by the setting: as before.
+    let mut limits = MirrorLimits::default();
+    limits.quiet_recheck_ms = 0;
+    let mut s = watched(2, limits);
+    notify_at(&mut s, 1_000, &off());
+    let mut reads = 0;
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 40_000) {
+        reads += serve_at(&mut s, at, gains(2, -5.0)).len();
+    }
+    assert_eq!(reads, 0);
+}
+
 /// The slow re-reads cost a small device little however many controllers
 /// it has: on 300 gains one mirror sends a command every 5 s, so sixteen
 /// send 3.2 a second in all; and what never changes (Lockable, Role,
@@ -543,4 +600,50 @@ fn a_re_read_that_fails() {
         now = s.mirror.next_timeout().unwrap();
     }
     assert!(matches!(gain(&s, 4096), ValueState::Unreadable(_)));
+}
+
+/// One subscription the device ended for good must not end the slow re-read
+/// of the other values: a silent change of another object is still found by
+/// the pass over everything (`recheck_ms`), while the stale one is read at
+/// its own pace.
+#[test]
+fn one_lapse_for_good_does_not_end_the_slow_re_read_of_the_rest() {
+    let mut s = watched(2, MirrorLimits::default());
+    notify_at(&mut s, 1_000, &exception(4096, false));
+    let (mut stale_reads, mut other_reads) = (0, 0);
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 3_600_000) {
+        for c in serve_at(&mut s, at, gains(2, -7.0)) {
+            if c.target == 4096 {
+                stale_reads += 1;
+            } else {
+                other_reads += 1;
+            }
+        }
+    }
+    assert_eq!(
+        gain(&s, 4097),
+        ValueState::Current(db(-7.0)),
+        "never read in 1 h"
+    );
+    assert!(other_reads >= 5, "{other_reads} reads of the other in 1 h");
+    assert!(stale_reads >= 100, "{stale_reads} reads of the stale one");
+}
+
+/// Neither pass starves the other when both are due all the time: many
+/// stale values and many others.
+#[test]
+fn the_quiet_pass_does_not_starve_the_slow_one_either() {
+    let mut s = watched(60, MirrorLimits::default());
+    for o in 4096..4126 {
+        notify_at(&mut s, 1_000, &exception(o, false));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 3_600_000) {
+        for c in serve_at(&mut s, at, gains(60, -7.0)) {
+            if c.target >= 4126 {
+                seen.insert(c.target);
+            }
+        }
+    }
+    assert_eq!(seen.len(), 30, "the others read in 1 h: {}", seen.len());
 }

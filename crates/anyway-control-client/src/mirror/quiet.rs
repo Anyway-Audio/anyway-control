@@ -42,10 +42,29 @@ const FIRST_RETRY_MS: u64 = 1_000;
 /// long without an ended or refused subscription it starts over.
 const MAX_RETRY_MS: u64 = 60_000;
 
+/// One pass of re-reads over the watched values.
+#[derive(Clone, Debug, Default)]
+struct Pass {
+    /// When the next re-read is due; `None` while nothing is planned.
+    at: Option<u64>,
+    /// The time between two of them.
+    every: u64,
+    /// The number of values may have changed.
+    recount: bool,
+    /// The property last re-read; `None` at the start of a pass.
+    cursor: Option<(u32, PropertyId)>,
+}
+
 /// The least time between two of the slow re-reads, in ms, however many
 /// objects are watched: sixteen controllers send a device 3.2 commands a
 /// second in all, which a small one can bear for ever.
 const MIN_CHECK_SPACING_MS: u64 = 5_000;
+
+/// The same while the device is quiet and its stale values are read again
+/// ([`MirrorLimits::quiet_recheck_ms`](super::MirrorLimits::quiet_recheck_ms)):
+/// sixteen controllers send a device 16 commands a second in all, for as long
+/// as the silence lasts.
+const MIN_QUIET_CHECK_SPACING_MS: u64 = 1_000;
 
 /// Properties without a setter that stay as they are while a device runs
 /// (what it is, what it can do), by their names in the model: not read
@@ -138,14 +157,14 @@ pub(super) struct Quiet {
     retry_wait: u64,
     /// The latest round, or ended or refused subscription.
     trouble_at: u64,
-    /// When the next slow re-read is due; `None` while nothing is watched.
-    check_at: Option<u64>,
-    /// The time between two of them.
-    check_every: u64,
-    /// The number of watched properties may have changed.
-    recount: bool,
-    /// The property last re-read; `None` at the start of a pass.
-    cursor: Option<(u32, PropertyId)>,
+    /// The slow re-read of everything watched
+    /// ([`MirrorLimits::recheck_ms`](super::MirrorLimits::recheck_ms)).
+    slow: Pass,
+    /// The re-read of what is `Stale` because the device is quiet
+    /// ([`MirrorLimits::quiet_recheck_ms`](super::MirrorLimits::quiet_recheck_ms)),
+    /// planned only while that lasts. It has its own timer and cursor, so
+    /// that neither pass starves the other.
+    fast: Pass,
     /// A slow re-read is on the connection.
     checking: bool,
     /// The watched objects a read of which the device refused as Locked:
@@ -195,7 +214,11 @@ impl Mirror {
         if self.state != MirrorState::Live {
             return None;
         }
-        let check = self.quiet.check_at.filter(|_| !self.quiet.checking);
+        let check = [self.quiet.slow.at, self.quiet.fast.at]
+            .into_iter()
+            .flatten()
+            .min()
+            .filter(|_| !self.quiet.checking);
         self.quiet.retry_at.into_iter().chain(check).min()
     }
 
@@ -211,7 +234,8 @@ impl Mirror {
 
     /// The number of watched properties may have changed.
     pub(super) fn recount_checks(&mut self) {
-        self.quiet.recount = true;
+        self.quiet.slow.recount = true;
+        self.quiet.fast.recount = true;
     }
 
     /// Object `o` needs no subscription any more, or has one.
@@ -465,6 +489,23 @@ impl Mirror {
         }
     }
 
+    /// While the device is quiet (its notifications are off, or it ended a
+    /// subscription of an object that is not made again yet): how many values
+    /// are `Stale` and may be read again; else `None`. Also `None` when none
+    /// is.
+    fn quiet_stale(&self) -> Option<usize> {
+        if self.quiet.off_since.is_none() && self.quiet.lapsed.is_empty() {
+            return None;
+        }
+        let n = self
+            .objects
+            .values()
+            .flat_map(|e| &e.properties)
+            .filter(|p| worth_checking(p) && matches!(p.state, ValueState::Stale(_)))
+            .count();
+        (n > 0).then_some(n)
+    }
+
     /// The slow re-read has ended.
     pub(super) fn check_done(&mut self) {
         self.quiet.checking = false;
@@ -473,40 +514,124 @@ impl Mirror {
     /// Reads the next watched value again, when due: one at a time, only
     /// while `Live` with no other work waiting, each value at most once per
     /// `MirrorLimits::recheck_ms` and never two within
-    /// `MIN_CHECK_SPACING_MS`.
+    /// `MIN_CHECK_SPACING_MS`. While the device is quiet (notifications
+    /// off, or a subscription of an object ended) what is `Stale` is read
+    /// again within `quiet_recheck_ms` by a pass of its own, with its own
+    /// timer and cursor: all else goes on as `recheck_ms` says. When both
+    /// are due, the one that has waited longer goes first.
     pub(super) fn run_checks(&mut self, conn: &mut Connection, now: u64) {
-        let every = self.limits.recheck_ms;
-        if self.state != MirrorState::Live || every == 0 || self.quiet.checking {
+        if self.state != MirrorState::Live || self.quiet.checking {
             return;
         }
-        let clock = self.quiet.clock;
-        let due = self.quiet.check_at.is_some_and(|at| clock >= at);
-        if self.quiet.check_at.is_some() && !due {
-            return;
-        }
-        if self.quiet.recount || (due && self.quiet.cursor.is_none()) {
-            self.quiet.recount = false;
-            let n: usize = self
-                .objects
-                .values()
-                .map(|e| e.properties.iter().filter(|p| worth_checking(p)).count())
-                .sum();
-            let Some(spacing) = every.checked_div(u64::try_from(n).unwrap_or(u64::MAX)) else {
-                self.quiet.check_at = None;
-                return;
+        let stale = self
+            .quiet_stale()
+            .filter(|_| self.limits.quiet_recheck_ms != 0);
+        if stale.is_none() && self.quiet.fast.at.is_some() {
+            // Nothing is quiet any more: the next quiet spell starts over.
+            self.quiet.fast = Pass {
+                recount: true,
+                ..Pass::default()
             };
-            self.quiet.check_every = spacing.max(MIN_CHECK_SPACING_MS);
+        }
+        let slow_due = self.limits.recheck_ms != 0 && self.pass_due(false, None);
+        let fast_due = stale.is_some() && self.pass_due(true, stale);
+        let fast = match (slow_due, fast_due) {
+            (false, false) => return,
+            (true, false) => false,
+            (false, true) => true,
+            (true, true) => self.quiet.fast.at <= self.quiet.slow.at,
+        };
+        self.pass_advance(fast);
+        if self.jobs.idle() && self.jobs.started.len() < MAX_STARTED {
+            self.check_next(conn, now, fast);
+        }
+        if !self.quiet.checking {
+            // Nothing was started: the other pass waits its turn, not
+            // for ever in the past.
+            if slow_due {
+                self.pass_advance(false);
+            }
+            if fast_due {
+                self.pass_advance(true);
+            }
+        }
+    }
+
+    /// Plans a pass; whether a re-read of it is due now. Its timer stays
+    /// where it is while it is due, until [`Mirror::pass_advance`].
+    fn pass_due(&mut self, fast: bool, stale: Option<usize>) -> bool {
+        let clock = self.quiet.clock;
+        let (every, least) = if fast {
+            (self.limits.quiet_recheck_ms, MIN_QUIET_CHECK_SPACING_MS)
+        } else {
+            (self.limits.recheck_ms, MIN_CHECK_SPACING_MS)
+        };
+        let p = if fast {
+            &self.quiet.fast
+        } else {
+            &self.quiet.slow
+        };
+        let due = p.at.is_some_and(|at| clock >= at);
+        if p.at.is_some() && !due {
+            return false;
+        }
+        if p.recount || (due && p.cursor.is_none()) {
+            let n = match stale {
+                Some(n) => n,
+                None => self
+                    .objects
+                    .values()
+                    .map(|e| e.properties.iter().filter(|p| worth_checking(p)).count())
+                    .sum(),
+            };
+            let spacing = every.checked_div(u64::try_from(n).unwrap_or(u64::MAX));
+            let p = if fast {
+                &mut self.quiet.fast
+            } else {
+                &mut self.quiet.slow
+            };
+            p.recount = false;
+            let Some(spacing) = spacing else {
+                p.at = None;
+                return false;
+            };
+            p.every = spacing.max(least);
+            if !due {
+                p.at = Some(clock.saturating_add(p.every));
+            }
         } else if !due {
-            return;
+            return false;
         }
-        self.quiet.check_at = Some(clock.saturating_add(self.quiet.check_every));
-        if !due || !self.jobs.idle() || self.jobs.started.len() >= MAX_STARTED {
-            return;
-        }
+        due
+    }
+
+    /// A re-read of the pass is taken: the next one is due after its time.
+    fn pass_advance(&mut self, fast: bool) {
+        let clock = self.quiet.clock;
+        let p = if fast {
+            &mut self.quiet.fast
+        } else {
+            &mut self.quiet.slow
+        };
+        p.at = Some(clock.saturating_add(p.every));
+    }
+
+    /// Starts the re-read of the next value of a pass.
+    fn check_next(&mut self, conn: &mut Connection, now: u64, fast: bool) {
+        let cursor = if fast {
+            self.quiet.fast.cursor
+        } else {
+            self.quiet.slow.cursor
+        };
         let next = self
-            .check_after(self.quiet.cursor)
-            .or_else(|| self.check_after(None));
-        self.quiet.cursor = next;
+            .check_after(cursor, fast)
+            .or_else(|| self.check_after(None, fast));
+        let p = if fast {
+            &mut self.quiet.fast
+        } else {
+            &mut self.quiet.slow
+        };
+        p.cursor = next;
         let Some((o, id)) = next else {
             return;
         };
@@ -519,20 +644,30 @@ impl Mirror {
             // No room, or no such value any more: its next turn comes.
             _ => {}
         }
-        if self.check_after(next).is_none() {
-            self.quiet.cursor = None;
+        if self.check_after(next, fast).is_none() {
+            let p = if fast {
+                &mut self.quiet.fast
+            } else {
+                &mut self.quiet.slow
+            };
+            p.cursor = None;
         }
     }
 
     /// The first watched value after `at` in (object, property) order that
     /// a slow re-read may refresh (see [`worth_checking`]), once it has been
     /// read.
-    fn check_after(&self, at: Option<(u32, PropertyId)>) -> Option<(u32, PropertyId)> {
+    fn check_after(
+        &self,
+        at: Option<(u32, PropertyId)>,
+        only_stale: bool,
+    ) -> Option<(u32, PropertyId)> {
         let from = at.map_or(0, |(o, _)| o);
         self.objects.range(from..).find_map(|(&o, e)| {
             e.properties
                 .iter()
                 .filter(|p| worth_checking(p) && p.state != ValueState::NotRead)
+                .filter(|p| !only_stale || matches!(p.state, ValueState::Stale(_)))
                 .map(|p| (o, p.info.id))
                 .filter(|&k| at.is_none_or(|at| k > at))
                 .min()

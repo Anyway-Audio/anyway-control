@@ -54,16 +54,18 @@ esac
 printf '%s\n' "$@" >>"$GH_FAKE_LOG"
 case "$1 $2" in
   "api repos/"*)
-    [ "${GH_FAKE_API_STATUS:-0}" = 0 ] || { echo "stand-in gh api, status $GH_FAKE_API_STATUS" >&2; exit "$GH_FAKE_API_STATUS"; }
+    [ "${GH_FAKE_API_STATUS:-0}" = 0 ] || { echo "${GH_FAKE_API_MSG:-stand-in gh api, status $GH_FAKE_API_STATUS}" >&2; exit "$GH_FAKE_API_STATUS"; }
     case "$2" in
       */git/ref/tags/*) echo "$GH_FAKE_REF" ;;
       */git/tags/*) echo "commit $GH_FAKE_SHA" ;;
-      */compare/main...*) echo "${GH_FAKE_ON:-behind}" ;;
+      */compare/main...*)
+        [ "${GH_FAKE_COMPARE_STATUS:-0}" = 0 ] || { echo "${GH_FAKE_COMPARE_MSG:-stand-in gh compare}" >&2; exit "$GH_FAKE_COMPARE_STATUS"; }
+        echo "${GH_FAKE_ON:-behind}" ;;
       *) echo "stand-in gh: unexpected api call $2" >&2; exit 1 ;;
     esac
     exit 0 ;;
 esac
-[ "${GH_FAKE_STATUS:-0}" = 0 ] || echo "Error: stand-in gh, status $GH_FAKE_STATUS" >&2
+[ "${GH_FAKE_STATUS:-0}" = 0 ] || echo "${GH_FAKE_VERIFY_MSG:-Error: stand-in gh, status $GH_FAKE_STATUS}" >&2
 exit "${GH_FAKE_STATUS:-0}"
 GH
 chmod 755 "$work/bin/gh"
@@ -86,7 +88,12 @@ run() {
 # Before each run that sets a variable for itself: none of an earlier run's is left. A shell
 # may keep what is written before a function's name after the function returns, and hand it
 # to what runs next (macOS's /bin/sh does), so `X=1 run a` then `run b` would give b X too.
-clean() { unset GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
+# What gh 2.104.0 prints for an expired token (a made-up token against api.github.com):
+# `gh api` ends the JSON body with its line, with nothing between; `gh attestation verify`
+# says `Error: HTTP 401: ...`, and under a terminal also a line that says what failed.
+real_api_401=$(printf '{\r\n  "message": "Bad credentials",\r\n  "documentation_url": "https://docs.github.com/rest",\r\n  "status": "401"\r\n}gh: Bad credentials (HTTP 401)\n')
+real_verify_401=$(printf 'Loaded digest sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 for file:///tmp/f\n\033[0;31m\342\234\227 Loading attestations from GitHub API failed\033[0m\n\nError: HTTP 401: Bad credentials (https://api.github.com/repos/o/r/attestations/sha256:e3b0?per_page=30)')
+clean() { unset GH_FAKE_COMPARE_STATUS GH_FAKE_COMPARE_MSG GH_FAKE_VERIFY_MSG GH_FAKE_API_MSG GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
 installed() { [ -x "$work/prefix-$1/bin/anyway-control" ] && [ -x "$work/prefix-$1/bin/anyway-nmos-registry" ]; }
 said() { grep -q -- "$2" "$work/out-$1" || { cat "$work/out-$1"; fail "$1: did not say '$2'"; }; }
 
@@ -125,6 +132,69 @@ clean; GH_FAKE_API_STATUS=4 run signedout-required 9.9.9 --require-attestation
 [ "$status" != 0 ] || fail "signedout-required: install.sh went on"
 installed signedout-required && fail "signedout-required: installed all the same"
 said signedout-required "could not be checked"
+
+# 3b. gh holds an expired token (GH_TOKEN in the environment): GitHub answers 401 and gh ends
+#     with status 1, not 4. The same as not signed in: said, installed on the checksum;
+#     required: not.
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="$real_api_401" run expired 9.9.9
+[ "$status" = 0 ] || { cat "$work/out-expired"; fail "expired: install.sh failed"; }
+installed expired || fail "expired: not installed"
+said expired "NOT checked: gh is not signed in"
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="$real_api_401" run expired-required 9.9.9 --require-attestation
+[ "$status" != 0 ] || fail "expired-required: install.sh went on"
+installed expired-required && fail "expired-required: installed all the same"
+said expired-required "could not be checked"
+# A 404 or another failure is still a refusal (the tag cannot be read).
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Not Found (HTTP 404)" run notfound 9.9.9
+[ "$status" != 0 ] || fail "notfound: install.sh went on"
+said notfound "could not read"
+
+# 3c. The token goes bad later in the same script: the tag was read, then GitHub answers the
+#     compare, or the verify, with 401. The same as 3b, not a refusal of the release.
+for _step in compare verify; do
+  clean
+  if [ "$_step" = compare ]; then
+    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="$real_api_401" run "late-$_step" 9.9.9
+  else
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="$real_verify_401" run "late-$_step" 9.9.9
+  fi
+  [ "$status" = 0 ] || { cat "$work/out-late-$_step"; fail "late-$_step: install.sh failed"; }
+  installed "late-$_step" || fail "late-$_step: not installed"
+  said "late-$_step" "NOT checked: gh is not signed in"
+  clean
+  if [ "$_step" = compare ]; then
+    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="$real_api_401" run "late-$_step-req" 9.9.9 --require-attestation
+  else
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="$real_verify_401" run "late-$_step-req" 9.9.9 --require-attestation
+  fi
+  [ "$status" != 0 ] || fail "late-$_step-req: install.sh went on"
+  installed "late-$_step-req" && fail "late-$_step-req: installed all the same"
+  said "late-$_step-req" "could not be checked"
+done
+# A 404 at the compare is still a refusal.
+clean; GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Not Found (HTTP 404)" run late-404 9.9.9
+[ "$status" != 0 ] || fail "late-404: install.sh went on"
+said late-404 "could not find whether"
+# Only gh's own 401 line counts: not a number that begins with 401, and not a 401 beside an
+# error of the verification itself (a release that fails the check is refused, whatever else
+# was said).
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: bundle of HTTP 4010 bytes" run late-4010 9.9.9
+[ "$status" != 0 ] || fail "late-4010: install.sh went on"
+installed late-4010 && fail "late-4010: installed all the same"
+said late-4010 "has no build attestation that passes"
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="warning: registry said HTTP 401
+Error: expected SourceRepositoryRef to be refs/tags/v9.9.9, got refs/heads/x" run late-both 9.9.9
+[ "$status" != 0 ] || fail "late-both: install.sh went on"
+installed late-both && fail "late-both: installed all the same"
+said late-both "has no build attestation that passes"
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="$real_verify_401
+Error: expected SourceRepositoryRef to be refs/tags/v9.9.9, got refs/heads/x" run late-401-and-error 9.9.9
+[ "$status" != 0 ] || fail "late-401-and-error: install.sh went on"
+installed late-401-and-error && fail "late-401-and-error: installed all the same"
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="HTTP 403: rate limit exceeded" run late-403 9.9.9
+[ "$status" != 0 ] || fail "late-403: install.sh went on"
+clean; GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 4010)" run late-c4010 9.9.9
+[ "$status" != 0 ] || fail "late-c4010: install.sh went on"
 
 # 4. A gh too old to check: said, installed; required: not.
 clean; GH_FAKE_OLD=1 GH_FAKE_STATUS=1 run old 9.9.9

@@ -217,7 +217,7 @@ negative numbers, fractions and numbers past the range throw. `now` must be a fi
 new Engine(now, options?)        options: {keepAliveMs, commandTimeoutMs,
                                  firstRetryMs, maxRetryMs, connectTimeoutMs,
                                  reconnect, seed, maxObjects, maxTotalBytes,
-                                 readLabels, recheckMs, maxEvents, maxChanges}, all
+                                 readLabels, recheckMs, quietRecheckMs, maxEvents, maxChanges}, all
                                  optional
 transport(): number | undefined  the socket to have open
 opened(id, now)                  receive(id, bytes: Uint8Array | ArrayBuffer, now)

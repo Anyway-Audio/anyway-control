@@ -212,6 +212,33 @@ mod tests {
     }
 
     #[test]
+    fn strict_for_one_standard_is_taken_as_it_is_printed() {
+        // B-2026-12-22-x: the statements print `--conformance X=strict`; Base
+        // 0.1.0-beta.11 and later take it where a standard stands alone, also
+        // for the standards this program has no switch of (they change nothing
+        // here), and `nmos=strict` is the program's own.
+        let first = |more: &str| {
+            let args = ["anyway-nmos-control", "--conformance", more];
+            Args::try_parse_from(args).map(|a| a.dns_registry_first())
+        };
+        for standard in [
+            "aes67",
+            "ptp",
+            "st2059-2",
+            "st2110-10",
+            "st2110-31",
+            "aes70",
+        ] {
+            let spec = format!("{standard}=strict");
+            assert!(first(&spec).unwrap(), "{spec} is refused or changes NMOS");
+        }
+        assert!(!first("nmos=strict").unwrap());
+        assert!(first("nmos=strict,nmos.dns-registry-first=on").unwrap());
+        // Another standard's strict leaves NMOS alone, beside nmos's own.
+        assert!(!first("aes67=strict,nmos=strict").unwrap());
+    }
+
+    #[test]
     fn a_line_is_split_at_spaces_outside_quotes() {
         let words = |s: &str| super::words(s).join("|");
         assert_eq!(words("  hold \"In 1\"  Mic "), "hold|In 1|Mic");

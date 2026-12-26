@@ -13,6 +13,15 @@ use anyway_control_model::{
 };
 use anyway_control_ocp1::{decode_pdu, encode_pdu, Command, KeepAlive, Pdu};
 
+/// The seeds of a random test: `runs` from `first` on; or those given,
+/// `ANYWAY_TEST_RUNS` from `ANYWAY_TEST_SEED` on (each night's are new ones; a
+/// failure names its seed).
+fn seeds(first: u64, runs: u64) -> std::ops::Range<u64> {
+    let given = |name| Some(std::env::var(name).ok()?.parse::<u64>().expect("a number"));
+    let first = given("ANYWAY_TEST_SEED").unwrap_or(first);
+    first..first + given("ANYWAY_TEST_RUNS").unwrap_or(runs)
+}
+
 const SUBSCRIPTION_MANAGER: u32 = anyway_control_model::object_numbers::SUBSCRIPTION_MANAGER;
 
 /// A gain whose `set_gain` raises `PropertyChanged` for property 4.1.
@@ -1081,7 +1090,7 @@ fn no_session_is_ever_told_an_old_value() {
         .unwrap_or(1_500);
     let seeds: Vec<u64> = match std::env::var("AES70_LOCK_SEED") {
         Ok(s) => vec![s.parse().expect("a seed")],
-        Err(_) => (1..=40).collect(),
+        Err(_) => seeds(1, 40).collect(),
     };
     let mut told = 0usize;
     let mut after_a_lock = 0usize;

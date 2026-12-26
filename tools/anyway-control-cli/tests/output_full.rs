@@ -6,16 +6,18 @@
 //! quietly (exit 141).
 
 use std::ffi::OsString;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-const BIN: &str = env!("CARGO_BIN_EXE_anyway-control");
+// The one way the tests run the program: multicast DNS stays off.
+#[path = "support/anyway_control.rs"]
+mod run;
 
 fn args() -> Vec<OsString> {
     vec!["--version".into()]
 }
 
 fn run(stdout: Stdio) -> (Option<i32>, String) {
-    let mut child = Command::new(BIN)
+    let mut child = run::anyway_control_command()
         .args(args())
         .stdin(Stdio::piped())
         .stdout(stdout)

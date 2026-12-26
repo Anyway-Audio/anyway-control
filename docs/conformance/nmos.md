@@ -2,14 +2,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Chase Fiore -->
 
-# Anyway Control: statement for AMWA IS-04 v1.3, IS-05 v1.1 and v1.2, BCP-002
+# Anyway Control: statement for AMWA NMOS
 
 Self-assessed: no outside body has tested or certified it. Clause numbers and statement numbers are the standard's; the words are ours. The form follows the page "Discovery" of IS-04 v1.3, as NMOS has no form of its own: the numbers are ours, and "should" stands for its RECOMMENDED too.
 
 ## The claim
 
-- **As delivered:** Anyway Control implements one part of AMWA IS-04 v1.3, IS-05 v1.1 and v1.2, BCP-002 (how a registry is found), with these departures: the 1 in force below, and 3 of what this part asks not answered.
-- **Under `--conformance nmos=strict`:** Anyway Control implements one part of AMWA IS-04 v1.3, IS-05 v1.1 and v1.2, BCP-002 (how a registry is found), with 3 of what this part asks not answered.
+- **As delivered:** Anyway Control implements one part of AMWA NMOS (how a registry is found), with these departures: the 1 in force below, and 3 of what this part asks not answered.
+- **Under `--conformance nmos=strict`:** Anyway Control implements one part of AMWA NMOS (how a registry is found), with 3 of what this part asks not answered.
 - **Answers, as delivered:** 7 in all: 1 No, 1 Partial, 4 Yes, 1 information only.
 - **Evidence, as delivered:** 3 distinct pieces (tests, CI steps, records). The most requirements that rest on one alone: 0; over 8 would leave them open.
 - **When the evidence runs:** 1 of the CI steps named here is in a job that runs for a pull request only once it is ready to merge: not for a draft, and not for one of dependabot's. So a change merged from one of dependabot's own pull requests was not tested by it before the merge, only by a later run. Outside pull requests the job runs whenever its workflow does; when that is, is not read here.

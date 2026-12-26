@@ -200,6 +200,49 @@ fn other_slash(call: &HttpCall, to: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Has `/a/` and sends whoever asks for `/a` there, a second later.
+    #[derive(Default)]
+    struct Slash(Mutex<Vec<(String, Duration)>>);
+
+    impl Transport for Slash {
+        fn http(&self, call: HttpCall, _: Heard) -> Later<'static, HttpEnd> {
+            let bare = call.target == "/a";
+            self.0.lock().unwrap().push((call.target, call.timeout));
+            let head = Head {
+                status: if bare { 301 } else { 200 },
+                location: bare.then(|| "/a/".into()),
+                ..Head::default()
+            };
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                HttpEnd::Answer(head, Vec::new())
+            })
+        }
+
+        fn open(&self, _: At, _: String, _: Duration) -> Later<'static, Option<Box<dyn Socket>>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_other_slash_is_asked_for_once_in_the_time_that_is_left() {
+        let net = Slash::default();
+        let call = HttpCall {
+            addr: "192.0.2.1:8010".parse().unwrap(),
+            method: "GET",
+            target: "/a".into(),
+            body: None,
+            limit: 0,
+            timeout: Duration::from_secs(5),
+        };
+        let end = http(&net, call, Arc::new(|| {})).await;
+        assert!(matches!(end, HttpEnd::Answer(head, _) if head.status == 200));
+        let asked = net.0.into_inner().unwrap();
+        let secs = Duration::from_secs;
+        assert_eq!(asked, [("/a".into(), secs(5)), ("/a/".into(), secs(4))]);
+    }
 
     #[test]
     fn only_the_slash_may_differ() {
