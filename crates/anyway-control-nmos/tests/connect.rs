@@ -4808,6 +4808,10 @@ struct Busy {
     after: Option<Duration>,
     /// The device takes any number of calls at once.
     unlimited: bool,
+    /// The first 40 reads of an item are answered busy, by turns with
+    /// `Retry-After: 0`, a bare `503`, `Retry-After: 7` and `Retry-After: 1`
+    /// (devices of other makers say all kinds).
+    mixed: bool,
     /// Devices that answer, are busy, are lost and change, in a random
     /// order made by this seed.
     chaos: Option<u64>,
@@ -4858,6 +4862,7 @@ fn crowd(
     let mut on: BTreeMap<String, Value> = BTreeMap::new();
     let mut out: Vec<(Duration, Call, bool)> = Vec::new();
     let (mut refused, mut peak, mut patches) = (0, 0, 0);
+    let (mut mixed_asked, mut mixed_said) = (0usize, 0usize);
     let mut sent_at = Vec::new();
     let mut rng = busy.chaos.unwrap_or(0).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut roll = move || {
@@ -4872,7 +4877,12 @@ fn crowd(
             let file = call.target.ends_with(".sdp");
             let for_good = (call.method == "GET" && !file && busy.receivers && call.addr == own)
                 || (file && busy.senders);
-            let full = (at >= 8 && !busy.unlimited) || for_good;
+            let mixed = busy.mixed
+                && call.method == "GET"
+                && !call.target.ends_with("/single/receivers/")
+                && mixed_asked < 40;
+            mixed_asked += usize::from(mixed);
+            let full = (at >= 8 && !busy.unlimited) || for_good || mixed;
             if !full {
                 peak = peak.max(at + 1);
                 if call.method != "GET" {
@@ -4928,6 +4938,18 @@ fn crowd(
                 let mut shows: Value = serde_json::from_slice(&Hall::shows(true)).unwrap();
                 shows["sender_id"] = json!(Uuid::new_v4([0xcd; 16]).to_string());
                 yes(shows.to_string().into_bytes())
+            }
+            _ if full && busy.mixed => {
+                mixed_said += 1;
+                match mixed_said % 4 {
+                    0 => Reply::Failed(Failure::Busy(Duration::ZERO)),
+                    1 => Reply::Answer {
+                        status: 503,
+                        body: Vec::new(),
+                    },
+                    2 => Reply::Failed(Failure::Busy(secs(7))),
+                    _ => Reply::Failed(Failure::Busy(secs(1))),
+                }
             }
             _ if full => match busy.after {
                 Some(after) => Reply::Failed(Failure::Busy(after)),
@@ -5033,6 +5055,31 @@ fn a_device_that_is_busy_is_waited_for_and_asked_again() {
         assert!(c.busy > 0, "the device was full at times");
         assert_eq!(report.done.len(), 50, "{after:?}");
         assert!(report.not_done.is_empty());
+    }
+}
+
+#[test]
+fn devices_that_ask_for_all_kinds_of_waits_leave_nothing_to_spin_on() {
+    // A device of another maker says `Retry-After: 0`, 7, 1 or nothing, by
+    // turns: what each item waits for differs, and the engine must never say
+    // "now" (`wake_at`) where `poll` has nothing to send (the harness stops
+    // with "it would spin"). All the same are done in the end.
+    let ms = Duration::from_millis;
+    for same in [false, true] {
+        for count in [8, 12, 30] {
+            for delay in [ms(5), ms(100)] {
+                let busy = Busy {
+                    mixed: true,
+                    ..Busy::default()
+                };
+                let c = crowd(count, same, delay, &Config::default(), When::Now, busy);
+                assert_eq!(
+                    c.take.report().done.len(),
+                    count,
+                    "{same} {count} {delay:?}"
+                );
+            }
+        }
     }
 }
 
