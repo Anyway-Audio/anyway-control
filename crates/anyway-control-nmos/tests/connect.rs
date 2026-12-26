@@ -4819,6 +4819,8 @@ struct Busy {
     /// Devices that answer, are busy, are lost and change, in a random
     /// order made by this seed.
     chaos: Option<u64>,
+    /// The person stops the take (`stop_unsent`) this long after it began.
+    stop_after: Option<Duration>,
 }
 
 fn crowd(
@@ -4875,7 +4877,12 @@ fn crowd(
         rng ^= rng << 17;
         rng % 100
     };
+    let mut stopped = false;
     for _ in 0..200_000 {
+        if !stopped && busy.stop_after.is_some_and(|after| now >= start + after) {
+            stopped = true;
+            take.stop_unsent();
+        }
         while let Some(call) = take.poll(now) {
             let at = out.iter().filter(|(_, c, _)| c.addr == call.addr).count();
             let file = call.target.ends_with(".sdp");
@@ -5397,29 +5404,63 @@ fn takes_end_whatever_devices_do_answer_be_busy_get_lost_or_change() {
     // 900 s of the device's time.
     let ms = Duration::from_millis;
     let when_at = |due| When::At { tai: tai(due), due };
+    let _ = (ms, when_at);
     for seed in seeds(1, 300) {
-        let count = 1 + (seed as usize * 7) % 30;
-        let same = seed % 2 == 0;
-        let delay = [ms(5), ms(60), ms(300)][seed as usize % 3];
-        let when = if seed % 5 == 0 {
-            when_at(secs(10) + secs(3 + seed % 20))
-        } else {
-            When::Now
-        };
-        let busy = Busy {
-            chaos: Some(seed),
-            ..Busy::default()
-        };
-        let c = crowd(count, same, delay, &Config::default(), when, busy);
-        let report = c.take.report();
-        assert!(
-            c.take.is_done(),
-            "seed {seed}: not over after {:?}",
-            c.ended
-        );
-        assert!(c.ended <= secs(900), "seed {seed}: {:?}", c.ended);
-        assert_eq!(report.done.len() + report.not_done.len(), count, "{seed}");
+        a_chaotic_take_ends(seed, None);
     }
+}
+
+/// One take of `takes_end_whatever_devices_do_answer_be_busy_get_lost_or_change`
+/// by its seed; the person stops it `stop_after` into it, if given. The
+/// harness also stops it where `wake_at` says "now" and `poll` has nothing.
+fn a_chaotic_take_ends(seed: u64, stop_after: Option<Duration>) {
+    let ms = Duration::from_millis;
+    let when_at = |due| When::At { tai: tai(due), due };
+    let count = 1 + (seed as usize * 7) % 30;
+    let same = seed.is_multiple_of(2);
+    let delay = [ms(5), ms(60), ms(300)][seed as usize % 3];
+    let when = if seed.is_multiple_of(5) {
+        when_at(secs(10) + secs(3 + seed % 20))
+    } else {
+        When::Now
+    };
+    let busy = Busy {
+        chaos: Some(seed),
+        stop_after,
+        ..Busy::default()
+    };
+    let c = crowd(count, same, delay, &Config::default(), when, busy);
+    let report = c.take.report();
+    assert!(
+        c.take.is_done(),
+        "seed {seed}: not over after {:?}",
+        c.ended
+    );
+    assert!(c.ended <= secs(900), "seed {seed}: {:?}", c.ended);
+    assert_eq!(report.done.len() + report.not_done.len(), count, "{seed}");
+}
+
+#[test]
+fn a_take_that_poll_leaves_waiting_for_nothing_is_never_told_to_wake_now() {
+    // B-2026-12-25-spin: `poll` marked an item's old transport file as to be
+    // read again and gave nothing, and `wake_at` then said "now" (the file no
+    // longer limited the item), so a taker would go round once more at no
+    // time. Found by the regression audit with seed 4463; seeds 1 to 300 of
+    // the test above never had it. Then the same seeds, the person stopping
+    // the take after 0.3 s, 2 s, and 9 s.
+    a_chaotic_take_ends(4463, None);
+    for seed in seeds(4000, 2000) {
+        a_chaotic_take_ends(seed, None);
+    }
+    for (n, stop) in [ms_(300), secs(2), secs(9)].into_iter().enumerate() {
+        for seed in seeds(4463 + 500 * n as u64, 300) {
+            a_chaotic_take_ends(seed, Some(stop));
+        }
+    }
+}
+
+fn ms_(n: u64) -> Duration {
+    Duration::from_millis(n)
 }
 
 fn rev_op(n: &Node, items: Vec<Item>, config: Config) -> Operation {

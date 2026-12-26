@@ -3105,22 +3105,39 @@ impl Operation {
     /// later one it would be old again; and for no more items at a time
     /// than files may be read.
     fn next_active(&mut self, now: Duration) -> Option<usize> {
+        // An item whose file has grown old is marked as to be read again,
+        // which lifts what held it back (an item that waits for a file is
+        // not held by the age of it): the same rule is asked once more, so
+        // that what `poll` finds and what `wake_at` judges afterwards is the
+        // same. (A third pass would find nothing new.)
+        let (found, marked) = self.next_active_once(now);
+        if found.is_none() && marked {
+            return self.next_active_once(now).0;
+        }
+        found
+    }
+
+    /// One pass of [`Operation::next_active`]: the item to read, and whether
+    /// an item was marked as needing its file.
+    fn next_active_once(&mut self, now: Duration) -> (Option<usize>, bool) {
         let mut waiting = self.waiting_for_files();
+        let mut marked = false;
         for i in 0..self.slots.len() {
             let slot = &self.slots[i];
             if self.active_from(slot).is_none_or(|at| at > now) {
                 continue;
             }
             if self.file_lasts(slot, now) {
-                return Some(i);
+                return (Some(i), marked);
             }
             if waiting < self.config.sender_reads.max(1) {
                 waiting += 1;
+                marked |= self.slots[i].manifest != Manifest::Needed;
                 self.slots[i].manifest = Manifest::Needed;
             }
         }
         self.join_files();
-        None
+        (None, marked)
     }
 
     /// How long a device asks to be left alone, when `reply` says it is
