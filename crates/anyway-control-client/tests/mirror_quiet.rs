@@ -665,15 +665,12 @@ fn the_quiet_re_reads_of_many_devices_share_one_budget() {
         }
         let mut per_second_reads = std::collections::BTreeMap::<u64, u32>::new();
         let mut first_read: Vec<Option<u64>> = vec![None; devices];
-        loop {
-            let Some(at) = all
-                .iter()
-                .filter_map(|s| s.mirror.next_timeout())
-                .min()
-                .filter(|&t| t <= 61_000)
-            else {
-                break;
-            };
+        while let Some(at) = all
+            .iter()
+            .filter_map(|s| s.mirror.next_timeout())
+            .min()
+            .filter(|&t| t <= 61_000)
+        {
             for (i, s) in all.iter_mut().enumerate() {
                 if s.mirror.next_timeout().is_some_and(|t| t <= at) {
                     let n = serve_at(s, at, gains(3, -5.0)).len() as u32;
