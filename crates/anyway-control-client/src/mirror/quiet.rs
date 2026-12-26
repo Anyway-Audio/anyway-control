@@ -27,8 +27,6 @@ use anyway_control_model::{
     PropertyId,
 };
 use anyway_control_ocp1::{from_bytes, ExceptionData};
-#[cfg(target_has_atomic = "64")]
-use core::sync::atomic::{AtomicU64, Ordering};
 
 /// The subscription manager's events the mirror follows.
 pub(super) const MANAGER_EVENTS: [EventId; 2] = [
@@ -55,72 +53,7 @@ struct Pass {
     recount: bool,
     /// The property last re-read; `None` at the start of a pass.
     cursor: Option<(u32, PropertyId)>,
-    /// A slot of the shared `QuietBudget` is reserved, and `at` is it.
-    #[cfg(target_has_atomic = "64")]
-    reserved: bool,
 }
-
-#[cfg(target_has_atomic = "64")]
-/// A rate shared by the quiet re-reads of many mirrors, so that a controller
-/// of many silent devices does not send them all at once
-/// ([`MirrorLimits::quiet_budget`](super::MirrorLimits::quiet_budget)).
-///
-/// A re-read of a quiet device reserves the next free slot, `1000 / rate` ms
-/// after the one before it, and waits for it: the mirrors of all devices
-/// together send at most `rate` such reads a second, and a pass of one read
-/// from each of `n` devices takes `n / rate` seconds. The mirrors that share
-/// one must be given the same clock (the `now` of their `turn`s).
-#[derive(Debug)]
-pub struct QuietBudget {
-    gap_ms: u64,
-    next: AtomicU64,
-}
-
-#[cfg(target_has_atomic = "64")]
-impl QuietBudget {
-    /// The rate to use, reads a second: 20. A read is one small command; 20
-    /// of them a second is a few kilobytes a second from the controller, and
-    /// 500 quiet devices still get a read each in 25 s, inside the 30 s of
-    /// `quiet_recheck_ms`.
-    pub const DEFAULT_PER_SECOND: u32 = 20;
-
-    /// A budget of `per_second` reads a second in all (0 is taken as 1).
-    #[must_use]
-    pub fn new(per_second: u32) -> Self {
-        QuietBudget {
-            gap_ms: 1_000u64.div_ceil(u64::from(per_second.max(1))),
-            next: AtomicU64::new(0),
-        }
-    }
-
-    /// Reserves the next slot at or after `now`; its time.
-    fn slot(&self, now: u64) -> u64 {
-        let mut next = self.next.load(Ordering::Relaxed);
-        loop {
-            let at = next.max(now);
-            match self.next.compare_exchange_weak(
-                next,
-                at.saturating_add(self.gap_ms),
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return at,
-                Err(seen) => next = seen,
-            }
-        }
-    }
-}
-
-/// Two budgets are the same when they are the one budget.
-#[cfg(target_has_atomic = "64")]
-impl PartialEq for QuietBudget {
-    fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self, other)
-    }
-}
-
-#[cfg(target_has_atomic = "64")]
-impl Eq for QuietBudget {}
 
 /// The least time between two of the slow re-reads, in ms, however many
 /// objects are watched: sixteen controllers send a device 3.2 commands a
@@ -668,21 +601,6 @@ impl Mirror {
             }
         } else if !due {
             return false;
-        }
-        #[cfg(target_has_atomic = "64")]
-        if fast && due {
-            if self.quiet.fast.reserved {
-                self.quiet.fast.reserved = false;
-                return true;
-            }
-            if let Some(budget) = &self.limits.quiet_budget {
-                let slot = budget.slot(clock);
-                if slot > clock {
-                    self.quiet.fast.at = Some(slot);
-                    self.quiet.fast.reserved = true;
-                    return false;
-                }
-            }
         }
         due
     }
