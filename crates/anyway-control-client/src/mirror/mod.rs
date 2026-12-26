@@ -28,6 +28,7 @@ use alloc::vec::Vec;
 use anyway_control_model::{ClassInfo, PropertyId, PropertyInfo};
 use anyway_control_ocp1::Value;
 use feed::Feed;
+#[cfg(target_has_atomic = "64")]
 pub use quiet::QuietBudget;
 use recover::Recovery;
 use sync::Jobs;
@@ -106,6 +107,10 @@ pub struct MirrorLimits {
     /// many devices are quiet. Without it each mirror sends up to one a
     /// second, so 500 quiet devices are 500 reads a second. All mirrors that
     /// share a budget must be given the same clock.
+    ///
+    /// Only on targets with 64-bit atomics (`target_has_atomic = "64"`); a
+    /// small device with a mirror of one device has no use for it.
+    #[cfg(target_has_atomic = "64")]
     pub quiet_budget: Option<alloc::sync::Arc<QuietBudget>>,
 }
 
@@ -120,6 +125,7 @@ impl Default for MirrorLimits {
             read_labels: true,
             recheck_ms: 600_000,
             quiet_recheck_ms: 30_000,
+            #[cfg(target_has_atomic = "64")]
             quiet_budget: None,
         }
     }

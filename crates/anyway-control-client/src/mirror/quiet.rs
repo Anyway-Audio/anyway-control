@@ -27,6 +27,7 @@ use anyway_control_model::{
     PropertyId,
 };
 use anyway_control_ocp1::{from_bytes, ExceptionData};
+#[cfg(target_has_atomic = "64")]
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// The subscription manager's events the mirror follows.
@@ -54,10 +55,12 @@ struct Pass {
     recount: bool,
     /// The property last re-read; `None` at the start of a pass.
     cursor: Option<(u32, PropertyId)>,
-    /// A slot of the shared [`QuietBudget`] is reserved, and `at` is it.
+    /// A slot of the shared `QuietBudget` is reserved, and `at` is it.
+    #[cfg(target_has_atomic = "64")]
     reserved: bool,
 }
 
+#[cfg(target_has_atomic = "64")]
 /// A rate shared by the quiet re-reads of many mirrors, so that a controller
 /// of many silent devices does not send them all at once
 /// ([`MirrorLimits::quiet_budget`](super::MirrorLimits::quiet_budget)).
@@ -73,6 +76,7 @@ pub struct QuietBudget {
     next: AtomicU64,
 }
 
+#[cfg(target_has_atomic = "64")]
 impl QuietBudget {
     /// The rate to use, reads a second: 20. A read is one small command; 20
     /// of them a second is a few kilobytes a second from the controller, and
@@ -108,12 +112,14 @@ impl QuietBudget {
 }
 
 /// Two budgets are the same when they are the one budget.
+#[cfg(target_has_atomic = "64")]
 impl PartialEq for QuietBudget {
     fn eq(&self, other: &Self) -> bool {
         core::ptr::eq(self, other)
     }
 }
 
+#[cfg(target_has_atomic = "64")]
 impl Eq for QuietBudget {}
 
 /// The least time between two of the slow re-reads, in ms, however many
@@ -663,6 +669,7 @@ impl Mirror {
         } else if !due {
             return false;
         }
+        #[cfg(target_has_atomic = "64")]
         if fast && due {
             if self.quiet.fast.reserved {
                 self.quiet.fast.reserved = false;
