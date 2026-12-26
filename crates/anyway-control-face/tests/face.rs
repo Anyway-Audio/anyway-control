@@ -2541,7 +2541,7 @@ fn of_length(seq: u64, len: usize) -> AlertDetailsEntry {
 }
 
 #[test]
-fn an_answer_of_details_ends_at_16_kib_and_the_next_page_goes_on() {
+fn an_answer_of_details_ends_at_15_kib_and_the_next_page_goes_on() {
     let all: Vec<_> = (0..10).map(|n| of_length(n, 4096)).collect();
     let mut r = details_rig(Some(all.clone()));
     let mut p = r.peer(Role::Viewer);
@@ -2551,7 +2551,7 @@ fn an_answer_of_details_ends_at_16_kib_and_the_next_page_goes_on() {
         let (total, _, items) = details(&mut p, &mut r, read.len() as u32, 16).unwrap();
         assert_eq!(total, 10);
         assert!(!items.is_empty(), "every page brings the reader on");
-        assert!(10 + encoded(&items).len() - 2 <= 16 * 1024);
+        assert!(10 + encoded(&items).len() - 2 <= 15 * 1024);
         pages.push(items.len());
         read.extend(items);
     }
@@ -2568,8 +2568,8 @@ fn an_answer_of_details_ends_at_16_kib_and_the_next_page_goes_on() {
         let mut p = r.peer(Role::Viewer);
         details(&mut p, &mut r, 0, 16).unwrap().2.len()
     };
-    assert_eq!(fits(4086), 4);
-    assert_eq!(fits(4087), 3);
+    assert_eq!(fits(3062), 4);
+    assert_eq!(fits(3063), 3);
 }
 
 #[test]

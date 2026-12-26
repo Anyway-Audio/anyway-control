@@ -65,10 +65,11 @@ pub const OUTPUT_GROUPS_MAX: usize = 64;
 
 /// The most entries one answer of GetAlertDetails carries.
 pub const ALERT_DETAILS_PAGE_MAX: u16 = 16;
-/// The most bytes one answer of GetAlertDetails takes, a quarter of what
-/// the smallest device queues for a session: it ends before the entry that
-/// would pass it.
-pub const ALERT_DETAILS_BYTES_MAX: usize = 16 * 1024;
+/// The most bytes one answer of GetAlertDetails takes: 15 KiB, so that four
+/// answers asked for at once fit what the smallest device queues for a
+/// session (a quarter of it is 16 KiB). It ends before the
+/// entry that would pass it.
+pub const ALERT_DETAILS_BYTES_MAX: usize = 15 * 1024;
 /// The most bytes one entry takes encoded. A longer one is left out, as is
 /// one with more parts or details than below: nothing is ever cut.
 pub const ALERT_DETAILS_ENTRY_BYTES_MAX: usize = 4 * 1024;
