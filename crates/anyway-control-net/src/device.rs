@@ -1188,6 +1188,16 @@ impl Udp {
 /// again, after a turn, in ms.
 const LOOK_EVERY_MS: u64 = 100;
 
+/// Whether the server yields now, so that the runtime looks at the sockets
+/// (see `State::looked`): after a turn that took long, once; and when a
+/// deadline of the device has passed that no look began after, since silence
+/// is shown only by a look that began after the deadline: without that the
+/// task would go round its loop, ready at once, until the next regular look.
+fn must_look(now: u64, looked: u64, next_timeout: Option<u64>) -> bool {
+    now.saturating_sub(looked) > LOOK_EVERY_MS
+        || next_timeout.is_some_and(|due| due <= now && due > looked)
+}
+
 /// Everything the server's task owns while it runs.
 struct State {
     /// When the runtime last looked at the sockets, in ms of `start`, at
@@ -1817,9 +1827,14 @@ impl Server {
             // The runtime looks at the sockets when this task yields. After a
             // turn that took long, once, so that the reads that follow see
             // the bytes that came in while it went on.
-            if millis_since(state.start).saturating_sub(state.looked) > LOOK_EVERY_MS {
+            let now = millis_since(state.start);
+            if must_look(now, state.looked, state.device.next_timeout()) {
+                // Stamped before the yield: another task of this thread may
+                // hold it for long once it is woken, and the look began no
+                // later than `now`; a stamp after it would be a look that
+                // never was.
                 tokio::task::yield_now().await;
-                state.looked = millis_since(state.start);
+                state.looked = now;
             }
             // A turn that did something returns at once; a stream that is
             // always ready (one that takes no part in tokio's work budget,
@@ -1834,6 +1849,23 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A deadline lying within `LOOK_EVERY_MS` of the last look, now passed,
+    /// is shown by a look of its own, not after 100 ms of going round.
+    #[test]
+    fn a_deadline_passed_since_the_last_look_makes_the_server_look() {
+        // Nothing due, and the last look was lately.
+        assert!(!must_look(10_050, 10_000, None));
+        assert!(!must_look(10_050, 10_000, Some(10_300)));
+        // Long since the last look.
+        assert!(must_look(10_101, 10_000, None));
+        // A deadline that lies 20 ms after the last look, passed now.
+        assert!(must_look(10_050, 10_000, Some(10_020)));
+        assert!(must_look(10_020, 10_000, Some(10_020)));
+        // The look was after it: shown already.
+        assert!(!must_look(10_050, 10_030, Some(10_020)));
+        assert!(!must_look(10_050, 10_020, Some(10_020)));
+    }
 
     /// Windows keeps runs of ports from programs (a host with Hyper-V or
     /// WSL has runs of 100 side by side, 300 and more in a row; a bind in
