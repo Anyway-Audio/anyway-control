@@ -151,7 +151,7 @@ for _step in compare verify; do
   if [ "$_step" = compare ]; then
     GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 401)" run "late-$_step" 9.9.9
   else
-    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="HTTP 401: Bad credentials" run "late-$_step" 9.9.9
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: failed to fetch attestations: HTTP 401: Bad credentials" run "late-$_step" 9.9.9
   fi
   [ "$status" = 0 ] || { cat "$work/out-late-$_step"; fail "late-$_step: install.sh failed"; }
   installed "late-$_step" || fail "late-$_step: not installed"
@@ -160,7 +160,7 @@ for _step in compare verify; do
   if [ "$_step" = compare ]; then
     GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 401)" run "late-$_step-req" 9.9.9 --require-attestation
   else
-    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="HTTP 401: Bad credentials" run "late-$_step-req" 9.9.9 --require-attestation
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: failed to fetch attestations: HTTP 401: Bad credentials" run "late-$_step-req" 9.9.9 --require-attestation
   fi
   [ "$status" != 0 ] || fail "late-$_step-req: install.sh went on"
   installed "late-$_step-req" && fail "late-$_step-req: installed all the same"
@@ -170,6 +170,26 @@ done
 clean; GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Not Found (HTTP 404)" run late-404 9.9.9
 [ "$status" != 0 ] || fail "late-404: install.sh went on"
 said late-404 "could not find whether"
+# Only gh's own 401 line counts: not a number that begins with 401, and not a 401 beside an
+# error of the verification itself (a release that fails the check is refused, whatever else
+# was said).
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: bundle of HTTP 4010 bytes" run late-4010 9.9.9
+[ "$status" != 0 ] || fail "late-4010: install.sh went on"
+installed late-4010 && fail "late-4010: installed all the same"
+said late-4010 "has no build attestation that passes"
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="warning: registry said HTTP 401
+Error: expected SourceRepositoryRef to be refs/tags/v9.9.9, got refs/heads/x" run late-both 9.9.9
+[ "$status" != 0 ] || fail "late-both: install.sh went on"
+installed late-both && fail "late-both: installed all the same"
+said late-both "has no build attestation that passes"
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: failed to fetch attestations: HTTP 401: Bad credentials
+Error: expected SourceRepositoryRef to be refs/tags/v9.9.9, got refs/heads/x" run late-401-and-error 9.9.9
+[ "$status" != 0 ] || fail "late-401-and-error: install.sh went on"
+installed late-401-and-error && fail "late-401-and-error: installed all the same"
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="HTTP 403: rate limit exceeded" run late-403 9.9.9
+[ "$status" != 0 ] || fail "late-403: install.sh went on"
+clean; GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 4010)" run late-c4010 9.9.9
+[ "$status" != 0 ] || fail "late-c4010: install.sh went on"
 
 # 4. A gh too old to check: said, installed; required: not.
 clean; GH_FAKE_OLD=1 GH_FAKE_STATUS=1 run old 9.9.9
