@@ -36,9 +36,10 @@ pub const DEVICE_CLASS_VERSION: u16 = 2;
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
 /// properties 3.6 to 3.8); 3 adds the PTP guards, the trusted-leader list
 /// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10); 4
-/// adds the groups of outputs (methods 3.17 and 3.18, property 3.11).
+/// adds the groups of outputs (methods 3.17 and 3.18, property 3.11); 5
+/// adds the alerts' details (method 3.40).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 4;
+pub const ENGINE_CLASS_VERSION: u16 = 5;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -199,6 +200,9 @@ pub mod engine {
     /// Class version 4.
     pub const GET_OUTPUT_GROUPS: MethodId = m(17);
     pub const MOVE_SPEAKERS: MethodId = m(18);
+    // 3.19 to 3.39 are set aside for members being built.
+    /// Class version 5.
+    pub const GET_ALERT_DETAILS: MethodId = m(40);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -460,6 +464,22 @@ pub mod latency_kind {
     pub const INPUT: u8 = 2;
 }
 
+/// What a detail of an alert is (AnywayDetail, GetAlertDetails). A reader
+/// that meets another kind shows the whole alert in the engine's English.
+pub mod detail_kind {
+    /// A name a person gave (Text): shown as it is.
+    pub const NAME: u8 = 1;
+    /// A clock identity, an address, an option (Text): shown as it is,
+    /// always from left to right.
+    pub const LITERAL: u8 = 2;
+    /// A whole number (Number).
+    pub const COUNT: u8 = 3;
+    /// Nanoseconds (Number), not rounded.
+    pub const DURATION: u8 = 4;
+    /// A plain number in thousandths (Number).
+    pub const DECIMAL: u8 = 5;
+}
+
 /// The groups of the register as (name, entries) tables, in the order of
 /// `numbers.json`.
 fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
@@ -679,6 +699,16 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("input", b(latency_kind::INPUT)),
             ],
         ),
+        (
+            "detail_kind",
+            alloc::vec![
+                ("name", b(detail_kind::NAME)),
+                ("literal", b(detail_kind::LITERAL)),
+                ("count", b(detail_kind::COUNT)),
+                ("duration", b(detail_kind::DURATION)),
+                ("decimal", b(detail_kind::DECIMAL)),
+            ],
+        ),
     ]
 }
 
@@ -735,6 +765,7 @@ const ENGINE_METHODS: &Members = &[
     ("AcceptHeldStep", (3, 16)),
     ("GetOutputGroups", (3, 17)),
     ("MoveSpeakers", (3, 18)),
+    ("GetAlertDetails", (3, 40)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[

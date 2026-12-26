@@ -2290,7 +2290,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_4_and_says_its_metrics_url() {
+fn the_engine_is_class_version_5_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2301,7 +2301,7 @@ fn the_engine_is_class_version_4_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 4);
+    assert_eq!(id.class_version, 5);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
@@ -2396,6 +2396,293 @@ fn an_acknowledged_alert_is_every_controllers_until_its_text_changes_or_it_ends(
         .need(),
         anyway_control_face::engine::method_need(numbers::engine::ACKNOWLEDGE_ALERT)
     );
+}
+
+fn text_detail(slot: u8, kind: u8, text: &str) -> DetailEntry {
+    DetailEntry {
+        slot,
+        kind,
+        number: 0,
+        text: text.into(),
+    }
+}
+
+fn number_detail(slot: u8, kind: u8, number: i64) -> DetailEntry {
+    DetailEntry {
+        slot,
+        kind,
+        number,
+        text: String::new(),
+    }
+}
+
+/// The details of [`alert`]`(seq, text)`, one part.
+fn said(seq: u64, text: &str, details: Vec<DetailEntry>) -> AlertDetailsEntry {
+    AlertDetailsEntry {
+        seq,
+        text: text.into(),
+        parts: vec![PartEntry {
+            message: 1004,
+            details,
+        }],
+    }
+}
+
+fn details_rig(all: Option<Vec<AlertDetailsEntry>>) -> Rig {
+    let r = engine_rig();
+    r.host.lock().engine_mut().unwrap().alert_details = all;
+    r
+}
+
+type DetailsPage = (u32, u32, Vec<AlertDetailsEntry>);
+
+fn details(p: &mut Peer, r: &mut Rig, start: u32, count: u16) -> Result<DetailsPage, OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::GET_ALERT_DETAILS,
+        &(start, count),
+    )
+}
+
+fn encoded<T: anyway_control_device::ocp1::Encode>(v: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    v.encode(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn an_alerts_details_travel_whole_beside_its_text() {
+    use numbers::detail_kind as k;
+    // Names are anybody's to choose: they travel as they are.
+    let hostile = "{by} <img src=x> \u{202e}\u{2069}\r\n \u{b5}\u{97f3}";
+    let one = AlertDetailsEntry {
+        seq: 1,
+        text: "clock unlocked".into(),
+        parts: vec![
+            PartEntry {
+                message: 1004,
+                details: vec![
+                    number_detail(0, k::DURATION, i64::MIN),
+                    text_detail(1, k::LITERAL, "00-1D-C1-FF-FE-12-34-56"),
+                    text_detail(2, k::NAME, hostile),
+                    text_detail(2, k::NAME, ""),
+                ],
+            },
+            PartEntry {
+                message: u16::MAX,
+                details: vec![
+                    number_detail(0, k::COUNT, i64::MAX),
+                    number_detail(1, k::DECIMAL, -62),
+                    // A kind of a later version is the reader's to refuse.
+                    number_detail(255, 200, 7),
+                ],
+            },
+        ],
+    };
+    let mut r = details_rig(Some(vec![one.clone()]));
+    // A read, as GetAlerts is; alert 2 has no number, so it is absent.
+    let mut viewer = r.peer(Role::Viewer);
+    assert_eq!(
+        details(&mut viewer, &mut r, 0, 16),
+        Ok((1, 0, vec![one.clone()]))
+    );
+    for method in [
+        numbers::engine::GET_ALERTS,
+        numbers::engine::GET_ALERT_DETAILS,
+    ] {
+        assert_eq!(engine::method_need(method), Need::Read);
+    }
+    // The layout, byte by byte: it never changes once released.
+    let small = said(0x0102, "\u{b5}s", vec![number_detail(3, k::DURATION, -2)]);
+    assert_eq!(
+        encoded(&small),
+        [
+            &[0, 0, 0, 0, 0, 0, 1, 2][..],
+            &[0, 2, 0xc2, 0xb5, b's'],
+            &[0, 1],
+            &1004u16.to_be_bytes(),
+            &[0, 1],
+            &[3, 4],
+            &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe],
+            &[0, 0],
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn the_details_are_paged() {
+    let all: Vec<_> = (1..=40)
+        .map(|n| said(n, "a", vec![number_detail(0, 3, n as i64)]))
+        .collect();
+    let mut r = details_rig(Some(all.clone()));
+    let mut p = r.peer(Role::Viewer);
+    let page = |from: usize, to: usize| Ok((40, 0, all[from..to].to_vec()));
+    assert_eq!(details(&mut p, &mut r, 0, 5), page(0, 5));
+    assert_eq!(details(&mut p, &mut r, 38, 16), page(38, 40));
+    // Nothing asked, past the end, and more than a page.
+    assert_eq!(details(&mut p, &mut r, 0, 0), page(0, 0));
+    assert_eq!(details(&mut p, &mut r, 40, 16), page(0, 0));
+    assert_eq!(details(&mut p, &mut r, u32::MAX, u16::MAX), page(0, 0));
+    assert_eq!(details(&mut p, &mut r, 0, 17), page(0, 16));
+    assert_eq!(details(&mut p, &mut r, 16, u16::MAX), page(16, 32));
+    // None stands with a number: an empty list, not a refusal.
+    r.host.lock().engine_mut().unwrap().alert_details = Some(Vec::new());
+    assert_eq!(details(&mut p, &mut r, 0, 16), Ok((0, 0, Vec::new())));
+}
+
+/// An entry of exactly `len` bytes encoded.
+fn of_length(seq: u64, len: usize) -> AlertDetailsEntry {
+    let empty = encoded(&said(seq, "", vec![text_detail(0, 1, "")])).len();
+    let e = said(seq, "", vec![text_detail(0, 1, &"n".repeat(len - empty))]);
+    assert_eq!(encoded(&e).len(), len);
+    e
+}
+
+#[test]
+fn an_answer_of_details_ends_at_16_kib_and_the_next_page_goes_on() {
+    let all: Vec<_> = (0..10).map(|n| of_length(n, 4096)).collect();
+    let mut r = details_rig(Some(all.clone()));
+    let mut p = r.peer(Role::Viewer);
+    let mut read = Vec::new();
+    let mut pages = Vec::new();
+    while read.len() < all.len() {
+        let (total, _, items) = details(&mut p, &mut r, read.len() as u32, 16).unwrap();
+        assert_eq!(total, 10);
+        assert!(!items.is_empty(), "every page brings the reader on");
+        assert!(10 + encoded(&items).len() - 2 <= 16 * 1024);
+        pages.push(items.len());
+        read.extend(items);
+    }
+    assert_eq!(read, all);
+    assert_eq!(pages, [3, 3, 3, 1]);
+    // To the byte: 10 for the head, and the rest.
+    let fits = |last: usize| {
+        let mut r = details_rig(Some(vec![
+            of_length(1, 4096),
+            of_length(2, 4096),
+            of_length(3, 4096),
+            of_length(4, last),
+        ]));
+        let mut p = r.peer(Role::Viewer);
+        details(&mut p, &mut r, 0, 16).unwrap().2.len()
+    };
+    assert_eq!(fits(4086), 4);
+    assert_eq!(fits(4087), 3);
+}
+
+#[test]
+fn an_entry_over_the_bounds_is_left_out_and_never_cut() {
+    let details_of = |n: usize| vec![number_detail(0, 3, 1); n];
+    let parts_of = |seq: u64, n: usize| {
+        let mut e = said(seq, "a", details_of(1));
+        e.parts = vec![e.parts[0].clone(); n];
+        e
+    };
+    let all = vec![
+        of_length(1, 4096),
+        of_length(2, 4097),
+        said(3, "a", details_of(12)),
+        said(4, "a", details_of(13)),
+        parts_of(5, 16),
+        parts_of(6, 17),
+        // No part: a screen could not tell it from an alert not numbered.
+        parts_of(7, 0),
+        // A part without details is a sentence without places.
+        said(8, "a", Vec::new()),
+        // Longer than a string on the wire can say.
+        said(9, "", vec![text_detail(0, 1, &"n".repeat(70_000))]),
+    ];
+    let mut r = details_rig(Some(all.clone()));
+    let mut p = r.peer(Role::Viewer);
+    let kept = [0usize, 2, 4, 7].map(|i| all[i].clone());
+    assert_eq!(
+        details(&mut p, &mut r, 0, 16),
+        Ok((4, 0, kept.to_vec())),
+        "Total counts what there is to read"
+    );
+    assert_eq!(
+        details(&mut p, &mut r, 3, 16),
+        Ok((4, 0, kept[3..].to_vec()))
+    );
+}
+
+#[test]
+fn a_host_or_an_engine_without_details_refuses_the_method() {
+    // An engine that numbers nothing, and a device that is no engine's.
+    let mut r = details_rig(None);
+    let mut p = r.peer(Role::Viewer);
+    assert_eq!(
+        details(&mut p, &mut r, 0, 16),
+        Err(OcaStatus::NotImplemented)
+    );
+    r.host.lock().engine_mut().unwrap().alert_details = Some(Vec::new());
+    let x: Result<DetailsPage, _> = p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::GET_ALERT_DETAILS,
+        &(0u32,),
+    );
+    assert!(x.is_err(), "both parameters are asked for");
+    // A number the class does not have, as this one is to an engine of an
+    // earlier class version.
+    let unknown = anyway_control_device::model::MethodId {
+        level: 3,
+        index: 3000,
+    };
+    for (role, status) in [
+        (Role::Viewer, OcaStatus::PermissionDenied),
+        (Role::Admin, OcaStatus::BadMethod),
+    ] {
+        let mut p = r.peer(role);
+        let x: Result<DetailsPage, _> =
+            p.call(&mut r.dev, objects::ENGINE, unknown, &(0u32, 16u16));
+        assert_eq!(x, Err(status));
+    }
+}
+
+// The details change nothing of the members there were: the same bytes,
+// and the same notices, with them and without.
+#[test]
+fn the_alerts_and_their_acknowledgements_are_the_same_with_details_or_without() {
+    let told = |all: Option<Vec<AlertDetailsEntry>>| {
+        let mut r = details_rig(None);
+        let mut op = r.peer(Role::Operator);
+        subscribe(&mut op, &mut r, objects::ENGINE, (1, 1));
+        r.host.lock().engine_mut().unwrap().alert_details = all;
+        acknowledge(&mut op, &mut r, 1, "clock unlocked").unwrap();
+        let (alerts,): (Vec<AlertEntry>,) = op
+            .call(
+                &mut r.dev,
+                objects::ENGINE,
+                numbers::engine::GET_ALERTS,
+                &(),
+            )
+            .unwrap();
+        let acknowledged = acknowledged(&mut op, &mut r);
+        r.host.lock().engine_mut().unwrap().alerts = vec![alert(1, "clock unlocked")];
+        r.announce();
+        (encoded(&alerts), acknowledged, notified(&mut op, &mut r))
+    };
+    let without = told(None);
+    let with = told(Some(vec![said(
+        1,
+        "clock unlocked",
+        vec![number_detail(0, 3, 1)],
+    )]));
+    assert_eq!(with, without);
+    // What it was before: an alert's six fields, and no more.
+    let first = [
+        &[0, 2][..],
+        &[0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0],
+        &[0; 14],
+        &[0, 14],
+        b"clock unlocked",
+    ]
+    .concat();
+    assert_eq!(without.0[..first.len()], first);
+    assert_eq!(without.1, [(1, "clock unlocked".to_string())]);
 }
 
 #[test]
