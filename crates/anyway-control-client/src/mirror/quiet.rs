@@ -91,13 +91,18 @@ impl QuietBudget {
 
     /// Reserves the next slot at or after `now`; its time.
     fn slot(&self, now: u64) -> u64 {
-        let taken = self
-            .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                Some(next.max(now).saturating_add(self.gap_ms))
-            });
-        match taken {
-            Ok(next) | Err(next) => next.max(now),
+        let mut next = self.next.load(Ordering::Relaxed);
+        loop {
+            let at = next.max(now);
+            match self.next.compare_exchange_weak(
+                next,
+                at.saturating_add(self.gap_ms),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return at,
+                Err(seen) => next = seen,
+            }
         }
     }
 }
