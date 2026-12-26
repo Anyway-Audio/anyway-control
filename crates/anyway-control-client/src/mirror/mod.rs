@@ -28,6 +28,7 @@ use alloc::vec::Vec;
 use anyway_control_model::{ClassInfo, PropertyId, PropertyInfo};
 use anyway_control_ocp1::Value;
 use feed::Feed;
+pub use quiet::QuietBudget;
 use recover::Recovery;
 use sync::Jobs;
 pub use write::Prepared;
@@ -98,6 +99,14 @@ pub struct MirrorLimits {
     /// values stay as `recheck_ms` has it. A value read this way is `Stale`
     /// still, and announced when it differs.
     pub quiet_recheck_ms: u64,
+    /// A rate shared with the mirrors of other devices of one controller
+    /// (default `None`: none): the quiet re-reads
+    /// ([`quiet_recheck_ms`](Self::quiet_recheck_ms)) of all mirrors that
+    /// hold the same budget together send at most its rate a second, however
+    /// many devices are quiet. Without it each mirror sends up to one a
+    /// second, so 500 quiet devices are 500 reads a second. All mirrors that
+    /// share a budget must be given the same clock.
+    pub quiet_budget: Option<alloc::sync::Arc<QuietBudget>>,
 }
 
 impl Default for MirrorLimits {
@@ -111,6 +120,7 @@ impl Default for MirrorLimits {
             read_labels: true,
             recheck_ms: 600_000,
             quiet_recheck_ms: 30_000,
+            quiet_budget: None,
         }
     }
 }

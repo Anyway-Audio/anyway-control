@@ -601,3 +601,108 @@ fn a_re_read_that_fails() {
     }
     assert!(matches!(gain(&s, 4096), ValueState::Unreadable(_)));
 }
+
+/// One subscription the device ended for good must not end the slow re-read
+/// of the other values: a silent change of another object is still found by
+/// the pass over everything (`recheck_ms`), while the stale one is read at
+/// its own pace.
+#[test]
+fn one_lapse_for_good_does_not_end_the_slow_re_read_of_the_rest() {
+    let mut s = watched(2, MirrorLimits::default());
+    notify_at(&mut s, 1_000, &exception(4096, false));
+    let (mut stale_reads, mut other_reads) = (0, 0);
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 3_600_000) {
+        for c in serve_at(&mut s, at, gains(2, -7.0)) {
+            if c.target == 4096 {
+                stale_reads += 1;
+            } else {
+                other_reads += 1;
+            }
+        }
+    }
+    assert_eq!(
+        gain(&s, 4097),
+        ValueState::Current(db(-7.0)),
+        "never read in 1 h"
+    );
+    assert!(other_reads >= 5, "{other_reads} reads of the other in 1 h");
+    assert!(stale_reads >= 100, "{stale_reads} reads of the stale one");
+}
+
+/// Neither pass starves the other when both are due all the time: many
+/// stale values and many others.
+#[test]
+fn the_quiet_pass_does_not_starve_the_slow_one_either() {
+    let mut s = watched(60, MirrorLimits::default());
+    for o in 4096..4126 {
+        notify_at(&mut s, 1_000, &exception(o, false));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = s.mirror.next_timeout().filter(|&t| t <= 3_600_000) {
+        for c in serve_at(&mut s, at, gains(60, -7.0)) {
+            if c.target >= 4126 {
+                seen.insert(c.target);
+            }
+        }
+    }
+    assert_eq!(seen.len(), 30, "the others read in 1 h: {}", seen.len());
+}
+
+/// Many quiet devices on one controller: with a budget shared by their
+/// mirrors the quiet re-reads of all of them together stay at its rate, and a
+/// pass over all devices takes devices / rate.
+#[test]
+fn the_quiet_re_reads_of_many_devices_share_one_budget() {
+    use anyway_control_client::mirror::QuietBudget;
+    use std::sync::Arc;
+    for (devices, per_second) in [(10usize, 20u32), (100, 20), (500, 20)] {
+        let mut limits = MirrorLimits::default();
+        limits.recheck_ms = 0;
+        limits.quiet_budget = Some(Arc::new(QuietBudget::new(per_second)));
+        let mut all: Vec<_> = (0..devices).map(|_| watched(3, limits.clone())).collect();
+        for s in &mut all {
+            notify_at(s, 1_000, &off());
+        }
+        let mut per_second_reads = std::collections::BTreeMap::<u64, u32>::new();
+        let mut first_read: Vec<Option<u64>> = vec![None; devices];
+        loop {
+            let Some(at) = all
+                .iter()
+                .filter_map(|s| s.mirror.next_timeout())
+                .min()
+                .filter(|&t| t <= 61_000)
+            else {
+                break;
+            };
+            for (i, s) in all.iter_mut().enumerate() {
+                if s.mirror.next_timeout().is_some_and(|t| t <= at) {
+                    let n = serve_at(s, at, gains(3, -5.0)).len() as u32;
+                    if n > 0 {
+                        *per_second_reads.entry(at / 1_000).or_default() += n;
+                        first_read[i].get_or_insert(at);
+                    }
+                }
+            }
+        }
+        let busiest = per_second_reads.values().max().copied().unwrap_or(0);
+        let last_first = first_read
+            .iter()
+            .map(|t| t.unwrap_or(u64::MAX))
+            .max()
+            .unwrap();
+        println!(
+            "{devices} devices: busiest second {busiest} reads, all read once by {last_first} ms"
+        );
+        assert!(
+            busiest <= per_second + 1,
+            "{devices}: {busiest} reads in one second"
+        );
+        // Each device is read after 1 s + its own spacing (10 s for 3 values)
+        // at the soonest; the budget adds devices / rate to the last.
+        let bound = 1_000 + 10_000 + 1_000 * devices as u64 / u64::from(per_second) + 1_000;
+        assert!(
+            last_first <= bound,
+            "{devices}: the last device read at {last_first} ms, bound {bound}"
+        );
+    }
+}
