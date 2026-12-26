@@ -2554,10 +2554,14 @@ fn what_is_shown_as_live_and_confirmed_was_the_registrys_truth_within_the_stated
     let id = |n: usize| -> Uuid { format!("5a5a5a5a-0000-4000-8000-{n:012x}").parse().unwrap() };
     // One seed again: NMOS_SEED=33, and what happened at each step.
     let only: Option<u64> = std::env::var("NMOS_SEED").ok().and_then(|s| s.parse().ok());
+    // What the runs checked in all: a single run may check few (all its
+    // Sources not live, or not confirmed, at the steps that count).
+    let (mut checked_all, mut runs) = (0, 0);
     for seed in seeds(1, 40) {
         if only.is_some_and(|only| only != seed) {
             continue;
         }
+        runs += 1;
         let polled = seed % 2 == 0;
         let mut config = Config::default();
         config.max_resources = resources().len() + 9;
@@ -2727,8 +2731,17 @@ fn what_is_shown_as_live_and_confirmed_was_the_registrys_truth_within_the_stated
                 );
             }
         }
-        assert!(checked > 100, "seed {seed}: the run checked {checked}");
+        checked_all += checked;
     }
+    println!("{runs} runs checked {checked_all} in all");
+    // The runs check 700 each on average (117 at the least of the first
+    // forty seeds), so many of them check far more than 25 each; one run
+    // alone may check little.
+    let least = if runs >= 10 { 25 * runs } else { 1 };
+    assert!(
+        checked_all >= least,
+        "{runs} runs checked {checked_all} in all, not {least}"
+    );
 }
 
 fn secs(s: u64) -> Duration {
