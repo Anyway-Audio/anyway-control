@@ -1321,6 +1321,9 @@ pub struct VirtualEngine {
     /// The groups of its outputs; [`Change::MoveSpeakers`] opens the one of
     /// kind 1.
     pub output_groups: Vec<crate::wire::OutputGroupEntry>,
+    /// What its alerts say as numbers and details; `None`, it numbers
+    /// nothing.
+    pub alert_details: Option<Vec<crate::wire::AlertDetailsEntry>>,
 }
 
 #[cfg(feature = "engine")]
@@ -1428,6 +1431,10 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn output_groups(&self, out: &mut Vec<crate::wire::OutputGroupEntry>) {
         out.extend_from_slice(&self.output_groups);
+    }
+
+    fn alert_details(&self) -> Option<Vec<crate::wire::AlertDetailsEntry>> {
+        self.alert_details.clone()
     }
 }
 

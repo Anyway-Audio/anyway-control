@@ -21,6 +21,9 @@
 //!
 //! Class version 4 adds the groups of outputs: which sound device of the
 //! engine's computer each output port is of, and how that device fares.
+//!
+//! Class version 5 adds what the alerts say as numbers and details beside
+//! their English text, for a screen that writes the sentence itself.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -31,7 +34,7 @@ use anyway_control_device::model::{
     ClassInfo, EventInfo, Getter, MethodId, MethodInfo, OcaStatus, ParamInfo, PropertyId,
     PropertyInfo, TypeDesc, OCA_AGENT,
 };
-use anyway_control_device::ocp1::Params;
+use anyway_control_device::ocp1::{Encode, Params};
 use anyway_control_device::{impl_agent, AgentBase, Context, Object, MAX_TEXT_LEN};
 
 use crate::change::{Change, ChangeSource};
@@ -40,10 +43,11 @@ use crate::host::{with, Cell, Host};
 use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
-    output, output_page, AcknowledgedAlertEntry, AlertEntry, ClockPointEntry, EventEntry,
-    EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
-    StreamSeenEntry, TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, CLOCK_POINT, EVENT,
-    EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
+    output, output_page, AcknowledgedAlertEntry, AlertDetailsEntry, AlertEntry, ClockPointEntry,
+    EventEntry, EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
+    StreamSeenEntry, TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, ALERT_DETAILS, CLOCK_POINT,
+    EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN,
+    TRUSTED_LEADERS,
 };
 
 /// The most items one page carries.
@@ -58,6 +62,21 @@ pub const TRUSTED_LEADERS_MAX: usize = 64;
 
 /// The most groups of outputs GetOutputGroups answers.
 pub const OUTPUT_GROUPS_MAX: usize = 64;
+
+/// The most entries one answer of GetAlertDetails carries.
+pub const ALERT_DETAILS_PAGE_MAX: u16 = 16;
+/// The most bytes one answer of GetAlertDetails takes: 15 KiB, so that four
+/// answers asked for at once fit what the smallest device queues for a
+/// session (a quarter of it is 16 KiB). It ends before the
+/// entry that would pass it.
+pub const ALERT_DETAILS_BYTES_MAX: usize = 15 * 1024;
+/// The most bytes one entry takes encoded. A longer one is left out, as is
+/// one with more parts or details than below: nothing is ever cut.
+pub const ALERT_DETAILS_ENTRY_BYTES_MAX: usize = 4 * 1024;
+/// The most parts of an entry.
+pub const ALERT_PARTS_MAX: usize = 16;
+/// The most details of a part.
+pub const ALERT_PART_DETAILS_MAX: usize = 12;
 
 /// A list's total and generation, with a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,6 +132,52 @@ pub trait EngineFacts {
     fn output_groups(&self, out: &mut Vec<OutputGroupEntry>) {
         let _ = out;
     }
+    /// What the alerts raised now say, as numbers and details, in the order
+    /// of [`EngineFacts::alerts`]: an entry for each alert whose sentence
+    /// has a number, with the same sequence number and text; an alert
+    /// without one is absent. `None` (the default) for an engine that
+    /// numbers nothing: GetAlertDetails answers NotImplemented.
+    fn alert_details(&self) -> Option<Vec<AlertDetailsEntry>> {
+        None
+    }
+}
+
+/// An entry's encoded length; `None` for one the bounds leave out.
+fn details_len(e: &AlertDetailsEntry) -> Option<usize> {
+    let counts = (1..=ALERT_PARTS_MAX).contains(&e.parts.len())
+        && e.parts
+            .iter()
+            .all(|p| p.details.len() <= ALERT_PART_DETAILS_MAX);
+    let mut bytes = Vec::new();
+    let encodes = counts && e.encode(&mut bytes).is_ok();
+    (encodes && bytes.len() <= ALERT_DETAILS_ENTRY_BYTES_MAX).then_some(bytes.len())
+}
+
+/// The page of `all` from `start`, and how many there are without those
+/// the bounds leave out.
+fn details_page(
+    all: Vec<AlertDetailsEntry>,
+    start: u32,
+    count: u16,
+) -> (u32, Vec<AlertDetailsEntry>) {
+    let kept: Vec<(usize, AlertDetailsEntry)> = all
+        .into_iter()
+        .filter_map(|e| Some((details_len(&e)?, e)))
+        .collect();
+    let total = u32::try_from(kept.len()).unwrap_or(u32::MAX);
+    // The total, the generation and the list's own count.
+    let mut bytes = 4 + 4 + 2;
+    let page = kept
+        .into_iter()
+        .skip(usize::try_from(start).unwrap_or(usize::MAX))
+        .take(usize::from(count.min(ALERT_DETAILS_PAGE_MAX)))
+        .take_while(|(len, _)| {
+            bytes += len;
+            bytes <= ALERT_DETAILS_BYTES_MAX
+        })
+        .map(|(_, e)| e)
+        .collect();
+    (total, page)
 }
 
 pub(crate) fn groups_of(e: &dyn EngineFacts) -> Vec<OutputGroupEntry> {
@@ -499,6 +564,20 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             g::MOVE_SPEAKERS,
             &[param("ID", "OcaString", TypeDesc::String)],
             &[],
+        ),
+        method(
+            "GetAlertDetails",
+            g::GET_ALERT_DETAILS,
+            &PAGE_IN,
+            &[
+                param("Total", "OcaUint32", TypeDesc::U32),
+                param("Generation", "OcaUint32", TypeDesc::U32),
+                param(
+                    "Details",
+                    "Vec<AnywayAlertDetails>",
+                    TypeDesc::List(&TypeDesc::Struct(&ALERT_DETAILS)),
+                ),
+            ],
         ),
     ],
     events: &[EventInfo {
@@ -890,6 +969,14 @@ impl Object for AnywayEngine {
                 let change = Change::MoveSpeakers { id: id.clone() };
                 self.edit(cx, change, |e| may_move(e, &id))?;
                 Ok(0)
+            }
+            g::GET_ALERT_DETAILS => {
+                let (start, count) = inputs::<(u32, u16)>(param_count, params)?;
+                let all = with(&*self.cell, |h| facts(&*h, |e| e.alert_details()))?;
+                let (total, page) =
+                    details_page(all.ok_or(OcaStatus::NotImplemented)?, start, count);
+                // The generation is reserved: Alerts is what is raised.
+                output_page(out, total, 0, &page)
             }
             GET_LABEL => {
                 inputs::<()>(param_count, params)?;

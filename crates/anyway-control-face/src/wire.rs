@@ -379,6 +379,42 @@ wire! {
 }
 
 wire! {
+    /// One detail of a part: what stands in one place of its sentence.
+    DetailEntry, DETAIL, "AnywayDetail" {
+        /// The place, from 0 in the order the message's description gives
+        /// them. The same slot several times is a list, in order.
+        slot: u8 = "Slot" => U8,
+        /// `numbers::detail_kind`.
+        kind: u8 = "Kind" => U8,
+        /// Kinds 3 to 5; else 0.
+        number: i64 = "Number" => I64,
+        /// Kinds 1 and 2, as they are: not cleaned; else empty.
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// One sentence of an alert: the engine's number of the message, and
+    /// its details.
+    PartEntry, PART, "AnywayPart" {
+        message: u16 = "Message" => U16,
+        details: Vec<DetailEntry> = "Details" => TypeDesc::List(&TypeDesc::Struct(&DETAIL)),
+    }
+}
+
+wire! {
+    /// What an alert says, as numbers and details (AnywayEngine class
+    /// version 5), in GetAlertDetails. Of the alert in GetAlerts whose
+    /// Sequence and Text are both the same, and of no other.
+    AlertDetailsEntry, ALERT_DETAILS, "AnywayAlertDetails" {
+        seq: u64 = "Sequence" => U64,
+        text: String = "Text" => TEXT,
+        /// At least one; the first one's sentence includes the headline.
+        parts: Vec<PartEntry> = "Parts" => TypeDesc::List(&TypeDesc::Struct(&PART)),
+    }
+}
+
+wire! {
     /// The events' cutoff (AnywayEngine class version 2), in
     /// GetEventsCleared and the EventsCleared property: the newest event
     /// when they were last cleared, its sequence number and time; all zero

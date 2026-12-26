@@ -23,8 +23,8 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 4 for AnywayEngine
-(versions 2, 3 and 4 add members; earlier versions' are unchanged).
+in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 5 for AnywayEngine
+(versions 2 to 5 add members; earlier versions' are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -121,6 +121,7 @@ authorize hook; a page greys it for an operator.
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
 | m 3.17 | GetOutputGroups | Class version 4. At most 64 AnywayOutputGroup: First and Channels (a run of output ports), Kind (0 the card, 1 the output the computer uses, 2 another), Name, Now, State (0 ready, 1 open, 2 not here, 3 could not be opened), Next and NextID (kind 1: the output the computer uses now; empty when none) |
 | m 3.18 | MoveSpeakers(id) | Operate; class version 4. The group of kind 1 plays on what the computer uses now, only while it is silent (state 2 or 3) and only where `id` is its NextID |
+| m 3.40 | GetAlertDetails(start, count) | Class version 5. Paged, at most 16 and at most 15 KiB: total, generation (0, reserved), AnywayAlertDetails: Sequence, Text, Parts; a part is Message (a number of the engine's) and Details; a detail is Slot, Kind (`detail_kind`), Number, Text. Only the alerts whose sentence has a number. NotImplemented where the engine numbers nothing |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -134,7 +135,9 @@ authorize hook; a page greys it for an operator.
 | p 3.11 | OutputGroups | Raised whole when it changes |
 | e 3.1 | EventAdded | One event |
 
-A page carries at most 64 items. The face keeps the acknowledged alerts and
+Methods 3.19 to 3.39 are set aside for members being built.
+
+A page carries at most 64 items, one of GetAlertDetails at most 16. The face keeps the acknowledged alerts and
 the events' cutoff itself, in memory, for the run: an acknowledgement is
 forgotten when its alert ends.
 
@@ -282,6 +285,24 @@ clock, 1 leading, 2 following, 3 alone.
 
 1 a receiver's link offset, 2 a sender's fixed input latency, both in
 microseconds.
+
+## Details of an alert (`detail_kind`)
+
+What a detail in GetAlertDetails is. A reader that meets another kind shows
+the whole alert in the engine's English.
+
+| Kind | Holds | In | Shown |
+|---|---|---|---|
+| 1 name | A name a person gave | Text | As it is, isolated from the text around it |
+| 2 literal | A clock identity, an address, an option | Text | As it is, always from left to right |
+| 3 count | A whole number | Number | The person's digits |
+| 4 duration | Nanoseconds, not rounded | Number | In the unit the sentence says, rounded there: to the nearest on the f64 value, an exact half to the even digit |
+| 5 decimal | A plain number, in thousandths | Number | With the person's decimal sign |
+
+The field not named is 0 or empty. Slot counts the places of the message
+from 0; the same slot several times is a list, in order. A text travels as
+it is: a screen cleans it, isolates it and never sets it as HTML (README,
+"An alert in another language").
 
 ## Namespaces
 

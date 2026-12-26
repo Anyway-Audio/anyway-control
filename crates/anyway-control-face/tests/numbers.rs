@@ -143,6 +143,7 @@ fn numbers_md_names_every_group_of_the_register() {
         "clock_known",
         "clock_role",
         "latency_kind",
+        "detail_kind",
     ] {
         assert!(md.contains(&format!("`{key}`")), "NUMBERS.md lacks `{key}`");
     }
