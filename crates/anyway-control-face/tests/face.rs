@@ -3322,6 +3322,30 @@ fn a_dante_line_is_added_routed_and_removed_and_each_change_is_told() {
     assert!(raised(&mut viewer, &mut r).lines.is_empty());
 }
 
+/// The seconds until a line can be added counted as a change of the lines, 35 times in 35 s and to
+/// every controller.
+#[test]
+fn the_seconds_left_are_no_change_of_the_dante_lines() {
+    use anyway_control_face::numbers::engine as g;
+    let mut r = dante_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let before = dante_lines(&mut viewer, &mut r).generation;
+    let mut raised = Vec::new();
+    for left in (0..=35u16).rev() {
+        let mut host = r.host.lock();
+        host.engine_mut().unwrap().dante.as_mut().unwrap().wait = left;
+        drop(host);
+        r.announce();
+        let told = notified(&mut viewer, &mut r);
+        raised.extend(value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_LINES));
+        assert_eq!(dante_lines(&mut viewer, &mut r).wait, left, "it is read");
+    }
+    // The first look at them may be one.
+    assert!(raised.len() <= 1, "{raised:?}");
+    assert!(dante_lines(&mut viewer, &mut r).generation <= before + 1);
+}
+
 #[test]
 fn what_a_dante_line_cannot_be_is_refused_by_its_status_and_changes_nothing() {
     use anyway_control_face::numbers::engine as g;

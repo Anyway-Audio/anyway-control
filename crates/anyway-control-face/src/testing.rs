@@ -1304,6 +1304,7 @@ impl VirtualHost {
             Notice::Event,
             Notice::ClockGuards,
             Notice::Ports,
+            Notice::DanteLines,
         ]);
         Some(e)
     }
