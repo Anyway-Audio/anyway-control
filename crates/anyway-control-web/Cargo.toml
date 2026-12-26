@@ -19,7 +19,7 @@ exclude = ["tests/versions.rs"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.12", features = ["json"] }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.13", features = ["json"] }
 # The JavaScript exports. A caret requirement, not an exact pin: a user
 # building their own module picks the wasm-bindgen of their own lock file
 # and CLI, and an exact pin here would force every such user onto
@@ -53,10 +53,10 @@ secure-wasm = ["secure", "dep:wasm-bindgen", "dep:rustls-pki-types", "ring/wasm3
 
 [dev-dependencies]
 # test-support: the sample values of every model type (tests/values.rs).
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.12", features = ["test-support"] }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.12" }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.13", features = ["test-support"] }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.13" }
 # The device's end, for tests/secure.rs.
-anyway-control-net = { path = "../anyway-control-net", version = "=0.1.0-beta.12", features = ["device", "secure", "web"] }
+anyway-control-net = { path = "../anyway-control-net", version = "=0.1.0-beta.13", features = ["device", "secure", "web"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "time"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }

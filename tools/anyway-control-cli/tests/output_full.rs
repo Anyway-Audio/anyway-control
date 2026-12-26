@@ -5,19 +5,20 @@
 //! on stderr, not with a panic; one whose reader has closed the pipe ends
 //! quietly (exit 141).
 
+#![cfg(unix)]
+
 use std::ffi::OsString;
 use std::process::Stdio;
 
-// The one way the tests run the program: multicast DNS stays off.
 #[path = "support/anyway_control.rs"]
-mod run;
+mod run_support;
 
 fn args() -> Vec<OsString> {
     vec!["--version".into()]
 }
 
 fn run(stdout: Stdio) -> (Option<i32>, String) {
-    let mut child = run::anyway_control_command()
+    let mut child = run_support::anyway_control_command()
         .args(args())
         .stdin(Stdio::piped())
         .stdout(stdout)
