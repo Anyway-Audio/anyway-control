@@ -182,6 +182,10 @@ pub async fn carry_out_until(
 /// `503` and not how long to wait.
 const BUSY_PAUSE: Duration = Duration::from_millis(250);
 
+/// The least time a read must have left, after the pause, to be asked once
+/// more.
+const LEAST_SECOND_TRY: Duration = Duration::from_secs(1);
+
 /// [`http`], and a read (`GET`) that a device refused with a bare `503` (no
 /// `Retry-After`) once more after [`BUSY_PAUSE`]: Anyway's own devices say
 /// that when the place of a connection that was closed a moment ago is not
@@ -196,9 +200,16 @@ async fn http_pausing(net: &dyn Transport, call: HttpCall, heard: Heard) -> Http
     if !bare {
         return end;
     }
+    // Less than this of the call's time left once the pause is over: the
+    // second try would only run into the end of it and say the device does
+    // not answer. The `503` is kept, and the Take waits and asks again.
+    let left = call.timeout.saturating_sub(from.elapsed() + BUSY_PAUSE);
+    if left < LEAST_SECOND_TRY {
+        return end;
+    }
     tokio::time::sleep(BUSY_PAUSE).await;
     let call = HttpCall {
-        timeout: call.timeout.saturating_sub(from.elapsed()),
+        timeout: left,
         ..call
     };
     http(net, call, heard).await
@@ -324,5 +335,45 @@ mod pause_tests {
         };
         assert_eq!(through(&net, "PATCH").await.0, 503);
         assert_eq!(net.calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A device that is busy only just before the call's time is up: the
+    /// Take is told it is busy (and waits), not that the device does not
+    /// answer, which a second try with no time left would end in.
+    #[tokio::test(start_paused = true)]
+    async fn busy_late_in_the_calls_time_is_still_busy() {
+        struct Late(AtomicUsize);
+        impl Transport for Late {
+            fn http(&self, c: HttpCall, _: Heard) -> Later<'static, HttpEnd> {
+                let n = self.0.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    let wait = Duration::from_millis(if n == 0 { 4_900 } else { 50 });
+                    let head = Head {
+                        status: 503,
+                        ..Head::default()
+                    };
+                    tokio::time::timeout(c.timeout, tokio::time::sleep(wait))
+                        .await
+                        .map_or(HttpEnd::Failed(Failure::Timeout), |()| {
+                            HttpEnd::Answer(head, Vec::new())
+                        })
+                })
+            }
+            fn open(
+                &self,
+                _: At,
+                _: String,
+                _: Duration,
+            ) -> Later<'static, Option<Box<dyn Socket>>> {
+                Box::pin(async { None })
+            }
+        }
+        let net = Late(AtomicUsize::new(0));
+        let end = http_pausing(&net, call("GET"), Arc::new(|| {})).await;
+        assert!(
+            matches!(reply(end, true), Reply::Failed(Failure::Busy(_))),
+            "said it does not answer"
+        );
+        assert_eq!(net.0.load(Ordering::SeqCst), 1, "asked again with no time");
     }
 }
