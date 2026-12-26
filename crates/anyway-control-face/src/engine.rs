@@ -761,8 +761,10 @@ impl AnywayEngine {
     }
 
     /// Raises the Dante lines' generation when they differ from what they
-    /// were when it was last raised.
+    /// were when it was last raised. The seconds left (`wait`) are no
+    /// difference: a controller counts them down itself.
     fn settle_dante(&mut self, cx: &mut Context<'_>, now: Option<DanteLinesEntry>) {
+        let now = now.map(|d| DanteLinesEntry { wait: 0, ..d });
         if let Some(d) = now.filter(|d| self.told_dante.as_ref() != Some(d)) {
             self.dante_generation = self.dante_generation.wrapping_add(1);
             cx.property_changed(g::PROP_DANTE_LINES, &self.dante_generation);
