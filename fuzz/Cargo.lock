@@ -131,9 +131,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.14"
+version = "0.1.0-beta.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "076658872c822636e4ef18ec6f640cf8b41d8fa73110b551bd0cf46918edb476"
+checksum = "84cc43c11ec3219bab64fddb880088de8e2d868b60eabeebb1ce0cddcbe59033"
 dependencies = [
  "httparse",
  "if-addrs",
