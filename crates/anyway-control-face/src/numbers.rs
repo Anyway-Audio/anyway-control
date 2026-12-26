@@ -519,6 +519,13 @@ pub mod dante_source {
     pub const OTHER_CLOCK: u8 = 4;
     /// Silence: the source is not timed by PTP.
     pub const NO_CLOCK: u8 = 5;
+    /// Silence: what sends in the source's place is another device than
+    /// the one chosen, as far as can be told. SetDanteRoute with the
+    /// source the channel has accepts it.
+    pub const ANOTHER: u8 = 6;
+    /// Sent on, and it may be another device than the one chosen (the
+    /// entry's Text says why). The same call accepts it.
+    pub const MAY_BE_ANOTHER: u8 = 7;
 }
 
 /// What is seen of a Dante line's receiver on the network.
@@ -816,6 +823,8 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("silent", b(dante_source::SILENT)),
                 ("other_clock", b(dante_source::OTHER_CLOCK)),
                 ("no_clock", b(dante_source::NO_CLOCK)),
+                ("another", b(dante_source::ANOTHER)),
+                ("may_be_another", b(dante_source::MAY_BE_ANOTHER)),
             ],
         ),
         (

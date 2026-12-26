@@ -127,9 +127,9 @@ authorize hook; a page greys it for an operator.
 | m 3.22 | SetDanteRoute(UID, channel, source) | Operate; class version 5. The channel of the line from 1; a source that is all empty is silence. The source it has, given again, accepts the device found for it now |
 | m 3.23 | AcceptDanteReceiver(UID, device ID) | Operate; class version 5. Only the device that answers to the receiver's name now, as Heard reads |
 | m 3.24 | SetDanteDelay(ms) | Operate; class version 5. 5 or 10 |
-| m 3.25 | SetDanteChain(device IDs) | Operate; class version 5. An engine that knows no spares refuses more than one |
+| m 3.25 | SetDanteChain(device IDs) | Operate; class version 5. An engine that knows no spares refuses more than one, an ID that is neither its own nor found by it, and its own while another computer sends the lines |
 | m 3.26 | GetDanteDocument | Class version 5. The lines as the engines keep them, an OcaLongBlob of at most 512 KiB; empty where there is none yet |
-| m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`) |
+| m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`). An engine that knows no spares may refuse every document |
 | m 3.40 | GetAlertDetails(start, count) | Class version 5. Paged, at most 16 and at most 15 KiB: total, generation (0, reserved), AnywayAlertDetails: Sequence, Text, Parts; a part is Message (a number of the engine's) and Details; a detail is Slot, Kind (`detail_kind`), Number, Text. Only the alerts whose sentence has a number. NotImplemented where the engine numbers nothing |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
@@ -307,7 +307,11 @@ version waits until a person routes the line again.
 A channel (`dante_source`): 0 unknown, 1 none chosen, 2 sent: its source
 arrives and is sent on, 3 silent: the source is missing, or not known to be
 the one chosen, 4 other clock: the source follows another PTP leader, 5 no
-clock: the source is not timed by PTP. In all but 2 the channel is silent.
+clock: the source is not timed by PTP, 6 another: what sends in the source's
+place is another device than the one chosen, 7 may be another: it is sent on,
+and may be another device than the one chosen. In all but 2 and 7 the channel
+is silent. At 6 and 7, SetDanteRoute with the source the channel has accepts
+the device.
 
 The receiver (`dante_receiver`): 0 unknown, 1 here, 2 renamed, 3 other unit:
 another device answers to its name (Heard), 4 by name only: no device ID is
