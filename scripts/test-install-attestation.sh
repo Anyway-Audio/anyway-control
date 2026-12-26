@@ -88,6 +88,11 @@ run() {
 # Before each run that sets a variable for itself: none of an earlier run's is left. A shell
 # may keep what is written before a function's name after the function returns, and hand it
 # to what runs next (macOS's /bin/sh does), so `X=1 run a` then `run b` would give b X too.
+# What gh 2.104.0 prints for an expired token (a made-up token against api.github.com):
+# `gh api` ends the JSON body with its line, with nothing between; `gh attestation verify`
+# says `Error: HTTP 401: ...`, and under a terminal also a line that says what failed.
+real_api_401=$(printf '{\r\n  "message": "Bad credentials",\r\n  "documentation_url": "https://docs.github.com/rest",\r\n  "status": "401"\r\n}gh: Bad credentials (HTTP 401)\n')
+real_verify_401=$(printf 'Loaded digest sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 for file:///tmp/f\n\033[0;31m\342\234\227 Loading attestations from GitHub API failed\033[0m\n\nError: HTTP 401: Bad credentials (https://api.github.com/repos/o/r/attestations/sha256:e3b0?per_page=30)')
 clean() { unset GH_FAKE_COMPARE_STATUS GH_FAKE_COMPARE_MSG GH_FAKE_VERIFY_MSG GH_FAKE_API_MSG GH_FAKE_STATUS GH_FAKE_API_STATUS GH_FAKE_OLD GH_FAKE_ON ANYWAY_CONTROL_ATTESTATION ref; }
 installed() { [ -x "$work/prefix-$1/bin/anyway-control" ] && [ -x "$work/prefix-$1/bin/anyway-nmos-registry" ]; }
 said() { grep -q -- "$2" "$work/out-$1" || { cat "$work/out-$1"; fail "$1: did not say '$2'"; }; }
@@ -131,11 +136,11 @@ said signedout-required "could not be checked"
 # 3b. gh holds an expired token (GH_TOKEN in the environment): GitHub answers 401 and gh ends
 #     with status 1, not 4. The same as not signed in: said, installed on the checksum;
 #     required: not.
-clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Bad credentials (HTTP 401)" run expired 9.9.9
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="$real_api_401" run expired 9.9.9
 [ "$status" = 0 ] || { cat "$work/out-expired"; fail "expired: install.sh failed"; }
 installed expired || fail "expired: not installed"
 said expired "NOT checked: gh is not signed in"
-clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="gh: Bad credentials (HTTP 401)" run expired-required 9.9.9 --require-attestation
+clean; GH_FAKE_API_STATUS=1 GH_FAKE_API_MSG="$real_api_401" run expired-required 9.9.9 --require-attestation
 [ "$status" != 0 ] || fail "expired-required: install.sh went on"
 installed expired-required && fail "expired-required: installed all the same"
 said expired-required "could not be checked"
@@ -149,18 +154,18 @@ said notfound "could not read"
 for _step in compare verify; do
   clean
   if [ "$_step" = compare ]; then
-    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 401)" run "late-$_step" 9.9.9
+    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="$real_api_401" run "late-$_step" 9.9.9
   else
-    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: failed to fetch attestations: HTTP 401: Bad credentials" run "late-$_step" 9.9.9
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="$real_verify_401" run "late-$_step" 9.9.9
   fi
   [ "$status" = 0 ] || { cat "$work/out-late-$_step"; fail "late-$_step: install.sh failed"; }
   installed "late-$_step" || fail "late-$_step: not installed"
   said "late-$_step" "NOT checked: gh is not signed in"
   clean
   if [ "$_step" = compare ]; then
-    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="gh: Bad credentials (HTTP 401)" run "late-$_step-req" 9.9.9 --require-attestation
+    GH_FAKE_COMPARE_STATUS=1 GH_FAKE_COMPARE_MSG="$real_api_401" run "late-$_step-req" 9.9.9 --require-attestation
   else
-    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: failed to fetch attestations: HTTP 401: Bad credentials" run "late-$_step-req" 9.9.9 --require-attestation
+    GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="$real_verify_401" run "late-$_step-req" 9.9.9 --require-attestation
   fi
   [ "$status" != 0 ] || fail "late-$_step-req: install.sh went on"
   installed "late-$_step-req" && fail "late-$_step-req: installed all the same"
@@ -182,7 +187,7 @@ Error: expected SourceRepositoryRef to be refs/tags/v9.9.9, got refs/heads/x" ru
 [ "$status" != 0 ] || fail "late-both: install.sh went on"
 installed late-both && fail "late-both: installed all the same"
 said late-both "has no build attestation that passes"
-clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="Error: failed to fetch attestations: HTTP 401: Bad credentials
+clean; GH_FAKE_STATUS=1 GH_FAKE_VERIFY_MSG="$real_verify_401
 Error: expected SourceRepositoryRef to be refs/tags/v9.9.9, got refs/heads/x" run late-401-and-error 9.9.9
 [ "$status" != 0 ] || fail "late-401-and-error: install.sh went on"
 installed late-401-and-error && fail "late-401-and-error: installed all the same"

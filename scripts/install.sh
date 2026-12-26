@@ -117,11 +117,13 @@ valid_version() {
 shell_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # Status 0 when gh's output says GitHub answered 401 (an expired or revoked token), and
-# only that: it holds one of gh's own lines for it ("gh: ... (HTTP 401)" of `gh api`, or
-# "Error: ...: HTTP 401: ..." of `gh attestation verify`, the status at the end of the
-# line or followed by ": "), and no other line that says an error (a verification that
-# failed is refused, whatever else was said). A number that begins with 401 is not one.
-is_http_401() { _own='^ *(gh: .*\(HTTP 401\)|Error: .*: HTTP 401(: .*)?)$'; printf '%s\n' "$1" | grep -Eq "$_own" && ! { printf '%s\n' "$1" | grep -E '^ *(gh:|Error:|X |✗)' | grep -Evq "$_own"; }; }
+# only that: it holds one of gh's own lines for it (gh 2.104: `gh api` ends the JSON body
+# with `}gh: Bad credentials (HTTP 401)`, `gh attestation verify` says
+# `Error: HTTP 401: Bad credentials (https://...)`; the status at the end of the line or
+# followed by ": "), and no other line that says an error (`gh:` or `Error:`; a verification
+# that failed is refused, whatever else was said). A number that begins with 401 is not
+# one. Colours and carriage returns are not part of the text.
+is_http_401() { _t=$(printf '%s\n' "$1" | tr -d '\r' | sed "s/$(printf '\033')\[[0-9;]*[A-Za-z]//g"); _own='(^|[]}]) *(gh: .*\(HTTP 401\)|Error: (.*: )?HTTP 401(: .*)?)$'; printf '%s\n' "$_t" | grep -Eq "$_own" && ! { printf '%s\n' "$_t" | grep -E '(^|[]}]) *(gh:|Error:)' | grep -Evq "$_own"; }; }
 
 # The build attestation of a downloaded file (see "What is checked" at the
 # top): that this repository's release workflow built it, from this version's
