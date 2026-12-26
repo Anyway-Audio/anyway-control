@@ -1549,6 +1549,8 @@ impl Sources {
 
     /// A WebSocket ended.
     pub fn closed(&mut self, now: Duration, socket: SocketId, why: Closed) {
+        // Of a source let go a moment ago: there is nothing to close now.
+        self.closing.retain(|s| *s != socket);
         if let Some((key, s)) = self.sockets.remove(&socket) {
             if let Some(r) = self.readers.get_mut(&key) {
                 r.mirror.closed(now, s, why);

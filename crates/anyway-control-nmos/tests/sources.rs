@@ -774,6 +774,59 @@ fn nodes_are_read_at_once_when_the_registry_is_found_no_more() {
 }
 
 #[test]
+fn nodes_are_read_at_once_when_the_registry_may_be_used_no_more() {
+    // It is still announced and still answers, and asks for a sign-in now.
+    let mut n = Net::new(Config::default());
+    n.nodes = true;
+    n.put(reg(1), 60, Some(1));
+    n.put(reg(50), 5, Some(1));
+    n.s.set_registries(n.now, &[found(1, 10)]);
+    n.s.set_nodes(n.now, &[reg(50)]);
+    n.pass(20);
+    assert_eq!(n.s.reading(), Some(found(1, 10)));
+    assert!(!n.s.wants_nodes(n.now));
+    let sign_in = Found {
+        not_used: Some(NotUsed::SignIn),
+        ..found(1, 10)
+    };
+    n.s.set_registries(n.now, &[sign_in]);
+    n.settle();
+    assert!(n.s.is_live(reg(50).addr), "the Node is read");
+    assert_eq!(n.labels(), ["node 5 at 1"]);
+}
+
+#[test]
+fn more_changes_than_are_kept_are_said_to_be_too_many() {
+    // (`Net::check` holds what was told against what is listed.)
+    let few = || {
+        let mut config = Config::default();
+        config.max_events = 16;
+        let mut n = Net::new(config);
+        n.named = true;
+        n.s.set_registries(n.now, &[named(1)]);
+        n.pass(2);
+        assert_eq!(n.standings(), [LIVE]);
+        n
+    };
+    // From a registry that is read.
+    let mut n = few();
+    (0..40).for_each(|k| n.put(reg(1), k, Some(1)));
+    assert!(n.s.take_events().overflowed);
+    // From one that is let go before anybody asked: it holds none of
+    // them any more, and they are all still on the screen.
+    let mut n = few();
+    for k in 0..40 {
+        n.put(reg(1), k, Some(1));
+        n.settle();
+    }
+    assert_eq!(n.told.len(), 40);
+    (0..40).for_each(|k| n.put(reg(1), k, None));
+    n.s.set_registries(n.now, &[]);
+    n.settle();
+    assert!(n.told.is_empty());
+}
+
+#[test]
 fn dead_registries_do_not_keep_the_right_one_out() {
     // The review of db52fc4: sixteen of a better or the same priority, there
     // first. And more than are listed.
@@ -941,6 +994,14 @@ fn two_named_registries_that_differ_are_in_conflict_until_they_agree() {
         n.put_more(reg(2), Kind::Device, id(10), Some(device));
         n.pass(1);
         assert_eq!(taken(&n, 10), conflict(1, 2), "{node} {host} {label}");
+        // And it is said of the Device itself, where that is shown.
+        let of_it = n.s.get(Kind::Device, id(10)).unwrap().conflict;
+        let (shown, other) = (reg(1).addr, reg(2).addr);
+        assert_eq!(
+            of_it,
+            Some(Conflict { shown, other }),
+            "{node} {host} {label}"
+        );
         // The person removes one: the other's word.
         n.s.set_registries(n.now, &[named(1)]);
         n.pass(1);
@@ -1397,12 +1458,35 @@ fn a_device_of_five_thousand_senders_is_read_once_for_all() {
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
+#[test]
+fn a_socket_that_ended_by_itself_is_not_asked_to_be_closed() {
+    // The night of 12-25, seed 359000000 on. A registry that never stays
+    // is left for the next at the moment it drops: the first of its sockets
+    // to end lets go of the others, which end by themselves just after.
+    let mut n = Net::new(Config::default());
+    n.s.set_registries(n.now, &[found(1, 10), found(2, 20)]);
+    for _ in 0..40 {
+        // Never up for ten seconds, and up when it has been so for thirty.
+        let drops = n.now < secs(22) || n.now >= secs(31);
+        if drops && n.standings()[0] == LIVE {
+            n.down(reg(1), true);
+            n.down(reg(1), false);
+        }
+        n.pass(1);
+    }
+    // (`Net::act` takes no `Close` for a socket that is not open.)
+    assert_eq!(n.s.reading(), Some(found(2, 20)), "the next is read");
+    assert_eq!(n.sockets.len(), Kind::ALL.len(), "and only its sockets are");
+}
+
 /// Registries and Nodes that come, go and hold what they like, at
 /// random. `check` and `settle` hold it to its rules at every step; and
 /// when the world is quiet again, what is listed is what there is.
 #[test]
 fn whatever_happens_the_list_is_what_the_sources_hold() {
     for seed in seeds(1, 200) {
+        // (Shown when it fails, wherever that is.)
+        println!("seed {seed}");
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut below = |n: u64| {
             x ^= x << 13;
