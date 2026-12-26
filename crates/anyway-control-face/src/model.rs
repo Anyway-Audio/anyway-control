@@ -537,6 +537,11 @@ pub enum Refused {
     NotImplemented,
     /// The host failed.
     Failed,
+    /// What is there stands against it (a Dante line this receiver has
+    /// already, say): the same again is refused again.
+    InTheWay,
+    /// Not yet: the same will do in a moment.
+    NotYet,
 }
 
 impl Refused {
@@ -552,6 +557,8 @@ impl Refused {
             }
             Refused::Locked => OcaStatus::Locked,
             Refused::NotImplemented => OcaStatus::NotImplemented,
+            Refused::InTheWay => OcaStatus::InvalidRequest,
+            Refused::NotYet => OcaStatus::ProcessingFailed,
         }
     }
 }
@@ -568,6 +575,8 @@ impl core::fmt::Display for Refused {
             Refused::Locked => "the device is locked",
             Refused::NotImplemented => "not done by this device",
             Refused::Failed => "the device failed",
+            Refused::InTheWay => "what is there stands against it",
+            Refused::NotYet => "not yet",
         })
     }
 }

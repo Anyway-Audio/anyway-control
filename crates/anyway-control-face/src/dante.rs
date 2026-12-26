@@ -16,19 +16,21 @@ use anyway_control_device::model::OcaStatus;
 use anyway_control_device::MAX_TEXT_LEN;
 
 use crate::control_network::cut;
-use crate::engine::EngineFacts;
 use crate::numbers::dante_receiver;
 use crate::transport::check_text;
 use crate::wire::{DanteLineEntry, DanteLinesEntry, DanteReceiverEntry, DanteSourceEntry};
 
-/// The most lines GetDanteLines answers.
-pub const LINES_MAX: usize = 64;
+/// The most lines one answer of GetDanteLines carries: with the longest
+/// names they take half of what the smallest device queues for a session.
+pub const PAGE_MAX: u16 = 16;
 /// The most channels of a line.
 pub const CHANNELS_MAX: u16 = 8;
 /// The most computers in the chain.
 pub const CHAIN_MAX: usize = 16;
 /// The most bytes of a document: half of what a session of an engine
-/// queues (`Limits::max_queued_bytes`, 1 MiB by default).
+/// queues by default (`Limits::max_queued_bytes`, 1 MiB). A host whose
+/// sessions queue less keeps its document below half of that itself, and
+/// refuses a longer one: an answer that does not fit ends the session.
 pub const DOCUMENT_MAX: usize = 512 * 1024;
 /// The delays a line can have, in milliseconds.
 pub const DELAYS_MS: [u16; 2] = [5, 10];
@@ -40,10 +42,13 @@ fn within(text: &mut alloc::string::String) {
     text.truncate(end);
 }
 
-/// The lines the engine tells of, within what an answer can hold.
-pub(crate) fn lines_of(e: &dyn EngineFacts) -> Option<DanteLinesEntry> {
-    let mut d = e.dante_lines()?;
-    d.lines.truncate(LINES_MAX);
+/// One page of the lines as the engine tells of them, within what an answer
+/// can hold; `total` counts them all.
+pub(crate) fn page_of(mut d: DanteLinesEntry, start: u32, count: u16) -> DanteLinesEntry {
+    d.total = u32::try_from(d.lines.len()).unwrap_or(u32::MAX);
+    let start = usize::try_from(start).unwrap_or(usize::MAX);
+    d.lines.drain(..start.min(d.lines.len()));
+    d.lines.truncate(usize::from(count.min(PAGE_MAX)));
     d.chain.truncate(CHAIN_MAX);
     within(&mut d.text);
     d.chain.iter_mut().for_each(|c| within(&mut c.name));
@@ -68,7 +73,7 @@ pub(crate) fn lines_of(e: &dyn EngineFacts) -> Option<DanteLinesEntry> {
             l.heard = NONE;
         }
     }
-    Some(d)
+    d
 }
 
 pub(crate) fn line<'a>(

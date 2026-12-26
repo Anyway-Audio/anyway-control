@@ -483,8 +483,10 @@ pub mod dante_line {
     /// Another device sent to the line's address first: it waits.
     pub const TAKEN: u8 = 3;
     pub const FAILED: u8 = 4;
-    /// The computers ahead in the chain carry it.
+    /// Another computer of the chain sends it, and this one stands by.
     pub const NOT_OUR_TURN: u8 = 5;
+    /// It is not sent for another reason, which the entry's Text says.
+    pub const NOT_SENT: u8 = 6;
 }
 
 /// A Dante line's flags in GetDanteLines.
@@ -493,6 +495,9 @@ pub mod dante_line_flags {
     pub const INTRUDER: u16 = 1;
     /// Another system announces a line of this name.
     pub const NAME_TAKEN: u16 = 2;
+    /// It was changed on two computers that were apart: one version holds,
+    /// and the other waits until a person routes the line again.
+    pub const TWO_VERSIONS: u16 = 4;
 }
 
 /// The state of a Dante line's channel in GetDanteLines.
@@ -770,6 +775,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("taken", b(dante_line::TAKEN)),
                 ("failed", b(dante_line::FAILED)),
                 ("not_our_turn", b(dante_line::NOT_OUR_TURN)),
+                ("not_sent", b(dante_line::NOT_SENT)),
             ],
         ),
         (
@@ -777,6 +783,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
             alloc::vec![
                 ("intruder", s(dante_line_flags::INTRUDER)),
                 ("name_taken", s(dante_line_flags::NAME_TAKEN)),
+                ("two_versions", s(dante_line_flags::TWO_VERSIONS)),
             ],
         ),
         (

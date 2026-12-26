@@ -121,7 +121,8 @@ pub trait EngineFacts {
     fn output_groups(&self, out: &mut Vec<OutputGroupEntry>) {
         let _ = out;
     }
-    /// The Dante lines as this engine has them, with their states; `None`
+    /// All the Dante lines as this engine has them, with their states (the
+    /// face makes the pages, and sets `total` and `generation`); `None`
     /// (the default) for an engine that does not do them, whose methods
     /// for them answer NotImplemented. A host pushes
     /// [`Notice::DanteLines`](crate::model::Notice::DanteLines) when
@@ -361,8 +362,8 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
         property(
             "DanteLines",
             g::PROP_DANTE_LINES,
-            "AnywayDanteLines",
-            TypeDesc::Struct(&DANTE_LINES),
+            "OcaUint32",
+            TypeDesc::U32,
             g::GET_DANTE_LINES,
         ),
     ],
@@ -535,7 +536,7 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
         method(
             "GetDanteLines",
             g::GET_DANTE_LINES,
-            &[],
+            &PAGE_IN,
             &[param(
                 "Lines",
                 "AnywayDanteLines",
@@ -624,9 +625,10 @@ fn facts<R>(h: &dyn Host, f: impl FnOnce(&dyn EngineFacts) -> R) -> Result<R, Oc
     h.engine().map(f).ok_or(OcaStatus::NotImplemented)
 }
 
-/// The engine's Dante lines; NotImplemented for one that does not do them.
+/// All the engine's Dante lines; NotImplemented for one that does not do
+/// them.
 fn lines(h: &dyn Host) -> Result<DanteLinesEntry, OcaStatus> {
-    facts(h, dante::lines_of)?.ok_or(OcaStatus::NotImplemented)
+    facts(h, |e| e.dante_lines())?.ok_or(OcaStatus::NotImplemented)
 }
 
 pub(crate) fn alerts(e: &dyn EngineFacts) -> Vec<AlertEntry> {
@@ -680,6 +682,7 @@ pub struct AnywayEngine {
     told_held: HeldStepEntry,
     told_groups: Vec<OutputGroupEntry>,
     told_dante: Option<DanteLinesEntry>,
+    dante_generation: u32,
 }
 
 impl AnywayEngine {
@@ -688,7 +691,7 @@ impl AnywayEngine {
         // on, or a step held, at start is raised when it changes.
         let (told_trusted, told_held, told_groups, told_dante) = with(&*cell, |h| {
             h.engine()
-                .map(|e| (trusted_of(e), held_of(e), groups_of(e), dante::lines_of(e)))
+                .map(|e| (trusted_of(e), held_of(e), groups_of(e), e.dante_lines()))
                 .unwrap_or_default()
         });
         AnywayEngine {
@@ -703,6 +706,7 @@ impl AnywayEngine {
             told_held,
             told_groups,
             told_dante,
+            dante_generation: 1,
         }
     }
 
@@ -756,10 +760,12 @@ impl AnywayEngine {
         })
     }
 
-    /// Raises the Dante lines when they differ from what was last raised.
+    /// Raises the Dante lines' generation when they differ from what they
+    /// were when it was last raised.
     fn settle_dante(&mut self, cx: &mut Context<'_>, now: Option<DanteLinesEntry>) {
         if let Some(d) = now.filter(|d| self.told_dante.as_ref() != Some(d)) {
-            cx.property_changed(g::PROP_DANTE_LINES, &d);
+            self.dante_generation = self.dante_generation.wrapping_add(1);
+            cx.property_changed(g::PROP_DANTE_LINES, &self.dante_generation);
             self.told_dante = Some(d);
         }
     }
@@ -1043,8 +1049,11 @@ impl Object for AnywayEngine {
                 Ok(0)
             }
             g::GET_DANTE_LINES => {
-                inputs::<()>(param_count, params)?;
-                output(out, &with(&*self.cell, |h| lines(&*h))?)
+                let (start, count) = inputs::<(u32, u16)>(param_count, params)?;
+                let all = with(&*self.cell, |h| lines(&*h))?;
+                let mut page = dante::page_of(all, start, count);
+                page.generation = self.dante_generation;
+                output(out, &page)
             }
             g::ADD_DANTE_LINE => {
                 let (receiver, channels) =
@@ -1053,11 +1062,13 @@ impl Object for AnywayEngine {
                 dante::check_channels(channels)?;
                 let change = Change::AddDanteLine { receiver, channels };
                 let (applied, after) = self.edit_dante(cx, change, |_| Ok(()))?;
-                let line = match applied {
-                    Applied::DanteLine(uid) => after.lines.into_iter().find(|l| l.uid == uid),
-                    _ => None,
+                let Applied::DanteLine(uid) = applied else {
+                    return Err(OcaStatus::DeviceError);
                 };
-                output(out, &line.ok_or(OcaStatus::DeviceError)?)
+                let mut after = after;
+                after.lines.retain(|l| l.uid == uid);
+                let made = dante::page_of(after, 0, 1).lines.pop();
+                output(out, &made.ok_or(OcaStatus::DeviceError)?)
             }
             g::REMOVE_DANTE_LINE => {
                 let (uid,) = inputs::<([u8; 16],)>(param_count, params)?;

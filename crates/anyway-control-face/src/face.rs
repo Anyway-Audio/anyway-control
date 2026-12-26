@@ -316,7 +316,7 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
                 s.groups = Some(crate::engine::groups_of(e));
             }
             if any(&[Notice::DanteLines]) {
-                s.dante = crate::dante::lines_of(e);
+                s.dante = e.dante_lines();
             }
             s
         });

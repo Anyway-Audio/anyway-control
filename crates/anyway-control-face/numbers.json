@@ -265,11 +265,13 @@
     "no_clock": 2,
     "taken": 3,
     "failed": 4,
-    "not_our_turn": 5
+    "not_our_turn": 5,
+    "not_sent": 6
   },
   "dante_line_flags": {
     "intruder": 1,
-    "name_taken": 2
+    "name_taken": 2,
+    "two_versions": 4
   },
   "dante_source": {
     "unknown": 0,

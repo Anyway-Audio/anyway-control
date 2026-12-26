@@ -3221,9 +3221,41 @@ fn dante_rig() -> Rig {
 }
 
 fn dante_lines(p: &mut Peer, r: &mut Rig) -> DanteLinesEntry {
+    dante_page(p, r, 0, u16::MAX)
+}
+
+fn dante_page(p: &mut Peer, r: &mut Rig, start: u32, count: u16) -> DanteLinesEntry {
     let method = numbers::engine::GET_DANTE_LINES;
-    let (lines,) = p.call(&mut r.dev, objects::ENGINE, method, &()).unwrap();
+    let page = (start, count);
+    let (lines,) = p.call(&mut r.dev, objects::ENGINE, method, &page).unwrap();
     lines
+}
+
+fn named_dante_line(n: u16, name: &str) -> DanteLineEntry {
+    let channel = DanteChannelEntry {
+        source: DanteSourceEntry {
+            stream: name.into(),
+            origin: "192.0.2.20".into(),
+            session: 77,
+            channel: 1,
+        },
+        state: 3,
+        text: name.into(),
+    };
+    let mut uid = [1; 16];
+    uid[14..].copy_from_slice(&n.to_be_bytes());
+    DanteLineEntry {
+        uid,
+        name: format!("Anyway Out {n}"),
+        channels: vec![channel; 8],
+        receiver: DanteReceiverEntry {
+            device_id: AMP,
+            name: name.into(),
+            model: name.into(),
+        },
+        text: name.into(),
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -3235,8 +3267,9 @@ fn a_dante_line_is_added_routed_and_removed_and_each_change_is_told() {
     let raised = |p: &mut Peer, r: &mut Rig| {
         r.announce();
         let told = notified(p, r);
-        value::<DanteLinesEntry>(&told, objects::ENGINE, g::PROP_DANTE_LINES)
+        value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_LINES)
     };
+    let before = dante_lines(&mut viewer, &mut r).generation;
     let mut op = r.peer(Role::Operator);
     let (line,): (DanteLineEntry,) = op
         .call(
@@ -3252,8 +3285,16 @@ fn a_dante_line_is_added_routed_and_removed_and_each_change_is_told() {
     assert_eq!(line.state, dante_line::SENDING, "silence is sent too");
     let all = dante_lines(&mut viewer, &mut r);
     assert_eq!(all.lines, std::slice::from_ref(&line));
-    assert_eq!(raised(&mut viewer, &mut r), Some(all), "whole, once");
+    assert_eq!((all.total, all.generation), (1, before + 1));
+    assert_eq!(raised(&mut viewer, &mut r), Some(before + 1), "once");
     assert_eq!(raised(&mut viewer, &mut r), None);
+    // Read again as raised.
+    let raised = |p: &mut Peer, r: &mut Rig| {
+        let generation = raised(p, r).expect("raised");
+        let now = dante_lines(p, r);
+        assert_eq!(now.generation, generation);
+        now
+    };
 
     let source = DanteSourceEntry {
         stream: "Stage box : 1".into(),
@@ -3266,19 +3307,19 @@ fn a_dante_line_is_added_routed_and_removed_and_each_change_is_told() {
         p.call::<_, ()>(&mut r.dev, objects::ENGINE, g::SET_DANTE_ROUTE, &given)
     };
     route(&mut op, &mut r, 2, &source).unwrap();
-    let now = raised(&mut viewer, &mut r).unwrap();
+    let now = raised(&mut viewer, &mut r);
     assert_eq!(now.lines[0].channels[0].state, dante_source::NONE);
     assert_eq!(now.lines[0].channels[1].source, source);
     assert_eq!(now.lines[0].channels[1].state, dante_source::SENT);
     // Nothing but zeros is silence.
     route(&mut op, &mut r, 2, &DanteSourceEntry::default()).unwrap();
-    let now = raised(&mut viewer, &mut r).unwrap();
+    let now = raised(&mut viewer, &mut r);
     assert_eq!(now.lines[0].channels[1].state, dante_source::NONE);
 
     let one = (line.uid,);
     op.call::<_, ()>(&mut r.dev, objects::ENGINE, g::REMOVE_DANTE_LINE, &one)
         .unwrap();
-    assert!(raised(&mut viewer, &mut r).unwrap().lines.is_empty());
+    assert!(raised(&mut viewer, &mut r).lines.is_empty());
 }
 
 #[test]
@@ -3460,7 +3501,7 @@ fn the_dante_document_is_carried_as_it_is_and_the_answer_says_whose_holds() {
 }
 
 #[test]
-fn sixteen_dante_lines_with_the_longest_names_fit_one_answer() {
+fn a_page_of_dante_lines_with_the_longest_names_fits_one_answer() {
     let mut r = dante_rig();
     let long = "é".repeat(30_000);
     let channel = DanteChannelEntry {
@@ -3497,10 +3538,70 @@ fn sixteen_dante_lines_with_the_longest_names_fit_one_answer() {
     });
     let mut viewer = r.peer(Role::Viewer);
     let shown = dante_lines(&mut viewer, &mut r);
-    assert_eq!((shown.lines.len(), shown.chain.len()), (64, 16));
-    let l = &shown.lines[63];
+    assert_eq!((shown.lines.len(), shown.chain.len()), (16, 16));
+    assert_eq!(shown.total, 70);
+    let l = &shown.lines[15];
     assert_eq!((l.channels.len(), l.name.len()), (8, 254));
     assert_eq!(l.channels[7].source.stream.len(), 254);
+}
+
+/// On the smallest device, with as many lines as a document may hold and
+/// the longest names: no reading and no change ends a session, and the
+/// last line can be removed.
+#[test]
+fn many_dante_lines_end_nobodys_session_and_can_all_be_removed() {
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = 256 << 10;
+    let mut r = rig_within(engine_rig().host, limits);
+    let long = "n".repeat(255);
+    let all: Vec<DanteLineEntry> = (0..256).map(|n| named_dante_line(n, &long)).collect();
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry {
+        lines: all.clone(),
+        ..Default::default()
+    });
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let mut read = Vec::new();
+    for start in (0..256).step_by(16) {
+        let page = dante_page(&mut viewer, &mut r, start, 64);
+        assert_eq!((page.total, page.lines.len()), (256, 16));
+        read.extend(page.lines.into_iter().map(|l| l.uid));
+    }
+    let uids: Vec<[u8; 16]> = all.iter().map(|l| l.uid).collect();
+    assert_eq!(read, uids);
+    assert!(dante_page(&mut viewer, &mut r, 256, 1).lines.is_empty());
+    assert!(dante_page(&mut viewer, &mut r, u32::MAX, 1)
+        .lines
+        .is_empty());
+    // A hundred changes that nobody reads.
+    let mut op = r.peer(Role::Operator);
+    for k in 0..100u16 {
+        let ms = 5 + 5 * (k % 2);
+        let method = numbers::engine::SET_DANTE_DELAY;
+        op.call::<_, ()>(&mut r.dev, objects::ENGINE, method, &(ms,))
+            .unwrap();
+    }
+    assert!(r.dev.is_open(viewer.session()));
+    let method = numbers::engine::REMOVE_DANTE_LINE;
+    op.call::<_, ()>(&mut r.dev, objects::ENGINE, method, &(uids[255],))
+        .unwrap();
+    assert_eq!(dante_lines(&mut op, &mut r).total, 255);
+}
+
+/// What is there stands against a change, or it is only too early: neither
+/// reads as a broken device.
+#[test]
+fn the_refusals_of_a_host_are_told_apart() {
+    use anyway_control_face::Refused;
+    let of = [
+        (Refused::Failed, OcaStatus::DeviceError),
+        (Refused::InTheWay, OcaStatus::InvalidRequest),
+        (Refused::NotYet, OcaStatus::ProcessingFailed),
+        (Refused::BadText, OcaStatus::ParameterError),
+    ];
+    for (refused, status) in of {
+        assert_eq!(refused.status(), status);
+    }
 }
 
 #[test]
@@ -3566,10 +3667,12 @@ fn the_dante_lines_need_an_operator_and_an_engine_that_does_them() {
     for answer in calls(&mut admin, &mut r) {
         assert_eq!(answer, Err(OcaStatus::NotImplemented));
     }
-    for method in [g::GET_DANTE_LINES, g::GET_DANTE_DOCUMENT] {
-        let answer: Result<(), _> = admin.call(&mut r.dev, objects::ENGINE, method, &());
-        assert_eq!(answer, Err(OcaStatus::NotImplemented));
-    }
+    let o = objects::ENGINE;
+    let page = (0u32, 1u16);
+    let answer: Result<(), _> = admin.call(&mut r.dev, o, g::GET_DANTE_LINES, &page);
+    assert_eq!(answer, Err(OcaStatus::NotImplemented));
+    let answer: Result<(), _> = admin.call(&mut r.dev, o, g::GET_DANTE_DOCUMENT, &());
+    assert_eq!(answer, Err(OcaStatus::NotImplemented));
 }
 
 #[test]
