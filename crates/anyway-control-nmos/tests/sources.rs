@@ -23,6 +23,10 @@ use anyway_control_nmos::controller::Kind;
 use anyway_control_nmos::Uuid;
 use serde_json::{json, Value};
 
+#[path = "support/seeds.rs"]
+mod random;
+use random::seeds;
+
 fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
 }
@@ -1398,7 +1402,7 @@ fn a_device_of_five_thousand_senders_is_read_once_for_all() {
 /// when the world is quiet again, what is listed is what there is.
 #[test]
 fn whatever_happens_the_list_is_what_the_sources_hold() {
-    for seed in 1..=200u64 {
+    for seed in seeds(1, 200) {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut below = |n: u64| {
             x ^= x << 13;

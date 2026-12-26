@@ -967,6 +967,15 @@ mod tests {
         }
     }
 
+    /// The seeds of a random test: `runs` from `first` on; or those given,
+    /// `ANYWAY_TEST_RUNS` from `ANYWAY_TEST_SEED` on (each night's are new ones; a
+    /// failure names its seed).
+    fn seeds(first: u64, runs: u64) -> std::ops::Range<u64> {
+        let given = |name| Some(std::env::var(name).ok()?.parse::<u64>().expect("a number"));
+        let first = given("ANYWAY_TEST_SEED").unwrap_or(first);
+        first..first + given("ANYWAY_TEST_RUNS").unwrap_or(runs)
+    }
+
     /// Damaged, cut, doubled and reordered bytes from the device's side: no
     /// panic, nothing of the page's to a device not settled, never Known
     /// without its key. `RUNS=60000` for more.
@@ -982,7 +991,7 @@ mod tests {
         let good = answer(HANDLE, 0, &[Rotation::sign(&known, &other)]);
         let foreign = answer(HANDLE, 0, &[Rotation::sign(&third, &other)]);
         let mut ends = std::collections::BTreeMap::new();
-        for seed in 1..=runs {
+        for seed in seeds(1, runs) {
             let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             let right = r.n(2) == 0;
             let moved = !right && r.n(2) == 0;

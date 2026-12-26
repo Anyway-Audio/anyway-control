@@ -892,3 +892,62 @@ fn a_controller_that_kept_its_time_is_not_closed_after_a_very_slow_command() {
         "G, which kept its time, was closed in {lost} of 60 runs ({turns} turns)"
     );
 }
+
+/// A review's: beside one that floods the server with keep-alives, one that
+/// promised as much and says nothing, and one that sent half a PDU, are
+/// closed for their silence in time; the flood itself is not, and goes when
+/// it stops.
+#[test]
+fn a_flood_hides_no_silence_and_half_a_pdu_is_no_sign_of_life() {
+    use std::io::{Read, Write};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (mute, half, stopped, flood) = rt.block_on(async {
+        let (addr, _handle) = start(Limits::default()).await;
+        tokio::task::spawn_blocking(move || {
+            let begun = std::time::Instant::now();
+            let connect = || {
+                let mut s = std::net::TcpStream::connect(addr).unwrap();
+                s.write_all(&keep_alive(KeepAlive::Seconds(1))).unwrap();
+                s
+            };
+            let end_of = |mut s: std::net::TcpStream| {
+                std::thread::spawn(move || {
+                    let mut b = [0; 65_536];
+                    while let Ok(1..) = s.read(&mut b) {}
+                    begun.elapsed()
+                })
+            };
+            let mut flood = connect();
+            let flood_ends = end_of(flood.try_clone().unwrap());
+            let mute_ends = end_of(connect());
+            let mut half = connect();
+            half.write_all(&keep_alive(KeepAlive::Seconds(1))[..3])
+                .unwrap();
+            let half_ends = end_of(half);
+            let burst = keep_alive(KeepAlive::Seconds(1)).repeat(2_000);
+            while begun.elapsed() < Duration::from_secs(8) {
+                flood.write_all(&burst).expect("the flood was cut off");
+            }
+            let stopped = begun.elapsed();
+            assert!(!flood_ends.is_finished());
+            std::thread::sleep(Duration::from_secs(6));
+            let at =
+                |t: std::thread::JoinHandle<Duration>| t.is_finished().then(|| t.join().unwrap());
+            (at(mute_ends), at(half_ends), stopped, at(flood_ends))
+        })
+        .await
+        .unwrap()
+    });
+    rt.shutdown_timeout(Duration::from_millis(100));
+    // Due 3 s after their last word.
+    let in_time = Duration::from_millis(2_900)..Duration::from_secs(7);
+    for (who, went) in [("the mute one", mute), ("half a PDU", half)] {
+        let went = went.unwrap_or_else(|| panic!("{who} was not closed"));
+        assert!(in_time.contains(&went), "{who} went after {went:?}");
+    }
+    let went = flood.expect("the flood that stopped was not closed");
+    assert!(went > stopped, "{went:?}, stopped {stopped:?}");
+}
