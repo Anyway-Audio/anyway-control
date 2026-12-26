@@ -1340,6 +1340,9 @@ pub struct VirtualEngine {
     /// Its Dante document. [`Change::PutDanteDocument`] keeps the longer of
     /// two: the real rule is a host's own.
     pub dante_document: Option<Vec<u8>>,
+    /// What its alerts say as numbers and details; `None`, it numbers
+    /// nothing.
+    pub alert_details: Option<Vec<crate::wire::AlertDetailsEntry>>,
 }
 
 #[cfg(feature = "engine")]
@@ -1551,6 +1554,10 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn dante_document(&self) -> Option<Vec<u8>> {
         self.dante_document.clone()
+    }
+
+    fn alert_details(&self) -> Option<Vec<crate::wire::AlertDetailsEntry>> {
+        self.alert_details.clone()
     }
 }
 

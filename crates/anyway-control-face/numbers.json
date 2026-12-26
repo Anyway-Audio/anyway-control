@@ -75,7 +75,8 @@
         "SetDanteDelay": "3.24",
         "SetDanteChain": "3.25",
         "GetDanteDocument": "3.26",
-        "PutDanteDocument": "3.27"
+        "PutDanteDocument": "3.27",
+        "GetAlertDetails": "3.40"
       },
       "properties": {
         "StreamsSeen": "3.1",
@@ -299,5 +300,12 @@
     "given": 1,
     "kept": 2,
     "joined": 3
+  },
+  "detail_kind": {
+    "name": 1,
+    "literal": 2,
+    "count": 3,
+    "duration": 4,
+    "decimal": 5
   }
 }

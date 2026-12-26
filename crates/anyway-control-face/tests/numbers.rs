@@ -149,6 +149,7 @@ fn numbers_md_names_every_group_of_the_register() {
         "dante_receiver",
         "dante_carrier",
         "dante_document",
+        "detail_kind",
     ] {
         assert!(md.contains(&format!("`{key}`")), "NUMBERS.md lacks `{key}`");
     }

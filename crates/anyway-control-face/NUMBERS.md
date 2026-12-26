@@ -130,6 +130,7 @@ authorize hook; a page greys it for an operator.
 | m 3.25 | SetDanteChain(device IDs) | Operate; class version 5. An engine that knows no spares refuses more than one |
 | m 3.26 | GetDanteDocument | Class version 5. The lines as the engines keep them, an OcaLongBlob of at most 512 KiB; empty where there is none yet |
 | m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`) |
+| m 3.40 | GetAlertDetails(start, count) | Class version 5. Paged, at most 16 and at most 15 KiB: total, generation (0, reserved), AnywayAlertDetails: Sequence, Text, Parts; a part is Message (a number of the engine's) and Details; a detail is Slot, Kind (`detail_kind`), Number, Text. Only the alerts whose sentence has a number. NotImplemented where the engine numbers nothing |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
 | p 3.3 | WebURL | Never raised |
@@ -144,7 +145,9 @@ authorize hook; a page greys it for an operator.
 | p 3.12 | DanteLines | The generation of the lines, raised when anything in them changes: read them again |
 | e 3.1 | EventAdded | One event |
 
-A page carries at most 64 items. The face keeps the acknowledged alerts and
+Methods 3.28 to 3.39 are set aside for members being built.
+
+A page carries at most 64 items, one of GetAlertDetails at most 16. The face keeps the acknowledged alerts and
 the events' cutoff itself, in memory, for the run: an acknowledgement is
 forgotten when its alert ends.
 
@@ -320,6 +323,24 @@ the one that was here, 3 one made of both.
 
 1 a receiver's link offset, 2 a sender's fixed input latency, both in
 microseconds.
+
+## Details of an alert (`detail_kind`)
+
+What a detail in GetAlertDetails is. A reader that meets another kind shows
+the whole alert in the engine's English.
+
+| Kind | Holds | In | Shown |
+|---|---|---|---|
+| 1 name | A name a person gave | Text | As it is, isolated from the text around it |
+| 2 literal | A clock identity, an address, an option | Text | As it is, always from left to right |
+| 3 count | A whole number | Number | The person's digits |
+| 4 duration | Nanoseconds, not rounded | Number | In the unit the sentence says, rounded there: to the nearest on the f64 value, an exact half to the even digit |
+| 5 decimal | A plain number, in thousandths | Number | With the person's decimal sign |
+
+The field not named is 0 or empty. Slot counts the places of the message
+from 0; the same slot several times is a list, in order. A text travels as
+it is: a screen cleans it, isolates it and never sets it as HTML (README,
+"An alert in another language").
 
 ## Namespaces
 

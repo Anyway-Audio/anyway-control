@@ -5,6 +5,8 @@
 //! on stderr, not with a panic; one whose reader has closed the pipe ends
 //! quietly (exit 141).
 
+#![cfg(unix)]
+
 use std::ffi::OsString;
 use std::process::{Command, Stdio};
 
