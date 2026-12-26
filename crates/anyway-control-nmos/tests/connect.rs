@@ -4098,6 +4098,30 @@ fn many_receivers_of_silent_senders_wait_for_one_time_out() {
 }
 
 #[test]
+fn what_is_sent_to_disconnect_and_for_a_pasted_file_is_exactly_this() {
+    // A Receiver that keeps its old Sender's ID beside another stream, or
+    // none, tells every controller something false.
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut sent = |item: Item| -> Value {
+        let mut o = op(&n, vec![item], When::Now);
+        let call = to_request(&mut o, &mut n, secs(1));
+        assert_eq!(call.method, "PATCH");
+        serde_json::from_slice(&call.body.unwrap()).unwrap()
+    };
+    let now = json!({"mode": "activate_immediate", "requested_time": null});
+    assert_eq!(
+        sent(Item::receiver(id, &disconnect_patch())),
+        json!({"sender_id": null, "master_enable": false, "activation": now})
+    );
+    assert_eq!(
+        sent(Item::connect_pasted_sdp(id, SDP)),
+        json!({"sender_id": null, "master_enable": true, "activation": now,
+            "transport_file": {"data": SDP, "type": "application/sdp"}})
+    );
+}
+
+#[test]
 fn a_stream_names_its_sender_or_says_that_it_has_none() {
     let mut n = node();
     let id = n.receivers[0];
