@@ -492,7 +492,8 @@ wire! {
         source: DanteSourceEntry = "Source" => TypeDesc::Struct(&DANTE_SOURCE),
         /// `numbers::dante_source`.
         state: u8 = "State" => U8,
-        /// Why it is silent, in the engine's words; empty when it is not.
+        /// Why it is silent, in the engine's words; for one that is sent,
+        /// what is in doubt of it (it may be another device). Else empty.
         text: String = "Text" => TEXT,
     }
 }
@@ -535,7 +536,8 @@ wire! {
         state: u8 = "State" => U8,
         /// `numbers::dante_line_flags`.
         flags: u16 = "Flags" => BITS,
-        /// What there is to say of the state, in the engine's words.
+        /// Why its receiver hears nothing of it, in the engine's words;
+        /// empty when it is sent, by this engine or by another computer.
         text: String = "Text" => TEXT,
     }
 }
@@ -552,7 +554,7 @@ wire! {
 
 wire! {
     /// GetDanteLines' answer: the system's Dante lines as this engine has
-    /// them.
+    /// them, a page of them.
     DanteLinesEntry, DANTE_LINES, "AnywayDanteLines" {
         /// Made at random with the system's first line; zeros before.
         system: [u8; 16] = "System" => AID,
@@ -562,6 +564,15 @@ wire! {
         chain: Vec<DanteCarrierEntry> = "Chain" => TypeDesc::List(&TypeDesc::Struct(&DANTE_CARRIER)),
         /// The most lines this engine can carry.
         max_lines: u16 = "MaxLines" => U16,
+        /// For how many seconds more AddDanteLine is refused
+        /// (ProcessingFailed): other systems' lines are looked for first.
+        wait: u16 = "Wait" => U16,
+        /// How many lines there are, on this page or not.
+        total: u32 = "Total" => U32,
+        /// Raised by one whenever anything of the lines changes, as the
+        /// property DanteLines says it.
+        generation: u32 = "Generation" => U32,
+        /// Those of the page asked for, in the engine's order.
         lines: Vec<DanteLineEntry> = "Lines" => TypeDesc::List(&TypeDesc::Struct(&DANTE_LINE)),
         /// Why this engine carries none of them, in its words; else empty.
         text: String = "Text" => TEXT,

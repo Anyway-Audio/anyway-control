@@ -121,7 +121,7 @@ authorize hook; a page greys it for an operator.
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
 | m 3.17 | GetOutputGroups | Class version 4. At most 64 AnywayOutputGroup: First and Channels (a run of output ports), Kind (0 the card, 1 the output the computer uses, 2 another), Name, Now, State (0 ready, 1 open, 2 not here, 3 could not be opened), Next and NextID (kind 1: the output the computer uses now; empty when none) |
 | m 3.18 | MoveSpeakers(id) | Operate; class version 4. The group of kind 1 plays on what the computer uses now, only while it is silent (state 2 or 3) and only where `id` is its NextID |
-| m 3.19 | GetDanteLines | Class version 5. AnywayDanteLines: System, Delay (ms), Chain (the computers that may carry the lines, first to last), MaxLines, Lines and Text. An AnywayDanteLine: UID, Number, Name, Group, Port, Channels (each its Source, State and Text), Receiver, Paired, ReceiverState, Heard, Changes, State, Flags and Text. NotImplemented on an engine that does not do Dante lines |
+| m 3.19 | GetDanteLines(start, count) | Class version 5. A page of at most 16 lines. AnywayDanteLines: System, Delay (ms), Chain (the computers that may carry the lines, first to last), MaxLines, Wait (seconds until AddDanteLine will do), Total, Generation, Lines and Text. An AnywayDanteLine: UID, Number, Name, Group, Port, Channels (each its Source, State and Text), Receiver, Paired, ReceiverState, Heard, Changes, State, Flags and Text. NotImplemented on an engine that does not do Dante lines |
 | m 3.20 | AddDanteLine(receiver, channels) | Operate; class version 5. 1 to 8 channels; answers the line made |
 | m 3.21 | RemoveDanteLine(UID) | Operate; class version 5 |
 | m 3.22 | SetDanteRoute(UID, channel, source) | Operate; class version 5. The channel of the line from 1; a source that is all empty is silence. The source it has, given again, accepts the device found for it now |
@@ -141,7 +141,7 @@ authorize hook; a page greys it for an operator.
 | p 3.9 | TrustedLeaders | Raised when it changes |
 | p 3.10 | HeldStep | Raised when it changes |
 | p 3.11 | OutputGroups | Raised whole when it changes |
-| p 3.12 | DanteLines | Raised whole when it changes |
+| p 3.12 | DanteLines | The generation of the lines, raised when anything in them changes: read them again |
 | e 3.1 | EventAdded | One event |
 
 A page carries at most 64 items. The face keeps the acknowledged alerts and
@@ -292,12 +292,14 @@ clock, 1 leading, 2 following, 3 alone.
 
 A line's state (`dante_line`): 0 unknown (this engine does not carry the
 lines), 1 sending, 2 no PTP clock, 3 taken: another device sent to its
-address first, and it waits, 4 failed, 5 not our turn: a computer ahead in
-the chain carries it. None says that the receiver plays: that is never
-known.
+address first, and it waits, 4 failed, 5 not our turn: another computer of
+the chain sends it, and this one stands by, 6 not sent for another reason
+(Text). None says that the receiver plays: that is never known.
 
 Its flags (`dante_line_flags`): 1 intruder: another device sends to its
-address too, 2 name taken: another system announces a line of this name.
+address too, 2 name taken: another system announces a line of this name, 4
+two versions: it was changed on two computers that were apart, and one
+version waits until a person routes the line again.
 
 A channel (`dante_source`): 0 unknown, 1 none chosen, 2 sent: its source
 arrives and is sent on, 3 silent: the source is missing, or not known to be
