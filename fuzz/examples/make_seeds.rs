@@ -206,6 +206,70 @@ fn main() {
     for (name, bytes) in &pdus[..9] {
         out.put("device_session", name, &script(&[bytes.clone()]));
     }
+    // The engine's Dante lines and alert details (the target's engine does
+    // both): read, add a line, route a channel, put a document, read the
+    // alerts as numbers.
+    {
+        use anyway_control_device::model::OcaLongBlob;
+        use anyway_control_face::numbers::{engine as eng, objects};
+        use anyway_control_face::wire::{DanteReceiverEntry, DanteSourceEntry};
+        let engine = objects::ENGINE;
+        let receiver = DanteReceiverEntry {
+            device_id: [3; 16],
+            name: "Stage left amp".into(),
+            model: "Example".into(),
+        };
+        let source = DanteSourceEntry {
+            stream: "Stage box : 1".into(),
+            origin: "192.0.2.20".into(),
+            session: 77,
+            channel: 2,
+        };
+        let steps: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "dante_lines",
+                command(10, engine, eng::GET_DANTE_LINES, &(0u32, 16u16)),
+            ),
+            (
+                "dante_add",
+                command(11, engine, eng::ADD_DANTE_LINE, &(receiver, 2u16)),
+            ),
+            (
+                "dante_route",
+                command(12, engine, eng::SET_DANTE_ROUTE, &([0u8; 16], 1u16, source)),
+            ),
+            (
+                "dante_remove",
+                command(13, engine, eng::REMOVE_DANTE_LINE, &([0u8; 16],)),
+            ),
+            (
+                "dante_delay",
+                command(14, engine, eng::SET_DANTE_DELAY, &(10u16,)),
+            ),
+            (
+                "dante_get_document",
+                command(15, engine, eng::GET_DANTE_DOCUMENT, &()),
+            ),
+            (
+                "dante_put_document",
+                command(
+                    16,
+                    engine,
+                    eng::PUT_DANTE_DOCUMENT,
+                    &(OcaLongBlob(vec![1, 2, 3, 4]),),
+                ),
+            ),
+            (
+                "alert_details",
+                command(17, engine, eng::GET_ALERT_DETAILS, &(0u32, 16u16)),
+            ),
+        ];
+        for (name, bytes) in &steps {
+            out.put("device_session", name, &script(&[bytes.clone()]));
+        }
+        let all: Vec<Vec<u8>> = steps.iter().map(|(_, b)| b.clone()).collect();
+        out.put("device_session", "engine_session", &script(&all));
+    }
     // What a device answers a mirror's first commands (handles from 1).
     let answers: Vec<Vec<u8>> = (1..12)
         .map(|h| {
