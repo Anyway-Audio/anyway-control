@@ -13,6 +13,10 @@ use anyway_control_nmos::controller::registries::{
 };
 use anyway_control_nmos::controller::sources::NotUsed;
 
+#[path = "support/seeds.rs"]
+mod random;
+use random::seeds;
+
 const fn s(n: u64) -> Duration {
     Duration::from_secs(n)
 }
@@ -528,13 +532,27 @@ fn of_two_at_one_address_the_better_word_counts() {
     assert_eq!(one(&b), (false, 10, None));
 }
 
+#[test]
+fn of_two_words_that_count_the_same_the_name_and_the_reason_are_of_one() {
+    let with = |label: &str, not_used| {
+        let mut a = with_priority(label, &[at(1)], 10);
+        a.offer.not_used = Some(not_used);
+        a
+    };
+    let mut b = Registries::default();
+    b.found(s(1), "a", Way::Multicast, with("One", NotUsed::SignIn));
+    b.found(s(1), "b", Way::Multicast, with("Two", NotUsed::Protocol));
+    assert_eq!(b.label(at(1)), Some("One"));
+    assert_eq!(listed(&b), [(at(1), Some(NotUsed::SignIn))]);
+}
+
 /// Whatever is found, lost, doubted, let in and answered while this computer
 /// goes from network to network: a host is called only where it was found or
 /// let in, what is said of the list and of a host agrees, and what is kept
 /// is bounded.
 #[test]
 fn whatever_happens_nobody_is_called_in_another_network() {
-    for seed in 1..=300u64 {
+    for seed in seeds(1, 300) {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut below = |n: u64| {
             x ^= x << 13;

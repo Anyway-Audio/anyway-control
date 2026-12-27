@@ -33,6 +33,10 @@ use anyway_control_nmos::{TaiTime, Uuid};
 use serde_json::{json, Value};
 use support::{engine, t};
 
+#[path = "support/seeds.rs"]
+mod random;
+use random::seeds;
+
 fn base() -> TaiTime {
     t(1_800_000_000, 0)
 }
@@ -4094,6 +4098,30 @@ fn many_receivers_of_silent_senders_wait_for_one_time_out() {
 }
 
 #[test]
+fn what_is_sent_to_disconnect_and_for_a_pasted_file_is_exactly_this() {
+    // A Receiver that keeps its old Sender's ID beside another stream, or
+    // none, tells every controller something false.
+    let mut n = node();
+    let id = n.receivers[0];
+    let mut sent = |item: Item| -> Value {
+        let mut o = op(&n, vec![item], When::Now);
+        let call = to_request(&mut o, &mut n, secs(1));
+        assert_eq!(call.method, "PATCH");
+        serde_json::from_slice(&call.body.unwrap()).unwrap()
+    };
+    let now = json!({"mode": "activate_immediate", "requested_time": null});
+    assert_eq!(
+        sent(Item::receiver(id, &disconnect_patch())),
+        json!({"sender_id": null, "master_enable": false, "activation": now})
+    );
+    assert_eq!(
+        sent(Item::connect_pasted_sdp(id, SDP)),
+        json!({"sender_id": null, "master_enable": true, "activation": now,
+            "transport_file": {"data": SDP, "type": "application/sdp"}})
+    );
+}
+
+#[test]
 fn a_stream_names_its_sender_or_says_that_it_has_none() {
     let mut n = node();
     let id = n.receivers[0];
@@ -4397,7 +4425,7 @@ fn active_is_what_the_device_shows_and_undo_touches_only_what_we_set() {
     let many = std::env::var("NMOS_SEEDS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok());
-    let seeds: Vec<u64> = one.map_or((1..=many.unwrap_or(300)).collect(), |s| vec![s]);
+    let seeds: Vec<u64> = one.map_or(seeds(1, many.unwrap_or(300)).collect(), |s| vec![s]);
     let say = one.is_some();
     for seed in seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -4808,9 +4836,15 @@ struct Busy {
     after: Option<Duration>,
     /// The device takes any number of calls at once.
     unlimited: bool,
+    /// The first 40 reads of an item are answered busy, by turns with
+    /// `Retry-After: 0`, a bare `503`, `Retry-After: 7` and `Retry-After: 1`
+    /// (devices of other makers say all kinds).
+    mixed: bool,
     /// Devices that answer, are busy, are lost and change, in a random
     /// order made by this seed.
     chaos: Option<u64>,
+    /// The person stops the take (`stop_unsent`) this long after it began.
+    stop_after: Option<Duration>,
 }
 
 fn crowd(
@@ -4858,6 +4892,7 @@ fn crowd(
     let mut on: BTreeMap<String, Value> = BTreeMap::new();
     let mut out: Vec<(Duration, Call, bool)> = Vec::new();
     let (mut refused, mut peak, mut patches) = (0, 0, 0);
+    let (mut mixed_asked, mut mixed_said) = (0usize, 0usize);
     let mut sent_at = Vec::new();
     let mut rng = busy.chaos.unwrap_or(0).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut roll = move || {
@@ -4866,13 +4901,23 @@ fn crowd(
         rng ^= rng << 17;
         rng % 100
     };
+    let mut stopped = false;
     for _ in 0..200_000 {
+        if !stopped && busy.stop_after.is_some_and(|after| now >= start + after) {
+            stopped = true;
+            take.stop_unsent();
+        }
         while let Some(call) = take.poll(now) {
             let at = out.iter().filter(|(_, c, _)| c.addr == call.addr).count();
             let file = call.target.ends_with(".sdp");
             let for_good = (call.method == "GET" && !file && busy.receivers && call.addr == own)
                 || (file && busy.senders);
-            let full = (at >= 8 && !busy.unlimited) || for_good;
+            let mixed = busy.mixed
+                && call.method == "GET"
+                && !call.target.ends_with("/single/receivers/")
+                && mixed_asked < 40;
+            mixed_asked += usize::from(mixed);
+            let full = (at >= 8 && !busy.unlimited) || for_good || mixed;
             if !full {
                 peak = peak.max(at + 1);
                 if call.method != "GET" {
@@ -4900,7 +4945,11 @@ fn crowd(
             .min();
         let next = next.expect("not over, and nothing is awaited");
         let ended = out.iter().position(|(at, ..)| *at <= next);
-        assert!(next > now || ended.is_some(), "it would spin at {now:?}");
+        let seed = busy.chaos;
+        assert!(
+            next > now || ended.is_some(),
+            "it would spin at {now:?}, seed {seed:?}"
+        );
         now = next;
         let Some(i) = ended else { continue };
         let (_, call, full) = out.remove(i);
@@ -4928,6 +4977,18 @@ fn crowd(
                 let mut shows: Value = serde_json::from_slice(&Hall::shows(true)).unwrap();
                 shows["sender_id"] = json!(Uuid::new_v4([0xcd; 16]).to_string());
                 yes(shows.to_string().into_bytes())
+            }
+            _ if full && busy.mixed => {
+                mixed_said += 1;
+                match mixed_said % 4 {
+                    0 => Reply::Failed(Failure::Busy(Duration::ZERO)),
+                    1 => Reply::Answer {
+                        status: 503,
+                        body: Vec::new(),
+                    },
+                    2 => Reply::Failed(Failure::Busy(secs(7))),
+                    _ => Reply::Failed(Failure::Busy(secs(1))),
+                }
             }
             _ if full => match busy.after {
                 Some(after) => Reply::Failed(Failure::Busy(after)),
@@ -5033,6 +5094,31 @@ fn a_device_that_is_busy_is_waited_for_and_asked_again() {
         assert!(c.busy > 0, "the device was full at times");
         assert_eq!(report.done.len(), 50, "{after:?}");
         assert!(report.not_done.is_empty());
+    }
+}
+
+#[test]
+fn devices_that_ask_for_all_kinds_of_waits_leave_nothing_to_spin_on() {
+    // A device of another maker says `Retry-After: 0`, 7, 1 or nothing, by
+    // turns: what each item waits for differs, and the engine must never say
+    // "now" (`wake_at`) where `poll` has nothing to send (the harness stops
+    // with "it would spin"). All the same are done in the end.
+    let ms = Duration::from_millis;
+    for same in [false, true] {
+        for count in [8, 12, 30] {
+            for delay in [ms(5), ms(100)] {
+                let busy = Busy {
+                    mixed: true,
+                    ..Busy::default()
+                };
+                let c = crowd(count, same, delay, &Config::default(), When::Now, busy);
+                assert_eq!(
+                    c.take.report().done.len(),
+                    count,
+                    "{same} {count} {delay:?}"
+                );
+            }
+        }
     }
 }
 
@@ -5342,29 +5428,63 @@ fn takes_end_whatever_devices_do_answer_be_busy_get_lost_or_change() {
     // 900 s of the device's time.
     let ms = Duration::from_millis;
     let when_at = |due| When::At { tai: tai(due), due };
-    for seed in 1..=300u64 {
-        let count = 1 + (seed as usize * 7) % 30;
-        let same = seed % 2 == 0;
-        let delay = [ms(5), ms(60), ms(300)][seed as usize % 3];
-        let when = if seed % 5 == 0 {
-            when_at(secs(10) + secs(3 + seed % 20))
-        } else {
-            When::Now
-        };
-        let busy = Busy {
-            chaos: Some(seed),
-            ..Busy::default()
-        };
-        let c = crowd(count, same, delay, &Config::default(), when, busy);
-        let report = c.take.report();
-        assert!(
-            c.take.is_done(),
-            "seed {seed}: not over after {:?}",
-            c.ended
-        );
-        assert!(c.ended <= secs(900), "seed {seed}: {:?}", c.ended);
-        assert_eq!(report.done.len() + report.not_done.len(), count, "{seed}");
+    let _ = (ms, when_at);
+    for seed in seeds(1, 300) {
+        a_chaotic_take_ends(seed, None);
     }
+}
+
+/// One take of `takes_end_whatever_devices_do_answer_be_busy_get_lost_or_change`
+/// by its seed; the person stops it `stop_after` into it, if given. The
+/// harness also stops it where `wake_at` says "now" and `poll` has nothing.
+fn a_chaotic_take_ends(seed: u64, stop_after: Option<Duration>) {
+    let ms = Duration::from_millis;
+    let when_at = |due| When::At { tai: tai(due), due };
+    let count = 1 + (seed as usize * 7) % 30;
+    let same = seed.is_multiple_of(2);
+    let delay = [ms(5), ms(60), ms(300)][seed as usize % 3];
+    let when = if seed.is_multiple_of(5) {
+        when_at(secs(10) + secs(3 + seed % 20))
+    } else {
+        When::Now
+    };
+    let busy = Busy {
+        chaos: Some(seed),
+        stop_after,
+        ..Busy::default()
+    };
+    let c = crowd(count, same, delay, &Config::default(), when, busy);
+    let report = c.take.report();
+    assert!(
+        c.take.is_done(),
+        "seed {seed}: not over after {:?}",
+        c.ended
+    );
+    assert!(c.ended <= secs(900), "seed {seed}: {:?}", c.ended);
+    assert_eq!(report.done.len() + report.not_done.len(), count, "{seed}");
+}
+
+#[test]
+fn a_take_that_poll_leaves_waiting_for_nothing_is_never_told_to_wake_now() {
+    // B-2026-12-25-spin: `poll` marked an item's old transport file as to be
+    // read again and gave nothing, and `wake_at` then said "now" (the file no
+    // longer limited the item), so a taker would go round once more at no
+    // time. Found by the regression audit with seed 4463; seeds 1 to 300 of
+    // the test above never had it. Then the same seeds, the person stopping
+    // the take after 0.3 s, 2 s, and 9 s.
+    a_chaotic_take_ends(4463, None);
+    for seed in seeds(4000, 2000) {
+        a_chaotic_take_ends(seed, None);
+    }
+    for (n, stop) in [ms_(300), secs(2), secs(9)].into_iter().enumerate() {
+        for seed in seeds(4463 + 500 * n as u64, 300) {
+            a_chaotic_take_ends(seed, Some(stop));
+        }
+    }
+}
+
+fn ms_(n: u64) -> Duration {
+    Duration::from_millis(n)
 }
 
 fn rev_op(n: &Node, items: Vec<Item>, config: Config) -> Operation {

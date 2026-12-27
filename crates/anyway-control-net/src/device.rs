@@ -864,6 +864,7 @@ impl Connection {
         device: &mut Device,
         buf: &mut [u8],
         now: u64,
+        looked: u64,
     ) -> bool {
         if !self.open {
             return false;
@@ -892,8 +893,9 @@ impl Connection {
             }
             Poll::Ready(Err(_)) => self.fail(device),
             Poll::Pending => {
-                // Nothing waiting, as of this read: what silence is judged by.
-                device.read_empty(self.session, now);
+                // Nothing waiting, as of what the runtime last looked at (see
+                // `State::looked`): what silence is judged by.
+                device.read_empty(self.session, looked);
                 false
             }
         }
@@ -1182,8 +1184,38 @@ impl Udp {
     }
 }
 
+/// How long after the runtime last looked at the sockets it is made to look
+/// again, after a turn, in ms.
+const LOOK_EVERY_MS: u64 = 100;
+
+/// How many times the runtime must look at the sockets before a read that
+/// finds nothing means that nothing is waiting. Elsewhere once. On Windows
+/// one look can miss waiting bytes: when a read finds nothing, mio cancels
+/// the socket's pending poll if that one did not ask for reads, the next
+/// look collects only the cancellation, and the look after it asks anew and
+/// gets the answer. That is two; the third is a margin.
+const LOOKS: u32 = if cfg!(windows) { 3 } else { 1 };
+
+/// Whether the server yields now, so that the runtime looks at the sockets
+/// (see `State::looked`): after a turn that took long; and when a
+/// deadline of the device has passed that no look began after, since silence
+/// is shown only by a look that began after the deadline: without that the
+/// task would go round its loop, ready at once, until the next regular look.
+fn must_look(now: u64, looked: u64, next_timeout: Option<u64>) -> bool {
+    now.saturating_sub(looked) > LOOK_EVERY_MS
+        || next_timeout.is_some_and(|due| due <= now && due > looked)
+}
+
 /// Everything the server's task owns while it runs.
 struct State {
+    /// When the runtime last looked at the sockets, in ms of `start`, at
+    /// the latest: before a turn that ends in a yield, this time. A read
+    /// that finds nothing is `Poll::Pending` from what the runtime knew when
+    /// it last looked; while a turn held the thread (a very slow command), the
+    /// bytes that came in meanwhile were not known yet, so such a read found
+    /// nothing only as of then, and silence is judged by that time, not by
+    /// the clock of the read (B-2026-12-23-i).
+    looked: u64,
     device: Device,
     listeners: Vec<Listener>,
     udp: Option<Udp>,
@@ -1604,7 +1636,7 @@ impl State {
         // moved on while others were served.
         for c in &mut self.connections {
             let now = millis_since(self.start);
-            progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now);
+            progressed |= c.poll_read(cx, &mut self.device, &mut self.buf, now, self.looked);
             // At once: a controller removed by this one's command does
             // nothing more, whatever it has sent already.
             #[cfg(feature = "secure")]
@@ -1760,6 +1792,7 @@ impl Server {
         } = self;
         let start = Instant::now();
         let mut state = State {
+            looked: 0,
             device,
             listeners: listeners
                 .into_iter()
@@ -1799,6 +1832,20 @@ impl Server {
         };
         loop {
             poll_fn(|cx| state.poll_turn(cx)).await?;
+            // The runtime looks at the sockets when this task yields. After a
+            // turn that took long, `LOOKS` times, so that the reads that
+            // follow see the bytes that came in while it went on.
+            let now = millis_since(state.start);
+            if must_look(now, state.looked, state.device.next_timeout()) {
+                // Stamped before the yield: another task of this thread may
+                // hold it for long once it is woken, and the look began no
+                // later than `now`; a stamp after it would be a look that
+                // never was.
+                for _ in 0..LOOKS {
+                    tokio::task::yield_now().await;
+                }
+                state.looked = now;
+            }
             // A turn that did something returns at once; a stream that is
             // always ready (one that takes no part in tokio's work budget,
             // as a user's stream need not) would keep the task in the loop
@@ -1812,6 +1859,23 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A deadline lying within `LOOK_EVERY_MS` of the last look, now passed,
+    /// is shown by a look of its own, not after 100 ms of going round.
+    #[test]
+    fn a_deadline_passed_since_the_last_look_makes_the_server_look() {
+        // Nothing due, and the last look was lately.
+        assert!(!must_look(10_050, 10_000, None));
+        assert!(!must_look(10_050, 10_000, Some(10_300)));
+        // Long since the last look.
+        assert!(must_look(10_101, 10_000, None));
+        // A deadline that lies 20 ms after the last look, passed now.
+        assert!(must_look(10_050, 10_000, Some(10_020)));
+        assert!(must_look(10_020, 10_000, Some(10_020)));
+        // The look was after it: shown already.
+        assert!(!must_look(10_050, 10_030, Some(10_020)));
+        assert!(!must_look(10_050, 10_020, Some(10_020)));
+    }
 
     /// Windows keeps runs of ports from programs (a host with Hyper-V or
     /// WSL has runs of 100 side by side, 300 and more in a row; a bind in

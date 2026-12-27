@@ -42,11 +42,14 @@ fn rig_with(h: VirtualHost) -> Rig {
 
 /// A new device and face on a host that already exists (a restart).
 fn rig_on(host: MutexCell<VirtualHost>) -> Rig {
+    rig_within(host, Limits::small())
+}
+
+fn rig_within(host: MutexCell<VirtualHost>, mut limits: Limits) -> Rig {
     let mut info = DeviceInfo::default();
     info.name = host.lock().settings().name.clone();
     // These tests open many sessions from one address; the seats are
     // the device core's to test.
-    let mut limits = Limits::small();
     limits.max_sessions_per_address = None;
     limits.admin_seats = 0;
     let mut dev = Device::new(info, limits);
@@ -2290,7 +2293,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_4_and_says_its_metrics_url() {
+fn the_engine_is_class_version_5_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2301,7 +2304,7 @@ fn the_engine_is_class_version_4_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 4);
+    assert_eq!(id.class_version, 5);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
@@ -2396,6 +2399,293 @@ fn an_acknowledged_alert_is_every_controllers_until_its_text_changes_or_it_ends(
         .need(),
         anyway_control_face::engine::method_need(numbers::engine::ACKNOWLEDGE_ALERT)
     );
+}
+
+fn text_detail(slot: u8, kind: u8, text: &str) -> DetailEntry {
+    DetailEntry {
+        slot,
+        kind,
+        number: 0,
+        text: text.into(),
+    }
+}
+
+fn number_detail(slot: u8, kind: u8, number: i64) -> DetailEntry {
+    DetailEntry {
+        slot,
+        kind,
+        number,
+        text: String::new(),
+    }
+}
+
+/// The details of [`alert`]`(seq, text)`, one part.
+fn said(seq: u64, text: &str, details: Vec<DetailEntry>) -> AlertDetailsEntry {
+    AlertDetailsEntry {
+        seq,
+        text: text.into(),
+        parts: vec![PartEntry {
+            message: 1004,
+            details,
+        }],
+    }
+}
+
+fn details_rig(all: Option<Vec<AlertDetailsEntry>>) -> Rig {
+    let r = engine_rig();
+    r.host.lock().engine_mut().unwrap().alert_details = all;
+    r
+}
+
+type DetailsPage = (u32, u32, Vec<AlertDetailsEntry>);
+
+fn details(p: &mut Peer, r: &mut Rig, start: u32, count: u16) -> Result<DetailsPage, OcaStatus> {
+    p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::GET_ALERT_DETAILS,
+        &(start, count),
+    )
+}
+
+fn encoded<T: anyway_control_device::ocp1::Encode>(v: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    v.encode(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn an_alerts_details_travel_whole_beside_its_text() {
+    use numbers::detail_kind as k;
+    // Names are anybody's to choose: they travel as they are.
+    let hostile = "{by} <img src=x> \u{202e}\u{2069}\r\n \u{b5}\u{97f3}";
+    let one = AlertDetailsEntry {
+        seq: 1,
+        text: "clock unlocked".into(),
+        parts: vec![
+            PartEntry {
+                message: 1004,
+                details: vec![
+                    number_detail(0, k::DURATION, i64::MIN),
+                    text_detail(1, k::LITERAL, "00-1D-C1-FF-FE-12-34-56"),
+                    text_detail(2, k::NAME, hostile),
+                    text_detail(2, k::NAME, ""),
+                ],
+            },
+            PartEntry {
+                message: u16::MAX,
+                details: vec![
+                    number_detail(0, k::COUNT, i64::MAX),
+                    number_detail(1, k::DECIMAL, -62),
+                    // A kind of a later version is the reader's to refuse.
+                    number_detail(255, 200, 7),
+                ],
+            },
+        ],
+    };
+    let mut r = details_rig(Some(vec![one.clone()]));
+    // A read, as GetAlerts is; alert 2 has no number, so it is absent.
+    let mut viewer = r.peer(Role::Viewer);
+    assert_eq!(
+        details(&mut viewer, &mut r, 0, 16),
+        Ok((1, 0, vec![one.clone()]))
+    );
+    for method in [
+        numbers::engine::GET_ALERTS,
+        numbers::engine::GET_ALERT_DETAILS,
+    ] {
+        assert_eq!(engine::method_need(method), Need::Read);
+    }
+    // The layout, byte by byte: it never changes once released.
+    let small = said(0x0102, "\u{b5}s", vec![number_detail(3, k::DURATION, -2)]);
+    assert_eq!(
+        encoded(&small),
+        [
+            &[0, 0, 0, 0, 0, 0, 1, 2][..],
+            &[0, 2, 0xc2, 0xb5, b's'],
+            &[0, 1],
+            &1004u16.to_be_bytes(),
+            &[0, 1],
+            &[3, 4],
+            &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe],
+            &[0, 0],
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn the_details_are_paged() {
+    let all: Vec<_> = (1..=40)
+        .map(|n| said(n, "a", vec![number_detail(0, 3, n as i64)]))
+        .collect();
+    let mut r = details_rig(Some(all.clone()));
+    let mut p = r.peer(Role::Viewer);
+    let page = |from: usize, to: usize| Ok((40, 0, all[from..to].to_vec()));
+    assert_eq!(details(&mut p, &mut r, 0, 5), page(0, 5));
+    assert_eq!(details(&mut p, &mut r, 38, 16), page(38, 40));
+    // Nothing asked, past the end, and more than a page.
+    assert_eq!(details(&mut p, &mut r, 0, 0), page(0, 0));
+    assert_eq!(details(&mut p, &mut r, 40, 16), page(0, 0));
+    assert_eq!(details(&mut p, &mut r, u32::MAX, u16::MAX), page(0, 0));
+    assert_eq!(details(&mut p, &mut r, 0, 17), page(0, 16));
+    assert_eq!(details(&mut p, &mut r, 16, u16::MAX), page(16, 32));
+    // None stands with a number: an empty list, not a refusal.
+    r.host.lock().engine_mut().unwrap().alert_details = Some(Vec::new());
+    assert_eq!(details(&mut p, &mut r, 0, 16), Ok((0, 0, Vec::new())));
+}
+
+/// An entry of exactly `len` bytes encoded.
+fn of_length(seq: u64, len: usize) -> AlertDetailsEntry {
+    let empty = encoded(&said(seq, "", vec![text_detail(0, 1, "")])).len();
+    let e = said(seq, "", vec![text_detail(0, 1, &"n".repeat(len - empty))]);
+    assert_eq!(encoded(&e).len(), len);
+    e
+}
+
+#[test]
+fn an_answer_of_details_ends_at_15_kib_and_the_next_page_goes_on() {
+    let all: Vec<_> = (0..10).map(|n| of_length(n, 4096)).collect();
+    let mut r = details_rig(Some(all.clone()));
+    let mut p = r.peer(Role::Viewer);
+    let mut read = Vec::new();
+    let mut pages = Vec::new();
+    while read.len() < all.len() {
+        let (total, _, items) = details(&mut p, &mut r, read.len() as u32, 16).unwrap();
+        assert_eq!(total, 10);
+        assert!(!items.is_empty(), "every page brings the reader on");
+        assert!(10 + encoded(&items).len() - 2 <= 15 * 1024);
+        pages.push(items.len());
+        read.extend(items);
+    }
+    assert_eq!(read, all);
+    assert_eq!(pages, [3, 3, 3, 1]);
+    // To the byte: 10 for the head, and the rest.
+    let fits = |last: usize| {
+        let mut r = details_rig(Some(vec![
+            of_length(1, 4096),
+            of_length(2, 4096),
+            of_length(3, 4096),
+            of_length(4, last),
+        ]));
+        let mut p = r.peer(Role::Viewer);
+        details(&mut p, &mut r, 0, 16).unwrap().2.len()
+    };
+    assert_eq!(fits(3062), 4);
+    assert_eq!(fits(3063), 3);
+}
+
+#[test]
+fn an_entry_over_the_bounds_is_left_out_and_never_cut() {
+    let details_of = |n: usize| vec![number_detail(0, 3, 1); n];
+    let parts_of = |seq: u64, n: usize| {
+        let mut e = said(seq, "a", details_of(1));
+        e.parts = vec![e.parts[0].clone(); n];
+        e
+    };
+    let all = vec![
+        of_length(1, 4096),
+        of_length(2, 4097),
+        said(3, "a", details_of(12)),
+        said(4, "a", details_of(13)),
+        parts_of(5, 16),
+        parts_of(6, 17),
+        // No part: a screen could not tell it from an alert not numbered.
+        parts_of(7, 0),
+        // A part without details is a sentence without places.
+        said(8, "a", Vec::new()),
+        // Longer than a string on the wire can say.
+        said(9, "", vec![text_detail(0, 1, &"n".repeat(70_000))]),
+    ];
+    let mut r = details_rig(Some(all.clone()));
+    let mut p = r.peer(Role::Viewer);
+    let kept = [0usize, 2, 4, 7].map(|i| all[i].clone());
+    assert_eq!(
+        details(&mut p, &mut r, 0, 16),
+        Ok((4, 0, kept.to_vec())),
+        "Total counts what there is to read"
+    );
+    assert_eq!(
+        details(&mut p, &mut r, 3, 16),
+        Ok((4, 0, kept[3..].to_vec()))
+    );
+}
+
+#[test]
+fn a_host_or_an_engine_without_details_refuses_the_method() {
+    // An engine that numbers nothing, and a device that is no engine's.
+    let mut r = details_rig(None);
+    let mut p = r.peer(Role::Viewer);
+    assert_eq!(
+        details(&mut p, &mut r, 0, 16),
+        Err(OcaStatus::NotImplemented)
+    );
+    r.host.lock().engine_mut().unwrap().alert_details = Some(Vec::new());
+    let x: Result<DetailsPage, _> = p.call(
+        &mut r.dev,
+        objects::ENGINE,
+        numbers::engine::GET_ALERT_DETAILS,
+        &(0u32,),
+    );
+    assert!(x.is_err(), "both parameters are asked for");
+    // A number the class does not have, as this one is to an engine of an
+    // earlier class version.
+    let unknown = anyway_control_device::model::MethodId {
+        level: 3,
+        index: 3000,
+    };
+    for (role, status) in [
+        (Role::Viewer, OcaStatus::PermissionDenied),
+        (Role::Admin, OcaStatus::BadMethod),
+    ] {
+        let mut p = r.peer(role);
+        let x: Result<DetailsPage, _> =
+            p.call(&mut r.dev, objects::ENGINE, unknown, &(0u32, 16u16));
+        assert_eq!(x, Err(status));
+    }
+}
+
+// The details change nothing of the members there were: the same bytes,
+// and the same notices, with them and without.
+#[test]
+fn the_alerts_and_their_acknowledgements_are_the_same_with_details_or_without() {
+    let told = |all: Option<Vec<AlertDetailsEntry>>| {
+        let mut r = details_rig(None);
+        let mut op = r.peer(Role::Operator);
+        subscribe(&mut op, &mut r, objects::ENGINE, (1, 1));
+        r.host.lock().engine_mut().unwrap().alert_details = all;
+        acknowledge(&mut op, &mut r, 1, "clock unlocked").unwrap();
+        let (alerts,): (Vec<AlertEntry>,) = op
+            .call(
+                &mut r.dev,
+                objects::ENGINE,
+                numbers::engine::GET_ALERTS,
+                &(),
+            )
+            .unwrap();
+        let acknowledged = acknowledged(&mut op, &mut r);
+        r.host.lock().engine_mut().unwrap().alerts = vec![alert(1, "clock unlocked")];
+        r.announce();
+        (encoded(&alerts), acknowledged, notified(&mut op, &mut r))
+    };
+    let without = told(None);
+    let with = told(Some(vec![said(
+        1,
+        "clock unlocked",
+        vec![number_detail(0, 3, 1)],
+    )]));
+    assert_eq!(with, without);
+    // What it was before: an alert's six fields, and no more.
+    let first = [
+        &[0, 2][..],
+        &[0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0],
+        &[0; 14],
+        &[0, 14],
+        b"clock unlocked",
+    ]
+    .concat();
+    assert_eq!(without.0[..first.len()], first);
+    assert_eq!(without.1, [(1, "clock unlocked".to_string())]);
 }
 
 #[test]
@@ -3192,6 +3482,508 @@ fn the_groups_of_outputs_are_told_whole_when_they_change() {
     // At most 64, whatever the host says.
     r.host.lock().engine_mut().unwrap().output_groups = vec![speakers(0); 70];
     assert_eq!(read(&mut viewer, &mut r).len(), 64);
+}
+
+const AMP: [u8; 16] = [
+    0x00, 0x1d, 0xc1, 0xff, 0xfe, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+fn amp() -> DanteReceiverEntry {
+    DanteReceiverEntry {
+        device_id: AMP,
+        name: "Stage left amp".into(),
+        model: "Example".into(),
+    }
+}
+
+fn dante_rig() -> Rig {
+    // As an engine runs: a whole document is more than a small device queues.
+    let r = rig_within(engine_rig().host, Limits::default());
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry {
+        delay_ms: 5,
+        max_lines: 2,
+        ..Default::default()
+    });
+    r
+}
+
+fn dante_lines(p: &mut Peer, r: &mut Rig) -> DanteLinesEntry {
+    dante_page(p, r, 0, u16::MAX)
+}
+
+fn dante_page(p: &mut Peer, r: &mut Rig, start: u32, count: u16) -> DanteLinesEntry {
+    let method = numbers::engine::GET_DANTE_LINES;
+    let page = (start, count);
+    let (lines,) = p.call(&mut r.dev, objects::ENGINE, method, &page).unwrap();
+    lines
+}
+
+fn named_dante_line(n: u16, name: &str) -> DanteLineEntry {
+    let channel = DanteChannelEntry {
+        source: DanteSourceEntry {
+            stream: name.into(),
+            origin: "192.0.2.20".into(),
+            session: 77,
+            channel: 1,
+        },
+        state: 3,
+        text: name.into(),
+    };
+    let mut uid = [1; 16];
+    uid[14..].copy_from_slice(&n.to_be_bytes());
+    DanteLineEntry {
+        uid,
+        name: format!("Anyway Out {n}"),
+        channels: vec![channel; 8],
+        receiver: DanteReceiverEntry {
+            device_id: AMP,
+            name: name.into(),
+            model: name.into(),
+        },
+        text: name.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_dante_line_is_added_routed_and_removed_and_each_change_is_told() {
+    use anyway_control_face::numbers::{dante_line, dante_source, engine as g};
+    let mut r = dante_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let raised = |p: &mut Peer, r: &mut Rig| {
+        r.announce();
+        let told = notified(p, r);
+        value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_LINES)
+    };
+    let before = dante_lines(&mut viewer, &mut r).generation;
+    let mut op = r.peer(Role::Operator);
+    let (line,): (DanteLineEntry,) = op
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            g::ADD_DANTE_LINE,
+            &(amp(), 2u16),
+        )
+        .unwrap();
+    assert_eq!((line.number, line.name.as_str()), (1, "Anyway Out 1"));
+    assert_eq!(line.channels.len(), 2);
+    assert_eq!(line.receiver, amp());
+    assert_eq!(line.state, dante_line::SENDING, "silence is sent too");
+    let all = dante_lines(&mut viewer, &mut r);
+    assert_eq!(all.lines, std::slice::from_ref(&line));
+    assert_eq!((all.total, all.generation), (1, before + 1));
+    assert_eq!(raised(&mut viewer, &mut r), Some(before + 1), "once");
+    assert_eq!(raised(&mut viewer, &mut r), None);
+    // Read again as raised.
+    let raised = |p: &mut Peer, r: &mut Rig| {
+        let generation = raised(p, r).expect("raised");
+        let now = dante_lines(p, r);
+        assert_eq!(now.generation, generation);
+        now
+    };
+
+    let source = DanteSourceEntry {
+        stream: "Stage box : 1".into(),
+        origin: "192.0.2.20".into(),
+        session: 77,
+        channel: 2,
+    };
+    let route = |p: &mut Peer, r: &mut Rig, channel: u16, s: &DanteSourceEntry| {
+        let given = (line.uid, channel, s.clone());
+        p.call::<_, ()>(&mut r.dev, objects::ENGINE, g::SET_DANTE_ROUTE, &given)
+    };
+    route(&mut op, &mut r, 2, &source).unwrap();
+    let now = raised(&mut viewer, &mut r);
+    assert_eq!(now.lines[0].channels[0].state, dante_source::NONE);
+    assert_eq!(now.lines[0].channels[1].source, source);
+    assert_eq!(now.lines[0].channels[1].state, dante_source::SENT);
+    // Nothing but zeros is silence.
+    route(&mut op, &mut r, 2, &DanteSourceEntry::default()).unwrap();
+    let now = raised(&mut viewer, &mut r);
+    assert_eq!(now.lines[0].channels[1].state, dante_source::NONE);
+
+    let one = (line.uid,);
+    op.call::<_, ()>(&mut r.dev, objects::ENGINE, g::REMOVE_DANTE_LINE, &one)
+        .unwrap();
+    assert!(raised(&mut viewer, &mut r).lines.is_empty());
+}
+
+/// The seconds until a line can be added counted as a change of the lines, 35 times in 35 s and to
+/// every controller.
+#[test]
+fn the_seconds_left_are_no_change_of_the_dante_lines() {
+    use anyway_control_face::numbers::engine as g;
+    let mut r = dante_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let before = dante_lines(&mut viewer, &mut r).generation;
+    let mut raised = Vec::new();
+    for left in (0..=35u16).rev() {
+        let mut host = r.host.lock();
+        host.engine_mut().unwrap().dante.as_mut().unwrap().wait = left;
+        drop(host);
+        r.announce();
+        let told = notified(&mut viewer, &mut r);
+        raised.extend(value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_LINES));
+        assert_eq!(dante_lines(&mut viewer, &mut r).wait, left, "it is read");
+    }
+    // The first look at them may be one.
+    assert!(raised.len() <= 1, "{raised:?}");
+    assert!(dante_lines(&mut viewer, &mut r).generation <= before + 1);
+}
+
+#[test]
+fn what_a_dante_line_cannot_be_is_refused_by_its_status_and_changes_nothing() {
+    use anyway_control_face::numbers::engine as g;
+    use OcaStatus::{BufferOverflow, ParameterError, ParameterOutOfRange as Range};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    fn call<P: anyway_control_device::ocp1::Params>(
+        p: &mut Peer,
+        r: &mut Rig,
+        method: anyway_control_device::model::MethodId,
+        given: &P,
+    ) -> OcaStatus {
+        match p.call::<_, ()>(&mut r.dev, objects::ENGINE, method, given) {
+            Ok(()) => OcaStatus::OK,
+            Err(e) => e,
+        }
+    }
+    let add = |p: &mut Peer, r: &mut Rig, receiver: DanteReceiverEntry, channels: u16| {
+        call(p, r, g::ADD_DANTE_LINE, &(receiver, channels))
+    };
+    for channels in [0, 9] {
+        assert_eq!(add(&mut op, &mut r, amp(), channels), Range);
+    }
+    let named = |name: &str| DanteReceiverEntry {
+        name: name.into(),
+        ..amp()
+    };
+    let nobody = DanteReceiverEntry {
+        device_id: [0; 16],
+        ..amp()
+    };
+    assert_eq!(add(&mut op, &mut r, nobody, 2), ParameterError);
+    assert_eq!(add(&mut op, &mut r, named(""), 2), ParameterError);
+    assert_eq!(add(&mut op, &mut r, named("a\nb"), 2), ParameterError);
+    assert_eq!(add(&mut op, &mut r, named(&"x".repeat(256)), 2), Range);
+    assert!(dante_lines(&mut op, &mut r).lines.is_empty());
+
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let (l,): (DanteLineEntry,) = op
+            .call(
+                &mut r.dev,
+                objects::ENGINE,
+                g::ADD_DANTE_LINE,
+                &(amp(), 2u16),
+            )
+            .unwrap();
+        made.push(l.uid);
+    }
+    assert_eq!(add(&mut op, &mut r, amp(), 2), BufferOverflow, "full");
+    let before = dante_lines(&mut op, &mut r);
+
+    let source = DanteSourceEntry {
+        stream: "Stage box : 1".into(),
+        origin: "192.0.2.20".into(),
+        session: 77,
+        channel: 1,
+    };
+    let route = |r: &mut Rig, p: &mut Peer, uid: [u8; 16], channel: u16, s: DanteSourceEntry| {
+        call(p, r, g::SET_DANTE_ROUTE, &(uid, channel, s))
+    };
+    let (uid, s) = (made[0], || source.clone());
+    assert_eq!(route(&mut r, &mut op, [9; 16], 1, s()), Range);
+    assert_eq!(route(&mut r, &mut op, uid, 0, s()), Range);
+    assert_eq!(route(&mut r, &mut op, uid, 3, s()), Range);
+    let from_0 = DanteSourceEntry { channel: 0, ..s() };
+    assert_eq!(route(&mut r, &mut op, uid, 1, from_0), Range);
+    for (stream, origin) in [("", "192.0.2.20"), ("a\u{7}", ""), ("Stage", "the stage")] {
+        let odd = DanteSourceEntry {
+            stream: stream.into(),
+            origin: origin.into(),
+            ..s()
+        };
+        assert_eq!(route(&mut r, &mut op, uid, 1, odd), ParameterError);
+    }
+    assert_eq!(
+        call(&mut op, &mut r, g::REMOVE_DANTE_LINE, &([9u8; 16],)),
+        Range
+    );
+    for ms in [0u16, 4, 6, 11] {
+        assert_eq!(call(&mut op, &mut r, g::SET_DANTE_DELAY, &(ms,)), Range);
+    }
+    let chain =
+        |r: &mut Rig, p: &mut Peer, ids: Vec<[u8; 16]>| call(p, r, g::SET_DANTE_CHAIN, &(ids,));
+    assert_eq!(chain(&mut r, &mut op, vec![]), Range);
+    assert_eq!(chain(&mut r, &mut op, vec![[0; 16]]), ParameterError);
+    assert_eq!(chain(&mut r, &mut op, vec![AID, AID]), ParameterError);
+    // The host's own word: it knows no spares.
+    assert_eq!(chain(&mut r, &mut op, vec![AID, AMP]), Range);
+    assert_eq!(dante_lines(&mut op, &mut r), before, "nothing changed");
+
+    assert_eq!(
+        call(&mut op, &mut r, g::SET_DANTE_DELAY, &(10u16,)),
+        OcaStatus::OK
+    );
+    assert_eq!(chain(&mut r, &mut op, vec![AID]), OcaStatus::OK);
+    let after = dante_lines(&mut op, &mut r);
+    assert_eq!((after.delay_ms, after.chain[0].device_id), (10, AID));
+}
+
+#[test]
+fn another_dante_receiver_is_accepted_only_as_it_was_read() {
+    use anyway_control_face::numbers::{dante_receiver, engine as g};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    let (line,): (DanteLineEntry,) = op
+        .call(
+            &mut r.dev,
+            objects::ENGINE,
+            g::ADD_DANTE_LINE,
+            &(amp(), 2u16),
+        )
+        .unwrap();
+    let accept = |p: &mut Peer, r: &mut Rig, id: [u8; 16]| {
+        let given = (line.uid, id);
+        p.call::<_, ()>(
+            &mut r.dev,
+            objects::ENGINE,
+            g::ACCEPT_DANTE_RECEIVER,
+            &given,
+        )
+    };
+    let spare = [7; 16];
+    let nobody = Err(OcaStatus::InvalidRequest);
+    assert_eq!(
+        accept(&mut op, &mut r, spare),
+        nobody,
+        "the receiver is here"
+    );
+    let set = |r: &mut Rig, state: u8| {
+        let mut host = r.host.lock();
+        let lines = host.engine_mut().unwrap().dante.as_mut().unwrap();
+        lines.lines[0].receiver_state = state;
+        lines.lines[0].heard = spare;
+    };
+    set(&mut r, dante_receiver::GONE);
+    let shown = dante_lines(&mut op, &mut r);
+    assert_eq!(shown.lines[0].heard, [0; 16], "said of another unit alone");
+    set(&mut r, dante_receiver::OTHER_UNIT);
+    let refused = Err(OcaStatus::ParameterOutOfRange);
+    for other in [[0; 16], [8; 16], AMP] {
+        assert_eq!(accept(&mut op, &mut r, other), refused);
+    }
+    accept(&mut op, &mut r, spare).unwrap();
+    let now = dante_lines(&mut op, &mut r);
+    assert_eq!(now.lines[0].receiver.device_id, spare);
+    assert_eq!(accept(&mut op, &mut r, spare), nobody, "a second press");
+}
+
+#[test]
+fn the_dante_document_is_carried_as_it_is_and_the_answer_says_whose_holds() {
+    use anyway_control_device::model::OcaLongBlob;
+    use anyway_control_face::numbers::{dante_document as held, engine as g};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    let read = |p: &mut Peer, r: &mut Rig| {
+        let method = g::GET_DANTE_DOCUMENT;
+        let (d,): (OcaLongBlob,) = p.call(&mut r.dev, objects::ENGINE, method, &()).unwrap();
+        d.0
+    };
+    let put = |p: &mut Peer, r: &mut Rig, d: &[u8]| -> Result<u8, OcaStatus> {
+        let given = (OcaLongBlob(d.to_vec()),);
+        let method = g::PUT_DANTE_DOCUMENT;
+        let answer: Result<(u8,), _> = p.call(&mut r.dev, objects::ENGINE, method, &given);
+        answer.map(|a| a.0)
+    };
+    assert!(read(&mut op, &mut r).is_empty(), "none yet");
+    let long = vec![0xfe; anyway_control_face::dante::DOCUMENT_MAX];
+    assert_eq!(put(&mut op, &mut r, &long), Ok(held::GIVEN));
+    assert_eq!(read(&mut op, &mut r), long);
+    assert_eq!(put(&mut op, &mut r, b"short"), Ok(held::KEPT));
+    let refused = Err(OcaStatus::ParameterOutOfRange);
+    assert_eq!(put(&mut op, &mut r, b""), refused);
+    let longer = vec![1; long.len() + 1];
+    assert_eq!(put(&mut op, &mut r, &longer), refused);
+    assert_eq!(read(&mut op, &mut r), long);
+}
+
+#[test]
+fn a_page_of_dante_lines_with_the_longest_names_fits_one_answer() {
+    let mut r = dante_rig();
+    let long = "é".repeat(30_000);
+    let channel = DanteChannelEntry {
+        source: DanteSourceEntry {
+            stream: long.clone(),
+            origin: long.clone(),
+            session: u64::MAX,
+            channel: u16::MAX,
+        },
+        state: 3,
+        text: long.clone(),
+    };
+    let line = DanteLineEntry {
+        name: long.clone(),
+        group: long.clone(),
+        channels: vec![channel; 20],
+        receiver: DanteReceiverEntry {
+            device_id: AMP,
+            name: long.clone(),
+            model: long.clone(),
+        },
+        text: long.clone(),
+        ..Default::default()
+    };
+    let carrier = DanteCarrierEntry {
+        name: long.clone(),
+        ..Default::default()
+    };
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry {
+        lines: vec![line; 70],
+        chain: vec![carrier; 20],
+        text: long,
+        ..Default::default()
+    });
+    let mut viewer = r.peer(Role::Viewer);
+    let shown = dante_lines(&mut viewer, &mut r);
+    assert_eq!((shown.lines.len(), shown.chain.len()), (16, 16));
+    assert_eq!(shown.total, 70);
+    let l = &shown.lines[15];
+    assert_eq!((l.channels.len(), l.name.len()), (8, 254));
+    assert_eq!(l.channels[7].source.stream.len(), 254);
+}
+
+/// On the smallest device, with as many lines as a document may hold and
+/// the longest names: no reading and no change ends a session, and the
+/// last line can be removed.
+#[test]
+fn many_dante_lines_end_nobodys_session_and_can_all_be_removed() {
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = 256 << 10;
+    let mut r = rig_within(engine_rig().host, limits);
+    let long = "n".repeat(255);
+    let all: Vec<DanteLineEntry> = (0..256).map(|n| named_dante_line(n, &long)).collect();
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry {
+        lines: all.clone(),
+        ..Default::default()
+    });
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let mut read = Vec::new();
+    for start in (0..256).step_by(16) {
+        let page = dante_page(&mut viewer, &mut r, start, 64);
+        assert_eq!((page.total, page.lines.len()), (256, 16));
+        read.extend(page.lines.into_iter().map(|l| l.uid));
+    }
+    let uids: Vec<[u8; 16]> = all.iter().map(|l| l.uid).collect();
+    assert_eq!(read, uids);
+    assert!(dante_page(&mut viewer, &mut r, 256, 1).lines.is_empty());
+    assert!(dante_page(&mut viewer, &mut r, u32::MAX, 1)
+        .lines
+        .is_empty());
+    // A hundred changes that nobody reads.
+    let mut op = r.peer(Role::Operator);
+    for k in 0..100u16 {
+        let ms = 5 + 5 * (k % 2);
+        let method = numbers::engine::SET_DANTE_DELAY;
+        op.call::<_, ()>(&mut r.dev, objects::ENGINE, method, &(ms,))
+            .unwrap();
+    }
+    assert!(r.dev.is_open(viewer.session()));
+    let method = numbers::engine::REMOVE_DANTE_LINE;
+    op.call::<_, ()>(&mut r.dev, objects::ENGINE, method, &(uids[255],))
+        .unwrap();
+    assert_eq!(dante_lines(&mut op, &mut r).total, 255);
+}
+
+/// What is there stands against a change, or it is only too early: neither
+/// reads as a broken device.
+#[test]
+fn the_refusals_of_a_host_are_told_apart() {
+    use anyway_control_face::Refused;
+    let of = [
+        (Refused::Failed, OcaStatus::DeviceError),
+        (Refused::InTheWay, OcaStatus::InvalidRequest),
+        (Refused::NotYet, OcaStatus::ProcessingFailed),
+        (Refused::BadText, OcaStatus::ParameterError),
+    ];
+    for (refused, status) in of {
+        assert_eq!(refused.status(), status);
+    }
+}
+
+#[test]
+fn the_dante_lines_need_an_operator_and_an_engine_that_does_them() {
+    use anyway_control_device::model::OcaLongBlob;
+    use anyway_control_face::engine::method_need;
+    use anyway_control_face::numbers::engine as g;
+    let calls = |p: &mut Peer, r: &mut Rig| -> Vec<Result<(), OcaStatus>> {
+        let (dev, o) = (&mut r.dev, objects::ENGINE);
+        let source = DanteSourceEntry::default();
+        vec![
+            p.call(dev, o, g::ADD_DANTE_LINE, &(amp(), 2u16)),
+            p.call(dev, o, g::REMOVE_DANTE_LINE, &([1u8; 16],)),
+            p.call(dev, o, g::SET_DANTE_ROUTE, &([1u8; 16], 1u16, source)),
+            p.call(dev, o, g::ACCEPT_DANTE_RECEIVER, &([1u8; 16], [2u8; 16])),
+            p.call(dev, o, g::SET_DANTE_DELAY, &(5u16,)),
+            p.call(dev, o, g::SET_DANTE_CHAIN, &(vec![AID],)),
+            p.call(dev, o, g::PUT_DANTE_DOCUMENT, &(OcaLongBlob(vec![1]),)),
+        ]
+    };
+    let mut r = dante_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    for answer in calls(&mut viewer, &mut r) {
+        assert_eq!(answer, Err(OcaStatus::PermissionDenied));
+    }
+    assert_eq!(method_need(g::GET_DANTE_LINES), Need::Read);
+    assert_eq!(method_need(g::GET_DANTE_DOCUMENT), Need::Read);
+    for (change, method) in [
+        (
+            Change::AddDanteLine {
+                receiver: amp(),
+                channels: 2,
+            },
+            g::ADD_DANTE_LINE,
+        ),
+        (Change::RemoveDanteLine { uid: AID }, g::REMOVE_DANTE_LINE),
+        (
+            Change::SetDanteRoute {
+                uid: AID,
+                channel: 1,
+                source: None,
+            },
+            g::SET_DANTE_ROUTE,
+        ),
+        (
+            Change::AcceptDanteReceiver {
+                uid: AID,
+                device_id: AMP,
+            },
+            g::ACCEPT_DANTE_RECEIVER,
+        ),
+        (Change::SetDanteDelay { ms: 5 }, g::SET_DANTE_DELAY),
+        (Change::SetDanteChain(vec![AID]), g::SET_DANTE_CHAIN),
+        (Change::PutDanteDocument(vec![1]), g::PUT_DANTE_DOCUMENT),
+    ] {
+        assert_eq!(change.need(), Need::Operate);
+        assert_eq!(method_need(method), Need::Operate);
+    }
+
+    // An engine that does not do them.
+    let mut r = engine_rig();
+    let mut admin = r.peer(Role::Admin);
+    for answer in calls(&mut admin, &mut r) {
+        assert_eq!(answer, Err(OcaStatus::NotImplemented));
+    }
+    let o = objects::ENGINE;
+    let page = (0u32, 1u16);
+    let answer: Result<(), _> = admin.call(&mut r.dev, o, g::GET_DANTE_LINES, &page);
+    assert_eq!(answer, Err(OcaStatus::NotImplemented));
+    let answer: Result<(), _> = admin.call(&mut r.dev, o, g::GET_DANTE_DOCUMENT, &());
+    assert_eq!(answer, Err(OcaStatus::NotImplemented));
 }
 
 #[test]

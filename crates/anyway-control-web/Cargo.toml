@@ -19,7 +19,7 @@ exclude = ["tests/versions.rs"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.13", features = ["json"] }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.14", features = ["json"] }
 # The JavaScript exports. A caret requirement, not an exact pin: a user
 # building their own module picks the wasm-bindgen of their own lock file
 # and CLI, and an exact pin here would force every such user onto
@@ -34,7 +34,7 @@ wasm-bindgen = { version = "0.2.130", optional = true }
 # MIT. In a browser ring takes its random numbers from
 # crypto.getRandomValues, by its feature wasm32_unknown_unknown_js; ring's C
 # needs a clang that knows wasm32 to build for one (scripts/web-secure-size.sh).
-anyway-trust = { version = "0.1.0-beta.11", optional = true }
+anyway-trust = { version = "0.1.0-beta.16", optional = true }
 ring = { version = "0.17.14", optional = true }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"], optional = true }
 # Only for its feature web: rustls does not build for wasm32 without.
@@ -53,10 +53,10 @@ secure-wasm = ["secure", "dep:wasm-bindgen", "dep:rustls-pki-types", "ring/wasm3
 
 [dev-dependencies]
 # test-support: the sample values of every model type (tests/values.rs).
-anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.13", features = ["test-support"] }
-anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.13" }
+anyway-control-client = { path = "../anyway-control-client", version = "=0.1.0-beta.14", features = ["test-support"] }
+anyway-control-device = { path = "../anyway-control-device", version = "=0.1.0-beta.14" }
 # The device's end, for tests/secure.rs.
-anyway-control-net = { path = "../anyway-control-net", version = "=0.1.0-beta.13", features = ["device", "secure", "web"] }
+anyway-control-net = { path = "../anyway-control-net", version = "=0.1.0-beta.14", features = ["device", "secure", "web"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "time"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }

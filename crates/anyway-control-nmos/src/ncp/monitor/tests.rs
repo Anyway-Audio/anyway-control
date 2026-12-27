@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// The seeds of a random test: `runs` from `first` on; or those given,
+/// `ANYWAY_TEST_RUNS` from `ANYWAY_TEST_SEED` on (each night's are new ones; a
+/// failure names its seed).
+fn seeds(first: u64, runs: u64) -> std::ops::Range<u64> {
+    let given = |name| Some(std::env::var(name).ok()?.parse::<u64>().expect("a number"));
+    let first = given("ANYWAY_TEST_SEED").unwrap_or(first);
+    first..first + given("ANYWAY_TEST_RUNS").unwrap_or(runs)
+}
+
 fn s(ms: u64) -> Duration {
     Duration::from_millis(ms)
 }
@@ -571,7 +580,7 @@ fn nothing_a_peer_does_keeps_a_dead_stream_healthy() {
     // The two longest delays there are, whatever was set.
     let settled_by = 2 * 1_000 * u64::from(MAX_DELAY);
     let mut looked = 0;
-    for seed in 1..=400u64 {
+    for seed in seeds(1, 400) {
         let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let mut roll = |n: u64| {
             x ^= x << 13;

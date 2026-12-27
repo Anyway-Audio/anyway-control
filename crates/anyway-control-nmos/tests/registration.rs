@@ -17,6 +17,10 @@ use anyway_control_nmos::Uuid;
 use serde_json::Value;
 use support::{engine, Validator, IS04};
 
+#[path = "support/seeds.rs"]
+mod random;
+use random::seeds;
+
 fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
 }
@@ -946,7 +950,7 @@ impl Held {
 fn with_a_registry_that_answers_the_node_is_registered_in_the_end() {
     const NAMES: [&str; 3] = ["a", "b", "c"];
     let mut seen = [0u32; 2];
-    for seed in 1..=600u64 {
+    for seed in seeds(1, 600) {
         let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let mut roll = |n: u64| {
             x ^= x << 13;

@@ -77,16 +77,16 @@ dependencies = [
 
 [[package]]
 name = "anyway-conformance"
-version = "0.1.0-beta.14"
+version = "0.1.0-beta.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f331a6ee00feb7dd91479c212c782b5b064d2f08d47f5e8c32969dcbe0e9e7a0"
+checksum = "db8e663526f9fd0ec880b9da7f01e3cd0749c97b67d86547e1a78870af8483c2"
 dependencies = [
  "toml",
 ]
 
 [[package]]
 name = "anyway-control-cli"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-client"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-device"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-device",
  "anyway-control-model",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-discovery"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-device",
  "anyway-control-model",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-face"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-device",
  "anyway-control-discovery",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-gen"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "clap",
  "encoding_rs",
@@ -157,11 +157,11 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-model"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 
 [[package]]
 name = "anyway-control-net"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-nmos"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-http",
  "boon",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-nmos-net"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-nmos",
  "anyway-dns",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-ocp1"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-model",
  "anyway-control-ocp1",
@@ -225,14 +225,14 @@ dependencies = [
 
 [[package]]
 name = "anyway-control-page-secure"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-web",
 ]
 
 [[package]]
 name = "anyway-control-web"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-client",
  "anyway-control-device",
@@ -250,9 +250,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-dns"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b206299af158d0ef0dae3240eda8c84afd69dabaffa7ece6e6ec71cedc82eb3b"
+checksum = "4c6961c5838c78b6d5d2d7d155eb68097ad786ab54a3cc5abf6d4080c22b2445"
 dependencies = [
  "if-addrs",
  "libc",
@@ -262,9 +262,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-http"
-version = "0.1.0-beta.14"
+version = "0.1.0-beta.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "076658872c822636e4ef18ec6f640cf8b41d8fa73110b551bd0cf46918edb476"
+checksum = "d0b3ce7d13f7f06e497b2b165ae552c42b375490a0a22b264461dccff039137b"
 dependencies = [
  "base64ct",
  "httparse",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-nmos-control"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-conformance",
  "anyway-control-nmos",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "anyway-nmos-registry"
-version = "0.1.0-beta.13"
+version = "0.1.0-beta.14"
 dependencies = [
  "anyway-control-nmos",
  "anyway-control-nmos-net",
@@ -304,9 +304,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-trust"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e6a5637ed61f2377cbf9ad96d3a07a219748c9def0021087a5413315ee9347c"
+checksum = "37f2c9a3cc106fba4faa71c6c68f9a334e0771cd3e03d1241e7b2bb0c2a8632f"
 dependencies = [
  "base64ct",
  "hmac",
