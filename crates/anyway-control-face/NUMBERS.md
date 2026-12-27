@@ -130,6 +130,7 @@ authorize hook; a page greys it for an operator.
 | m 3.25 | SetDanteChain(device IDs) | Operate; class version 5. An engine that knows no spares refuses more than one, an ID that is neither its own nor found by it, and its own while another computer sends the lines |
 | m 3.26 | GetDanteDocument | Class version 5. The lines as the engines keep them, an OcaLongBlob of at most 512 KiB; empty where there is none yet |
 | m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`). An engine that knows no spares may refuse every document |
+| m 3.28 | SetDanteSetUp(UID, set up) | Operate; class version 6. A person's word that the line's receiver is set up in Dante Controller, kept with the line; nobody checks it |
 | m 3.40 | GetAlertDetails(start, count) | Class version 5. Paged, at most 16 and at most 15 KiB: total, generation (0, reserved), AnywayAlertDetails: Sequence, Text, Parts; a part is Message (a number of the engine's) and Details; a detail is Slot, Kind (`detail_kind`), Number, Text. Only the alerts whose sentence has a number. NotImplemented where the engine numbers nothing |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
@@ -145,7 +146,7 @@ authorize hook; a page greys it for an operator.
 | p 3.12 | DanteLines | The generation of the lines, raised when anything in them changes: read them again |
 | e 3.1 | EventAdded | One event |
 
-Methods 3.28 to 3.39 are set aside for members being built.
+Methods 3.29 to 3.39 are set aside for members being built.
 
 A page carries at most 64 items, one of GetAlertDetails at most 16. The face keeps the acknowledged alerts and
 the events' cutoff itself, in memory, for the run: an acknowledgement is
@@ -302,7 +303,9 @@ the chain sends it, and this one stands by, 6 not sent for another reason
 Its flags (`dante_line_flags`): 1 intruder: another device sends to its
 address too, 2 name taken: another system announces a line of this name, 4
 two versions: it was changed on two computers that were apart, and one
-version waits until a person routes the line again.
+version waits until a person routes the line again, 8 set up (class version
+6): a person said that its receiver is set up in Dante Controller, or the line
+is in use; nobody checked it, and it does not say that the receiver plays.
 
 A channel (`dante_source`): 0 unknown, 1 none chosen, 2 sent: its source
 arrives and is sent on, 3 silent: the source is missing, or not known to be

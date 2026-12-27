@@ -38,9 +38,10 @@ pub const DEVICE_CLASS_VERSION: u16 = 2;
 /// and the held step (methods 3.13 to 3.16, properties 3.9 and 3.10); 4
 /// adds the groups of outputs (methods 3.17 and 3.18, property 3.11); 5
 /// adds the Dante lines (methods 3.19 to 3.27, property 3.12) and the
-/// alerts' details (method 3.40).
+/// alerts' details (method 3.40); 6 adds the word that a Dante line's
+/// receiver is set up (method 3.28, a flag of the line).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 5;
+pub const ENGINE_CLASS_VERSION: u16 = 6;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -211,7 +212,9 @@ pub mod engine {
     pub const SET_DANTE_CHAIN: MethodId = m(25);
     pub const GET_DANTE_DOCUMENT: MethodId = m(26);
     pub const PUT_DANTE_DOCUMENT: MethodId = m(27);
-    // 3.28 to 3.39 are set aside for members being built.
+    /// Class version 6.
+    pub const SET_DANTE_SET_UP: MethodId = m(28);
+    // 3.29 to 3.39 are set aside for members being built.
     /// Class version 5.
     pub const GET_ALERT_DETAILS: MethodId = m(40);
 
@@ -503,6 +506,10 @@ pub mod dante_line_flags {
     /// It was changed on two computers that were apart: one version holds,
     /// and the other waits until a person routes the line again.
     pub const TWO_VERSIONS: u16 = 4;
+    /// A person said that its receiver is set up in Dante Controller, or
+    /// it is in use (class version 6). Nobody checked it, and it does not
+    /// say that the receiver plays.
+    pub const SET_UP: u16 = 8;
 }
 
 /// The state of a Dante line's channel in GetDanteLines.
@@ -812,6 +819,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("intruder", s(dante_line_flags::INTRUDER)),
                 ("name_taken", s(dante_line_flags::NAME_TAKEN)),
                 ("two_versions", s(dante_line_flags::TWO_VERSIONS)),
+                ("set_up", s(dante_line_flags::SET_UP)),
             ],
         ),
         (
@@ -930,6 +938,7 @@ const ENGINE_METHODS: &Members = &[
     ("SetDanteChain", (3, 25)),
     ("GetDanteDocument", (3, 26)),
     ("PutDanteDocument", (3, 27)),
+    ("SetDanteSetUp", (3, 28)),
     ("GetAlertDetails", (3, 40)),
 ];
 

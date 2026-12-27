@@ -2293,7 +2293,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_5_and_says_its_metrics_url() {
+fn the_engine_is_class_version_6_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2304,7 +2304,7 @@ fn the_engine_is_class_version_5_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 5);
+    assert_eq!(id.class_version, 6);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
@@ -3733,6 +3733,33 @@ fn what_a_dante_line_cannot_be_is_refused_by_its_status_and_changes_nothing() {
     assert_eq!((after.delay_ms, after.chain[0].device_id), (10, AID));
 }
 
+/// A person's word, kept with the line, for every controller; no state changes for it.
+#[test]
+fn a_dante_line_is_said_to_be_set_up() {
+    use anyway_control_face::numbers::{dante_line_flags::SET_UP, engine as g};
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    let mut other = r.peer(Role::Viewer);
+    let given = (amp(), 2u16);
+    let (line,): (DanteLineEntry,) = op
+        .call(&mut r.dev, objects::ENGINE, g::ADD_DANTE_LINE, &given)
+        .unwrap();
+    assert_eq!(line.flags & SET_UP, 0);
+    let say = |p: &mut Peer, r: &mut Rig, uid: [u8; 16], on: bool| {
+        p.call::<_, ()>(&mut r.dev, objects::ENGINE, g::SET_DANTE_SET_UP, &(uid, on))
+    };
+    let nobody = say(&mut op, &mut r, [9; 16], true);
+    assert_eq!(nobody, Err(OcaStatus::ParameterOutOfRange));
+    let before = dante_lines(&mut other, &mut r);
+    say(&mut op, &mut r, line.uid, true).unwrap();
+    let after = dante_lines(&mut other, &mut r);
+    assert_eq!(after.lines[0].flags, SET_UP);
+    assert_eq!(after.lines[0].state, before.lines[0].state);
+    assert_eq!(after.generation, before.generation + 1, "all are told");
+    say(&mut op, &mut r, line.uid, false).unwrap();
+    assert_eq!(dante_lines(&mut other, &mut r).lines[0].flags, 0);
+}
+
 #[test]
 fn another_dante_receiver_is_accepted_only_as_it_was_read() {
     use anyway_control_face::numbers::{dante_receiver, engine as g};
@@ -3931,6 +3958,7 @@ fn the_dante_lines_need_an_operator_and_an_engine_that_does_them() {
             p.call(dev, o, g::SET_DANTE_DELAY, &(5u16,)),
             p.call(dev, o, g::SET_DANTE_CHAIN, &(vec![AID],)),
             p.call(dev, o, g::PUT_DANTE_DOCUMENT, &(OcaLongBlob(vec![1]),)),
+            p.call(dev, o, g::SET_DANTE_SET_UP, &([1u8; 16], true)),
         ]
     };
     let mut r = dante_rig();
@@ -3967,6 +3995,13 @@ fn the_dante_lines_need_an_operator_and_an_engine_that_does_them() {
         (Change::SetDanteDelay { ms: 5 }, g::SET_DANTE_DELAY),
         (Change::SetDanteChain(vec![AID]), g::SET_DANTE_CHAIN),
         (Change::PutDanteDocument(vec![1]), g::PUT_DANTE_DOCUMENT),
+        (
+            Change::SetDanteSetUp {
+                uid: AID,
+                set_up: true,
+            },
+            g::SET_DANTE_SET_UP,
+        ),
     ] {
         assert_eq!(change.need(), Need::Operate);
         assert_eq!(method_need(method), Need::Operate);

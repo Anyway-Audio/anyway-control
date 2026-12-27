@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Added** (`anyway-control-face`, feature `engine`): SetDanteSetUp (AnywayEngine class version 6, method 3.28): a person's word that the receiver of a Dante line is set up in Dante Controller, kept with the line by the host, so that every controller reads it (flag 8, `dante_line_flags::SET_UP`). Nobody checks it, and it does not say that the receiver plays. The host gets `Change::SetDanteSetUp`; version 5's members are unchanged, and an engine of version 5 answers BadMethod.
+
 ## 0.1.0-beta.14 (2026-12-27), the Dante lines, what the alerts say as numbers, a quiet device read again within 30 s, a take that does not wait for a busy device
 
 The nine crates on crates.io move to `0.1.0-beta.14` together, each requiring the others at exactly that version. They require `anyway-http`, `anyway-dns`, `anyway-conformance` and `anyway-trust`, crates of Anyway Base, at `0.1.0-beta.16` at least. Moving from beta.13 your own code needs a change only if it writes out the test engine in full (below); if it uses `anyway-dns` through Base or by itself, read the Base entry: on Linux and Android a program that shares port 5353 by `SO_REUSEPORT` alone and starts after ours can no longer bind it.

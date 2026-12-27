@@ -673,6 +673,12 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[param("Holds", "OcaUint8", TypeDesc::U8)],
         ),
         method(
+            "SetDanteSetUp",
+            g::SET_DANTE_SET_UP,
+            &[UID_IN, param("SetUp", "OcaBoolean", TypeDesc::Bool)],
+            &[],
+        ),
+        method(
             "GetAlertDetails",
             g::GET_ALERT_DETAILS,
             &PAGE_IN,
@@ -921,7 +927,8 @@ pub fn method_need(method: MethodId) -> anyway_control_device::Need {
         | g::ACCEPT_DANTE_RECEIVER
         | g::SET_DANTE_DELAY
         | g::SET_DANTE_CHAIN
-        | g::PUT_DANTE_DOCUMENT => anyway_control_device::Need::Operate,
+        | g::PUT_DANTE_DOCUMENT
+        | g::SET_DANTE_SET_UP => anyway_control_device::Need::Operate,
         g::SET_TRUSTED_LEADERS | g::ACCEPT_HELD_STEP => anyway_control_device::Need::Administer,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
     }
@@ -1172,6 +1179,12 @@ impl Object for AnywayEngine {
                 let (uid, device_id) = inputs::<([u8; 16], [u8; 16])>(param_count, params)?;
                 let change = Change::AcceptDanteReceiver { uid, device_id };
                 self.edit_dante(cx, change, |d| dante::check_accept(d, &uid, &device_id))?;
+                Ok(0)
+            }
+            g::SET_DANTE_SET_UP => {
+                let (uid, set_up) = inputs::<([u8; 16], bool)>(param_count, params)?;
+                let change = Change::SetDanteSetUp { uid, set_up };
+                self.edit_dante(cx, change, |d| dante::line(d, &uid).map(drop))?;
                 Ok(0)
             }
             g::SET_DANTE_DELAY => {

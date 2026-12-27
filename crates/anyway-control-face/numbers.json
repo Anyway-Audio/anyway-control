@@ -45,7 +45,7 @@
     "AnywayEngine": {
       "index": 3,
       "class_id": [1, 2, 65535, 0, 0, 3],
-      "class_version": 5,
+      "class_version": 6,
       "role": "Anyway Engine",
       "object": 4098,
       "methods": {
@@ -76,6 +76,7 @@
         "SetDanteChain": "3.25",
         "GetDanteDocument": "3.26",
         "PutDanteDocument": "3.27",
+        "SetDanteSetUp": "3.28",
         "GetAlertDetails": "3.40"
       },
       "properties": {
@@ -272,7 +273,8 @@
   "dante_line_flags": {
     "intruder": 1,
     "name_taken": 2,
-    "two_versions": 4
+    "two_versions": 4,
+    "set_up": 8
   },
   "dante_source": {
     "unknown": 0,
