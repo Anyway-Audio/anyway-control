@@ -143,9 +143,9 @@ dependencies = [
 
 [[package]]
 name = "anyway-trust"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e6a5637ed61f2377cbf9ad96d3a07a219748c9def0021087a5413315ee9347c"
+checksum = "3af78db46ed1178f4a52df5fb126968ae309ea2e8d8fd846040e8c53e1bd6119"
 dependencies = [
  "base64ct",
  "hmac",
