@@ -73,7 +73,7 @@ env:
   # secret.
   MAC_BUILD_RUNNER: macos-26-intel
   MAC_TEST_RUNNER: macos-26
-  MAC_TEST_RUNNER_FOR_INTEL_BUILD: warp-macos-26-arm64-6x
+  MAC_TEST_RUNNER_FOR_INTEL_BUILD: ${{ vars.RUNNERS == 'github' && 'macos-26' || 'warp-macos-26-arm64-6x' }}
   # The Alpine image of the static builds and their test, by digest (both architectures).
   ALPINE_IMAGE: alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 
