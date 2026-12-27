@@ -296,7 +296,7 @@ the whole alert in the engine's English.
 | 1 name | A name a person gave | Text | As it is, isolated from the text around it |
 | 2 literal | A clock identity, an address, an option | Text | As it is, always from left to right |
 | 3 count | A whole number | Number | The person's digits |
-| 4 duration | Nanoseconds, not rounded | Number | In the unit the sentence says, rounded there: to the nearest on the f64 value, an exact half to the even digit |
+| 4 duration | Nanoseconds, not rounded | Number | In the unit the sentence is written in, rounded to the nearest; at an exact half the last digit may differ from the English. |
 | 5 decimal | A plain number, in thousandths | Number | With the person's decimal sign |
 
 The field not named is 0 or empty. Slot counts the places of the message
