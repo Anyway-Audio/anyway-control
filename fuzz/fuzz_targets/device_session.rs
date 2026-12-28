@@ -16,7 +16,8 @@ use anyway_control_device::controls::{Gain, Mute};
 use anyway_control_device::model::oca_device_manager;
 use anyway_control_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu};
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_face::testing::VirtualHost;
+use anyway_control_face::testing::{VirtualEngine, VirtualHost};
+use anyway_control_face::wire::{AlertDetailsEntry, DanteLinesEntry, PartEntry};
 use anyway_control_face::{build, FaceOptions, MutexCell};
 use libfuzzer_sys::fuzz_target;
 
@@ -24,7 +25,28 @@ fn device() -> Device {
     let mut limits = Limits::small();
     limits.max_queued_bytes = 16 << 10;
     let mut dev = Device::new(DeviceInfo::default(), limits);
-    let host = MutexCell::new(VirtualHost::new([7; 16], 2, 2));
+    let mut virtual_host = VirtualHost::new([7; 16], 2, 2);
+    // An engine that does the Dante lines and numbers its alerts, so that
+    // GetDanteLines, AddDanteLine, SetDanteRoute, the Dante document and
+    // GetAlertDetails reach their code and do not answer NotImplemented.
+    virtual_host.set_engine(Some(VirtualEngine {
+        dante: Some(DanteLinesEntry {
+            delay_ms: 5,
+            max_lines: 4,
+            ..Default::default()
+        }),
+        dante_document: Some(vec![1, 2, 3]),
+        alert_details: Some(vec![AlertDetailsEntry {
+            seq: 1,
+            text: "An alert".into(),
+            parts: vec![PartEntry {
+                message: 1004,
+                details: Vec::new(),
+            }],
+        }]),
+        ..VirtualEngine::default()
+    }));
+    let host = MutexCell::new(virtual_host);
     // Every object lockable, the mode with the most to reach: one session
     // may then lock the whole device.
     let mut options = FaceOptions::default();

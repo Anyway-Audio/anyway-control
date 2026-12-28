@@ -19,6 +19,9 @@ skip() {
 cargo fmt --all --check
 # Every source file starts with the licence header (CONTRIBUTING.md).
 scripts/check-licence-notice.sh
+# Clocks are leader and follower; the word check and its own tests.
+scripts/check-words.sh --self-test
+scripts/check-words.sh
 # The CLA check's own tests, and CLA.md against its recorded SHA-256.
 scripts/check-cla.sh --self-test
 # No test, example or doctest can start multicast DNS on this machine's

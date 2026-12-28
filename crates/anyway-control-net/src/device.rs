@@ -1188,8 +1188,16 @@ impl Udp {
 /// again, after a turn, in ms.
 const LOOK_EVERY_MS: u64 = 100;
 
+/// How many times the runtime must look at the sockets before a read that
+/// finds nothing means that nothing is waiting. Elsewhere once. On Windows
+/// one look can miss waiting bytes: when a read finds nothing, mio cancels
+/// the socket's pending poll if that one did not ask for reads, the next
+/// look collects only the cancellation, and the look after it asks anew and
+/// gets the answer. That is two; the third is a margin.
+const LOOKS: u32 = if cfg!(windows) { 3 } else { 1 };
+
 /// Whether the server yields now, so that the runtime looks at the sockets
-/// (see `State::looked`): after a turn that took long, once; and when a
+/// (see `State::looked`): after a turn that took long; and when a
 /// deadline of the device has passed that no look began after, since silence
 /// is shown only by a look that began after the deadline: without that the
 /// task would go round its loop, ready at once, until the next regular look.
@@ -1825,15 +1833,17 @@ impl Server {
         loop {
             poll_fn(|cx| state.poll_turn(cx)).await?;
             // The runtime looks at the sockets when this task yields. After a
-            // turn that took long, once, so that the reads that follow see
-            // the bytes that came in while it went on.
+            // turn that took long, `LOOKS` times, so that the reads that
+            // follow see the bytes that came in while it went on.
             let now = millis_since(state.start);
             if must_look(now, state.looked, state.device.next_timeout()) {
                 // Stamped before the yield: another task of this thread may
                 // hold it for long once it is woken, and the look began no
                 // later than `now`; a stamp after it would be a look that
                 // never was.
-                tokio::task::yield_now().await;
+                for _ in 0..LOOKS {
+                    tokio::task::yield_now().await;
+                }
                 state.looked = now;
             }
             // A turn that did something returns at once; a stream that is

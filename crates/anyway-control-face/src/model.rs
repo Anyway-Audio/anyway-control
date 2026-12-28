@@ -291,7 +291,7 @@ pub struct ClockSettings {
     pub domain: u8,
     pub priority1: u8,
     pub priority2: u8,
-    /// Never lead (IEEE 1588-2019 9.2.2.1, `master_capable` false).
+    /// Never lead: do not offer to be the grandmaster (IEEE 1588-2019 9.2.2.1).
     pub never_lead: bool,
 }
 
