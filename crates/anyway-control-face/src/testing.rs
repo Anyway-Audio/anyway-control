@@ -1252,7 +1252,8 @@ impl VirtualHost {
             | Change::AcceptDanteReceiver { .. }
             | Change::SetDanteDelay { .. }
             | Change::SetDanteChain(_)
-            | Change::PutDanteDocument(_)) => {
+            | Change::PutDanteDocument(_)
+            | Change::SetDanteSetUp { .. }) => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 let applied = e.edit_dante(change)?;
                 self.notices.push(Notice::DanteLines);
@@ -1348,7 +1349,9 @@ pub struct VirtualEngine {
 #[cfg(feature = "engine")]
 impl VirtualEngine {
     fn edit_dante(&mut self, change: Change) -> Result<Applied, Refused> {
-        use crate::numbers::{dante_document, dante_line, dante_receiver, dante_source};
+        use crate::numbers::{
+            dante_document, dante_line, dante_line_flags, dante_receiver, dante_source,
+        };
         use crate::wire::{DanteCarrierEntry, DanteChannelEntry, DanteLineEntry};
 
         let d = self.dante.as_mut().ok_or(Refused::NotImplemented)?;
@@ -1414,6 +1417,15 @@ impl VirtualEngine {
                 line.receiver.device_id = device_id;
                 line.receiver_state = dante_receiver::HERE;
                 line.heard = [0; 16];
+                line.changes += 1;
+            }
+            Change::SetDanteSetUp { uid, set_up } => {
+                let i = at(d, uid)?;
+                let line = &mut d.lines[i];
+                match set_up {
+                    true => line.flags |= dante_line_flags::SET_UP,
+                    false => line.flags &= !dante_line_flags::SET_UP,
+                }
                 line.changes += 1;
             }
             Change::SetDanteDelay { ms } => d.delay_ms = ms,
@@ -1757,6 +1769,7 @@ impl Host for VirtualHost {
                 | Change::SetDanteDelay { .. }
                 | Change::SetDanteChain(_)
                 | Change::PutDanteDocument(_)
+                | Change::SetDanteSetUp { .. }
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();

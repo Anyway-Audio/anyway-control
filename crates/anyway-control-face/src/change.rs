@@ -136,6 +136,10 @@ pub enum Change {
     /// answers: joined with this one's, the newer of each part holding.
     /// Answers [`Applied::DanteDocument`](crate::model::Applied::DanteDocument).
     PutDanteDocument(Vec<u8>),
+    /// A person's word that the receiver of the Dante line `uid` is set up
+    /// in Dante Controller, or that it is not. The host keeps it with the
+    /// line and checks nothing.
+    SetDanteSetUp { uid: [u8; 16], set_up: bool },
 }
 
 impl Change {
@@ -163,6 +167,7 @@ impl Change {
             | Change::SetDanteDelay { .. }
             | Change::SetDanteChain(_)
             | Change::PutDanteDocument(_)
+            | Change::SetDanteSetUp { .. }
             | Change::ClearEvents => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }
