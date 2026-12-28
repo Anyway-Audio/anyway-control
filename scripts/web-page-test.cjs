@@ -155,7 +155,7 @@ const near = (what, got, want) => {
     { ono: 4102, path: "Ch 2/Mute", role: "Mute", class: "OcaMute", owner: 4100 },
     { ono: 4103, path: "Ch 2/Level", role: "Level", class: "OcaLevelSensor", owner: 4100 },
     { ono: 4104, path: "Ch 2/Trim", role: "Trim", class: "OcaGain", owner: 4100 },
-    { ono: 4105, path: "Master", role: "Master", class: "OcaAudioLevelSensor", owner: 100 },
+    { ono: 4105, path: "Main", role: "Main", class: "OcaAudioLevelSensor", owner: 100 },
     { ono: 4106, path: "Name", role: "Name", class: "OcaStringActuator", owner: 100 },
     { ono: 1, path: "", role: "DeviceManager", class: "OcaDeviceManager", owner: 0 },
   ];

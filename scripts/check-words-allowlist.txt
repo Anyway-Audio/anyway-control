@@ -1,0 +1,9 @@
+# check-words allowlist: PATH-GLOB <TAB> REGEX <TAB> REASON (see check-words.sh)
+crates/anyway-control-nmos/*	master_enable	master_enable is a field of the AMWA IS-05 schema (the connection API), fixed by that standard
+crates/anyway-control-nmos/tests/fixtures/amwa/*	.	AMWA's own schemas and examples, copied as published
+crates/anyway-control-nmos/schemas/*	slaved	AMWA IS-04 schema text, copied as published
+tools/anyway-nmos-control/*	master_enable	master_enable is an IS-05 field name, in the mock device and the tool
+fuzz/fuzz_targets/nmos_take.rs	master_enable	master_enable is an IS-05 field name
+docs/design/plans/nmos-is08-is09.md	master_enable	master_enable is an IS-05 field name
+scripts/nmos-control-check.sh	ip link set .* master 	"master" is the iproute2 option that attaches a port to a bridge; no clock
+crates/anyway-control-nmos-net/*	master_enable	master_enable is an IS-05 field name, in the test device
