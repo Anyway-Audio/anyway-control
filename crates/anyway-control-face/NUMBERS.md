@@ -34,6 +34,7 @@ in `numbers.json` stays `true` while no ID is registered. Class version 2 for An
 | 4 | Reserved | The sound card's own class, if it needs one |
 | 5 | Reserved | The hub's aggregate class |
 | 6 | AnywaySecurity | Only on a server with secure control (`anyway-control-net`, feature `secure`, where the class is); role `Anyway Security`, object 64000, which is contract: a controller that may read nothing yet has to find it |
+| 7 | AnywayRoutes | Anyway Route's own, class version 1: role `Anyway Routes`, one method, m 3.1 ChangeEndpointChannelMap(endpoint, set, clear), which changes the entries it names and leaves the rest of the map as it stands. Only in engines that have it; a controller finds it by its role |
 | 0xFF00 to 0xFFFE | Testing | AES70-1-2024 6.2.2.5.3 Table 1 |
 
 Roles: `Streams` (the transport object, OcaMediaTransportApplication,
