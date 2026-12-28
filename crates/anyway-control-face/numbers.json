@@ -8,7 +8,7 @@
     "AnywayDevice": {
       "index": 2,
       "class_id": [1, 2, 65535, 0, 0, 2],
-      "class_version": 2,
+      "class_version": 3,
       "role": "Anyway Device",
       "object": 4097,
       "methods": {
@@ -27,7 +27,9 @@
         "SetPowerLossRestore": "3.13",
         "Restart": "3.14",
         "FactoryReset": "3.15",
-        "GetInstance": "3.16"
+        "GetInstance": "3.16",
+        "GetChecks": "3.17",
+        "GetReport": "3.18"
       },
       "properties": {
         "DeviceInfo": "3.1",
@@ -36,7 +38,8 @@
         "DeviceStates": "3.4",
         "Clock": "3.5",
         "PowerLossRestore": "3.6",
-        "Instance": "3.7"
+        "Instance": "3.7",
+        "Checks": "3.8"
       },
       "events": {
         "HistoryAdded": "3.1"
@@ -45,7 +48,7 @@
     "AnywayEngine": {
       "index": 3,
       "class_id": [1, 2, 65535, 0, 0, 3],
-      "class_version": 6,
+      "class_version": 7,
       "role": "Anyway Engine",
       "object": 4098,
       "methods": {
@@ -77,7 +80,8 @@
         "GetDanteDocument": "3.26",
         "PutDanteDocument": "3.27",
         "SetDanteSetUp": "3.28",
-        "GetAlertDetails": "3.40"
+        "GetAlertDetails": "3.40",
+        "GetClocksHeard": "3.41"
       },
       "properties": {
         "StreamsSeen": "3.1",
@@ -96,10 +100,33 @@
       "events": {
         "EventAdded": "3.1"
       }
+    },
+    "AnywayRoutes": {
+      "index": 7,
+      "class_id": [1, 2, 65535, 0, 0, 7],
+      "class_version": 2,
+      "role": "Anyway Routes",
+      "object": 64001,
+      "methods": {
+        "ChangeEndpointChannelMap": "3.1",
+        "Take": "3.2",
+        "GetSets": "3.3",
+        "GetSet": "3.4",
+        "PutSet": "3.5",
+        "GetPlace": "3.6",
+        "TakePlace": "3.7",
+        "GetPlaceState": "3.8",
+        "SetPlacePlays": "3.9"
+      },
+      "properties": {
+        "Sets": "3.1"
+      },
+      "events": {
+      }
     }
   },
-  "roles": {"streams": "Streams", "device": "Anyway Device", "engine": "Anyway Engine", "meters": "Meters", "input_levels": "Input Levels", "output_levels": "Output Levels", "receive_levels": "Receive Levels", "send_levels": "Send Levels"},
-  "txt": {"keys": ["anyway", "aid", "caps", "st", "fw"], "fw_max_len": 23, "key_max_len": 9},
+  "roles": {"streams": "Streams", "device": "Anyway Device", "engine": "Anyway Engine", "routes": "Anyway Routes", "identify": "Identify", "meters": "Meters", "input_levels": "Input Levels", "output_levels": "Output Levels", "receive_levels": "Receive Levels", "send_levels": "Send Levels"},
+  "txt": {"keys": ["anyway", "aid", "caps", "st", "fw", "place"], "fw_max_len": 23, "key_max_len": 9},
   "adaptation": {"identifier": "Anyway1", "stream": "anyway-route-stream 1", "send": "anyway-route-send 1", "legacy_stream": "cielo-stream 1", "legacy_send": "cielo-send 1"},
   "max_settable_ports": 64,
   "namespaces": {"nmos": "e25efd54-a575-49eb-bb0c-29a6bf29e2b4", "hardware_aid": "3fad98f0-0ef2-4bad-bc2c-067f3ecc10b1"},
@@ -110,6 +137,7 @@
     "reserved: card": 4,
     "reserved: hub": 5,
     "AnywaySecurity": 6,
+    "AnywayRoutes": 7,
     "testing: first": 65280,
     "testing: last": 65534
   },
@@ -118,7 +146,9 @@
     "Anyway Device": 4097,
     "Anyway Engine": 4098,
     "Control Network": 4099,
-    "Anyway Security": 64000
+    "Anyway Security": 64000,
+    "Anyway Routes": 64001,
+    "Identify": 64002
   },
   "caps": {
     "sends": 0,
@@ -208,6 +238,9 @@
     "no_input_device": 2,
     "store_older_copy": 3,
     "store_factory": 4,
+    "place_looking": 5,
+    "place_other_answers": 6,
+    "place_taken": 7,
     "card_first": 16,
     "card_last": 19
   },
@@ -311,5 +344,87 @@
     "count": 3,
     "duration": 4,
     "decimal": 5
+  },
+  "take_result": {
+    "not_done": 0,
+    "done": 1,
+    "changed_since": 2,
+    "no_such_output": 3,
+    "source_not_heard": 4,
+    "no_room": 5
+  },
+  "source_match": {
+    "none": 0,
+    "device": 1,
+    "session": 2,
+    "name": 3
+  },
+  "set_flags": {
+    "protected": 1,
+    "deleted": 2,
+    "undo": 4
+  },
+  "set_line": {
+    "route": 1,
+    "undo": 2,
+    "nothing": 65535
+  },
+  "place_state": {
+    "unknown": 0,
+    "plays": 1,
+    "looks": 2,
+    "silent": 3
+  },
+  "check_result": {
+    "not_checked": 0,
+    "good": 1,
+    "warn": 2,
+    "fail": 3
+  },
+  "alert": {
+    "route_first": 1,
+    "route_last": 127,
+    "clock_first": 128,
+    "clock_last": 255,
+    "two_of_one_name": 51,
+    "original_back": 52,
+    "place_taken": 53
+  },
+  "check": {
+    "multicast": 256,
+    "querier": 257,
+    "cable": 258,
+    "clock": 259,
+    "sound": 260,
+    "files": 261,
+    "discovery": 262,
+    "message": 263
+  },
+  "limits": {
+    "take_lines": 512,
+    "set_bytes": 262144,
+    "set_lines": 4096,
+    "set_name": 64,
+    "set_earlier": 8,
+    "sets": 64,
+    "sets_bytes": 1048576,
+    "takes_kept": 8,
+    "undos_kept": 4,
+    "place_bytes": 524288,
+    "report_bytes": 524288,
+    "place_number": 9007199254740991,
+    "checks": 64,
+    "delay_us_min": 1000,
+    "delay_us_max": 250000
+  },
+  "check_max_age": {
+    "multicast": 60,
+    "querier": 300,
+    "cable": 60,
+    "clock": 10,
+    "sound": 10,
+    "files": 3600,
+    "discovery": 60,
+    "message": 86400
   }
 }

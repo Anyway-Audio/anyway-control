@@ -23,8 +23,9 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 2 for AnywayDevice, 5 for AnywayEngine
-(versions 2 to 5 add members; earlier versions' are unchanged).
+in `numbers.json` stays `true` while no ID is registered. Class version 3 for AnywayDevice, 7 for
+AnywayEngine, 2 for AnywayRoutes (each version adds members; earlier
+versions' are unchanged).
 
 | Index | Class | Status |
 |---|---|---|
@@ -34,12 +35,14 @@ in `numbers.json` stays `true` while no ID is registered. Class version 2 for An
 | 4 | Reserved | The sound card's own class, if it needs one |
 | 5 | Reserved | The hub's aggregate class |
 | 6 | AnywaySecurity | Only on a server with secure control (`anyway-control-net`, feature `secure`, where the class is); role `Anyway Security`, object 64000, which is contract: a controller that may read nothing yet has to find it |
-| 7 | AnywayRoutes | Anyway Route's own, class version 1: role `Anyway Routes`, one method, m 3.1 ChangeEndpointChannelMap(endpoint, set, clear), which changes the entries it names and leaves the rest of the map as it stands. Only in engines that have it; a controller finds it by its role |
+| 7 | AnywayRoutes | Only in engines that have it; role `Anyway Routes`, object 64001 (class version 1 was Anyway Route's own, m 3.1 alone) |
 | 0xFF00 to 0xFFFE | Testing | AES70-1-2024 6.2.2.5.3 Table 1 |
 
 Roles: `Streams` (the transport object, OcaMediaTransportApplication,
 object 4096), `Anyway Device`, `Anyway Engine`, `Control Network` (the standard
-OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`. Controllers find objects
+OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`,
+`Anyway Routes`, `Identify` (a standard OcaIdentificationActuator, object
+64002, only where something can show the device; its Label says what). Controllers find objects
 by role; object numbers are not contract (`objects`).
 
 A device that measures levels (`meters::Meters`) has the block `Meters`
@@ -94,6 +97,9 @@ has them:
 | p 3.5 | Clock | Raised when more than the measured values change |
 | p 3.6 | PowerLossRestore | Raised whole |
 | p 3.7 | Instance | Never raised: it changes with the connection's end |
+| m 3.17 | GetChecks | Class version 3. Read; at most 64 checks: Kind (`check`, or an alert's number on a device without AnywayEngine), Result (`check_result`), Endpoint (0: the device), Age in seconds, Text, Parts. Nothing is started by asking |
+| m 3.18 | GetReport | Class version 3. Operate; the report, blanked, at most 512 KiB, and what its codes stand for, only of what AES70 shows already |
+| p 3.8 | Checks | Raised whole when a result or a text changes, at most once a second; not for an age |
 | e 3.1 | HistoryAdded | One line, with its Source |
 
 On the transport object (4096), ResetEndpointCounterSet needs Administer
@@ -159,6 +165,37 @@ DeletePort (AES70's own methods 3.1 and 3.2), which a device answers only
 with capability bit 17: AddPort adds a port after the last of its direction
 (at most `max_settable_ports`, 64, in each), DeletePort removes the last.
 
+Class version 7: m 3.41 GetClocksHeard(start, count), Read, answers the PTP
+clocks heard as the other pages: Address, Maker, Answered (else all of it is
+from what it announces), PortState (0 not known), StepsRemoved, and the
+clock. A read at 0 has the network asked anew, at most every 10 s. 3.29 to
+3.39 stay set aside.
+
+## AnywayRoutes members (level 3)
+
+| ID | Member | Need |
+|---|---|---|
+| m 3.1 | ChangeEndpointChannelMap(endpoint, set, clear) | Operate. Changes the entries it names and leaves the rest of the map as it stands |
+| m 3.2 | Take(take) | Operate. Class version 2, as all below. Up to 512 outputs' sources at once, all or none, with what each is expected to play now; per output a result (`take_result`) and by what its source was found (`source_match`). The same number again gives the same answer. No lines: the engine's own of the set named |
+| m 3.3 | GetSets() | Read. The list's number, and each set without its lines, marks of deleted ones (`set_flags`) included |
+| m 3.4 | GetSet(ID) | Read. ParameterOutOfRange: not here |
+| m 3.5 | PutSet(set) | Operate; Administer when it is or was protected. InvalidRequest: changed on another screen. Deleting is a set with flag 2 and no lines |
+| m 3.6 | GetPlace() | Administer. Device ID, number, version, patch and labels as text |
+| m 3.7 | TakePlace(place, known) | Administer. OK is "I am looking"; what comes of it is a device state. `known`: the highest number of the place read anywhere |
+| m 3.8 | GetPlaceState() | Read. Device ID, number, whether it plays (`place_state`), where the other one is: with GetInstance, the proof of who answers |
+| m 3.9 | SetPlacePlays(plays) | Administer. "Play here", or "Silence this one" |
+| p 3.1 | Sets | The list's number: read the list again |
+
+A place is a device ID with a number, which counts how often it was taken.
+The number decides only between engines that do not play yet: an engine that
+plays never falls silent by itself.
+
+A line of a set is a kind (`set_line`) and that kind's bytes, each number a
+Uint16: 1 is output, send (its place in the set's sends, from 0; 65535
+nothing) and channel; 2, in a set for Undo, the same and then the send and
+channel that must still play there. A kind not known is kept as it is and
+left out of a recall. The limits are in `limits`.
+
 ## AnywaySecurity members (level 3)
 
 Class version 1. The blobs are the messages of the crate `anyway-trust`.
@@ -191,7 +228,8 @@ machine, 2 an approved controller, 3 anyone else.
 After `txtvers=1`, `protovers=3` (and `path=` when not `/`), in this order:
 `anyway=1` (the version of the keys and of the device core), `aid=` (32
 lower-case hex digits), `caps=` and `st=` (lower-case hex, no leading
-zeros), `fw=` (`major.minor.build`, at most 23 characters). Keys at most 9
+zeros), `fw=` (`major.minor.build`, at most 23 characters), and `place=`
+(decimal, the number of the computer's place) when it is not 0. Keys at most 9
 characters. A reader ignores unknown keys and bits.
 
 ## Capability bits (`caps`)
@@ -262,7 +300,9 @@ that is on and held over the device's limit.
 
 1 needs a wired network, 2 no input device, 3 the store's newest copy did
 not read and the older one did, 4 neither copy read: factory settings.
-16 to 19 are kept for the sound card.
+5 looks for the computer whose place it is to take, 6 that one still
+answers and nothing was changed, 7 another has this one's place and it is
+silent. 16 to 19 are kept for the sound card.
 
 ## Adaptation data
 
@@ -327,10 +367,33 @@ here.
 PutDanteDocument's answer (`dante_document`): 1 the document given holds, 2
 the one that was here, 3 one made of both.
 
+## Alerts and checks (`alert`, `check`, `check_result`, `check_max_age`)
+
+A check is one thing looked at, with its result; an alert is a check that
+went wrong. One register of numbers for all products: 1 to 127 are Route's
+alerts, 128 to 255 Clock's, from 256 checks that are no alerts. Taken here
+for Route: 51 two devices of one name, 52 the device that another stands in
+for is back, 53 another computer has this one's place.
+
+| Kind | What was looked at | Result good for |
+|---|---|---|
+| 256 | Multicast arrives | 60 s |
+| 257 | A switch asks for listeners (a querier) | 300 s |
+| 258 | The cable: wired, its speed, its energy saving | 60 s |
+| 259 | The clock | 10 s |
+| 260 | The sound runs | 10 s |
+| 261 | The files can be saved | 1 h |
+| 262 | Devices find each other | 60 s |
+| 263 | The message address answers | 24 h |
+
+Results: 0 not checked, 1 good, 2 warn, 3 fail. Above 3, older than that,
+or a kind a device does not send: not checked.
+
 ## Latencies (`latency_kind`)
 
 1 a receiver's link offset, 2 a sender's fixed input latency, both in
-microseconds.
+microseconds. A receiver is listed only when its delay was chosen: 0 is
+automatic, 1,000 to 250,000 chosen (`limits`).
 
 ## Details of an alert (`detail_kind`)
 

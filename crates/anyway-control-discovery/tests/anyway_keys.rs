@@ -237,3 +237,31 @@ fn the_worst_oca_record_fits_a_constrained_responder_of_200_bytes() {
         .unwrap();
     assert!(ws.wire_len() > 200);
 }
+
+#[test]
+fn the_number_of_a_place_is_the_last_key_and_absent_when_it_is_0() {
+    let txt = |k: &AnywayKeys| {
+        let t = Txt::for_service(Transport::Tcp, None).unwrap();
+        t.with_anyway(k).unwrap().to_strings()
+    };
+    let none = txt(&keys());
+    assert!(!none.iter().any(|s| s.starts_with(b"place")));
+    let mut k = keys();
+    k.place = u64::MAX;
+    let with = txt(&k);
+    assert_eq!(with[..none.len()], none[..]);
+    assert_eq!(with[none.len()..], [b"place=18446744073709551615".to_vec()]);
+    assert_eq!(Txt::parse(with).anyway(), Some(k));
+    // One that is no number does not hide the device.
+    for bad in [
+        "place=",
+        "place",
+        "place=-1",
+        "place=1f",
+        "place=18446744073709551616",
+    ] {
+        let mut all = none.clone();
+        all.push(bad.as_bytes().to_vec());
+        assert_eq!(Txt::parse(all).anyway(), Some(keys()), "{bad}");
+    }
+}

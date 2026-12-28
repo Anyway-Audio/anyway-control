@@ -5,8 +5,10 @@
 //! are the register's, and the README lists every Provisional rule.
 
 use anyway_control_device::model::{ClassInfo, OCA_AGENT};
-use anyway_control_face::numbers::{self, class_index, device_members, engine_members};
-use anyway_control_face::{ANYWAY_DEVICE, ANYWAY_ENGINE};
+use anyway_control_face::numbers::{
+    self, class_index, device_members, engine_members, routes_members,
+};
+use anyway_control_face::{ANYWAY_DEVICE, ANYWAY_ENGINE, ANYWAY_ROUTES};
 
 #[test]
 fn numbers_json_equals_the_constants() {
@@ -57,6 +59,12 @@ fn the_classes_have_the_registers_members_ids_and_versions() {
             class_index::ENGINE,
             numbers::ENGINE_CLASS_VERSION,
         ),
+        (
+            &ANYWAY_ROUTES,
+            routes_members(),
+            class_index::ROUTES,
+            numbers::ROUTES_CLASS_VERSION,
+        ),
     ] {
         let got = members_of(class);
         for k in 0..3 {
@@ -82,6 +90,8 @@ fn a_withdrawn_or_reserved_index_is_not_reused() {
         class_index::ENGINE,
         class_index::RESERVED_CARD,
         class_index::RESERVED_HUB,
+        class_index::SECURITY,
+        class_index::ROUTES,
     ];
     for (i, a) in taken.iter().enumerate() {
         for b in &taken[i + 1..] {
@@ -93,7 +103,7 @@ fn a_withdrawn_or_reserved_index_is_not_reused() {
 
 #[test]
 fn every_member_number_is_used_once() {
-    for members in [device_members(), engine_members()] {
+    for members in [device_members(), engine_members(), routes_members()] {
         for list in members {
             for (i, a) in list.iter().enumerate() {
                 for b in &list[i + 1..] {
@@ -150,6 +160,16 @@ fn numbers_md_names_every_group_of_the_register() {
         "dante_carrier",
         "dante_document",
         "detail_kind",
+        "take_result",
+        "source_match",
+        "set_flags",
+        "set_line",
+        "place_state",
+        "check_result",
+        "alert",
+        "check",
+        "check_max_age",
+        "limits",
     ] {
         assert!(md.contains(&format!("`{key}`")), "NUMBERS.md lacks `{key}`");
     }

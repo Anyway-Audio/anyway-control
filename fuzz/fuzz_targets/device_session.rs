@@ -16,7 +16,7 @@ use anyway_control_device::controls::{Gain, Mute};
 use anyway_control_device::model::oca_device_manager;
 use anyway_control_device::ocp1::{decode_pdu, encode_pdu, Command, Framer, Pdu};
 use anyway_control_device::{Device, DeviceInfo, Limits};
-use anyway_control_face::testing::{VirtualEngine, VirtualHost};
+use anyway_control_face::testing::{VirtualEngine, VirtualHost, VirtualRoutes};
 use anyway_control_face::wire::{AlertDetailsEntry, DanteLinesEntry, PartEntry};
 use anyway_control_face::{build, FaceOptions, MutexCell};
 use libfuzzer_sys::fuzz_target;
@@ -46,6 +46,19 @@ fn device() -> Device {
         }]),
         ..VirtualEngine::default()
     }));
+    // The sets, the Take, the place, the checks and Identify likewise.
+    virtual_host.shapes.routes = Some(VirtualRoutes {
+        takes: true,
+        sets: Some(Vec::new()),
+        place: Some(Default::default()),
+        place_state: Some(Default::default()),
+        ..Default::default()
+    });
+    virtual_host.shapes.checks = Some(vec![Default::default()]);
+    virtual_host.shapes.report = Some(Default::default());
+    virtual_host.shapes.identify = Some("Screen".into());
+    virtual_host.shapes.send_gaps = true;
+    virtual_host.shapes.moves_sends = true;
     let host = MutexCell::new(virtual_host);
     // Every object lockable, the mode with the most to reach: one session
     // may then lock the whole device.

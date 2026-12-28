@@ -45,6 +45,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "shapes"
+path = "fuzz_targets/shapes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ocp1_value"
 path = "fuzz_targets/ocp1_value.rs"
 test = false

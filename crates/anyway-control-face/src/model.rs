@@ -513,6 +513,9 @@ pub enum Applied {
     DanteLine([u8; 16]),
     /// Whose Dante document holds now (`numbers::dante_document`).
     DanteDocument(u8),
+    /// What a Take did with each output, or why it did nothing.
+    #[cfg(feature = "engine")]
+    Take(crate::wire::TakeAnswerEntry),
 }
 
 /// Why a host refused an edit; it changed nothing.
@@ -618,4 +621,8 @@ pub enum Notice {
     ClockGuards,
     /// The Dante lines, or the state of one (AnywayEngine).
     DanteLines,
+    /// The sets kept (AnywayRoutes).
+    Sets,
+    /// A check's result or text, not its age alone.
+    Checks,
 }

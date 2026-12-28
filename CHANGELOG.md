@@ -9,6 +9,8 @@ note were written under the old names and stay as written.
 
 ## Unreleased
 
+- **Added** (`anyway-control-face`): the shapes of Anyway Route 1.0, each NotImplemented until a host does it. AnywayRoutes is in the face now (feature `engine`, class version 2, `Host::routes`): Take, the sets, a computer's place. AnywayDevice class version 3: GetChecks and GetReport. AnywayEngine class version 7: GetClocksHeard. A standard Identify object (`Host::identifies`), a send's address over SetEndpointAdaptationData (`Host::moves_sends`), a channel taken out of a send (`Host::takes_send_gaps`), device states 5 to 7, the register of alerts and checks, and `request`, a controller's calls of the new members. A host that implements none of it answers as before, but for the class versions.
+- **Added** (`anyway-control-discovery`): TXT `place=` (`AnywayKeys::place`). **Breaking**: `AnywayKeys` has a field more; `AnywayKeys::new` is unchanged.
 - **Added** (`anyway-control-face`, feature `engine`): SetDanteSetUp (AnywayEngine class version 6, method 3.28): a person's word that the receiver of a Dante line is set up in Dante Controller, kept with the line by the host, so that every controller reads it (flag 8, `dante_line_flags::SET_UP`). Nobody checks it, and it does not say that the receiver plays. The host gets `Change::SetDanteSetUp`; version 5's members are unchanged, and an engine of version 5 answers BadMethod.
 
 ## 0.1.0-beta.14 (2026-12-27), the Dante lines, what the alerts say as numbers, a quiet device read again within 30 s, a take that does not wait for a busy device

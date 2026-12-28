@@ -161,6 +161,19 @@ pub trait EngineFacts {
     fn alert_details(&self) -> Option<Vec<AlertDetailsEntry>> {
         None
     }
+    /// The PTP clocks heard on the network, those from `start` on, at most
+    /// `count`; a read at 0 has the network asked anew, at most every 10 s,
+    /// and what answers is there at the next. It only asks and sets
+    /// nothing. `None` (the default) answers NotImplemented.
+    fn clocks_heard(
+        &self,
+        start: u32,
+        count: u16,
+        out: &mut Vec<crate::wire::ClockHeardEntry>,
+    ) -> Option<Page> {
+        let _ = (start, count, out);
+        None
+    }
 }
 
 /// An entry's encoded length; `None` for one the bounds leave out.
@@ -689,6 +702,20 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
                     "Details",
                     "Vec<AnywayAlertDetails>",
                     TypeDesc::List(&TypeDesc::Struct(&ALERT_DETAILS)),
+                ),
+            ],
+        ),
+        method(
+            "GetClocksHeard",
+            g::GET_CLOCKS_HEARD,
+            &PAGE_IN,
+            &[
+                param("Total", "OcaUint32", TypeDesc::U32),
+                param("Generation", "OcaUint32", TypeDesc::U32),
+                param(
+                    "Clocks",
+                    "Vec<AnywayClockHeard>",
+                    TypeDesc::List(&TypeDesc::Struct(&crate::wire::CLOCK_HEARD)),
                 ),
             ],
         ),
@@ -1227,6 +1254,18 @@ impl Object for AnywayEngine {
                     details_page(all.ok_or(OcaStatus::NotImplemented)?, start, count);
                 // The generation is reserved: Alerts is what is raised.
                 output_page(out, total, 0, &page)
+            }
+            g::GET_CLOCKS_HEARD => {
+                let (start, count) = inputs::<(u32, u16)>(param_count, params)?;
+                let mut items = Vec::new();
+                let page = with(&*self.cell, |h| {
+                    facts(&*h, |e| {
+                        e.clocks_heard(start, count.min(PAGE_MAX), &mut items)
+                    })
+                })?
+                .ok_or(OcaStatus::NotImplemented)?;
+                items.truncate(usize::from(count.min(PAGE_MAX)));
+                output_page(out, page.total, page.generation, &items)
             }
             GET_LABEL => {
                 inputs::<()>(param_count, params)?;

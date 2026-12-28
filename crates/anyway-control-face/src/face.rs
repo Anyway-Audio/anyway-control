@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
+use anyway_control_device::controls::IdentificationActuator;
 use anyway_control_device::generated::OcaDeviceManager;
 use anyway_control_device::model::object_numbers::SUBSCRIPTION_MANAGER;
 use anyway_control_device::model::{
@@ -61,6 +62,12 @@ pub struct Face {
     pub control_network: Handle<ControlNetwork>,
     #[cfg(feature = "engine")]
     pub engine: Option<Handle<crate::engine::AnywayEngine>>,
+    /// The AnywayRoutes object, for a host with [`Host::routes`](crate::Host::routes).
+    #[cfg(feature = "engine")]
+    pub routes: Option<Handle<crate::routes::AnywayRoutes>>,
+    /// The Identify object, for a host that
+    /// [identifies](crate::Host::identifies).
+    pub identify: Option<Handle<IdentificationActuator>>,
 }
 
 /// Builds the face on `device`: the transport object (role `Streams`), the
@@ -93,11 +100,18 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
         host.with(|h| h.engine().is_some() && h.info().has_cap(crate::numbers::caps::ENGINE_FACTS));
     #[cfg(not(feature = "engine"))]
     let with_engine = false;
+    #[cfg(feature = "engine")]
+    let with_routes = host.with(|h| h.routes().is_some());
+    #[cfg(not(feature = "engine"))]
+    let with_routes = false;
+    let identifies = host.with(|h| h.identifies());
     let wanted = [
         (roles::STREAMS, true),
         (roles::DEVICE, true),
         (roles::CONTROL_NETWORK, true),
         (roles::ENGINE, with_engine),
+        (roles::ROUTES, with_routes),
+        (roles::IDENTIFY, identifies.is_some()),
     ];
     let tree = device.tree();
     let taken = tree
@@ -139,6 +153,26 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
             None
         }
     };
+    #[cfg(feature = "engine")]
+    let routes = if with_routes {
+        Some(place(
+            device,
+            objects::ROUTES,
+            roles::ROUTES,
+            crate::routes::AnywayRoutes::new(boxed(&host)),
+        )?)
+    } else {
+        None
+    };
+    let identify = match identifies {
+        Some(label) => Some(place(
+            device,
+            objects::IDENTIFY,
+            roles::IDENTIFY,
+            IdentificationActuator::new(label),
+        )?),
+        None => None,
+    };
     let manager = device.device_manager();
     let initial = host.with(|h| operational_state(h.device_states(), h.info().updating));
     let hook = ManagerHook { cell: boxed(&host) };
@@ -163,6 +197,9 @@ pub fn build<C: HostCell + Clone + Send + 'static>(
         control_network,
         #[cfg(feature = "engine")]
         engine,
+        #[cfg(feature = "engine")]
+        routes,
+        identify,
     })
 }
 
@@ -285,6 +322,9 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
         if any(&[Notice::Clock]) {
             shown.clock = Some(device::clock(&*h));
         }
+        if any(&[Notice::Checks]) {
+            shown.checks = device::checks(&*h);
+        }
         if any(&[Notice::PowerLossRestore]) {
             shown.power = Some(device::power_loss(&*h));
         }
@@ -293,6 +333,12 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
         } else {
             Vec::new()
         };
+        #[cfg(feature = "engine")]
+        let sets = any(&[Notice::Sets])
+            .then(|| crate::routes::sets_of(&*h))
+            .flatten();
+        #[cfg(not(feature = "engine"))]
+        let sets = ();
         #[cfg(feature = "engine")]
         let engine = h.engine().map(|e| {
             let mut s = crate::engine::EngineShown::default();
@@ -322,9 +368,9 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
         });
         #[cfg(not(feature = "engine"))]
         let engine = ();
-        (endpoints, ports, shown, operational, lines, engine)
+        (endpoints, ports, shown, operational, lines, (engine, sets))
     });
-    let (endpoints, ports, shown, operational, lines, engine) = found;
+    let (endpoints, ports, shown, operational, lines, (engine, sets)) = found;
     if let Some((endpoints, statuses)) = endpoints {
         dev.with(face.transport, |t, cx| t.tell(cx, endpoints, statuses));
     }
@@ -344,6 +390,10 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
     if let (Some(handle), Some(shown)) = (face.engine, engine) {
         dev.with(handle, |x, cx| x.tell(cx, shown));
     }
+    #[cfg(feature = "engine")]
+    if let Some(handle) = face.routes {
+        dev.with(handle, |x, cx| x.tell(cx, sets));
+    }
     #[cfg(not(feature = "engine"))]
-    let () = engine;
+    let ((), ()) = (engine, sets);
 }

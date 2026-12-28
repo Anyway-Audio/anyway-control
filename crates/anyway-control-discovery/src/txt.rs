@@ -371,6 +371,9 @@ pub struct AnywayKeys {
     pub st: u32,
     /// `fw=`: the firmware version.
     pub fw: String,
+    /// `place=`: the number of the computer's place; 0, not written: the
+    /// place was never taken.
+    pub place: u64,
 }
 
 impl AnywayKeys {
@@ -382,6 +385,7 @@ impl AnywayKeys {
             caps,
             st,
             fw: fw.into(),
+            place: 0,
         }
     }
 
@@ -456,7 +460,7 @@ impl fmt::Display for AnywayKeyError {
 impl core::error::Error for AnywayKeyError {}
 
 /// The Anyway keys, in the order they are written.
-const ANYWAY_KEYS: [&str; 5] = ["anyway", "aid", "caps", "st", "fw"];
+const ANYWAY_KEYS: [&str; 6] = ["anyway", "aid", "caps", "st", "fw", "place"];
 
 fn hex_digit(n: u8) -> u8 {
     b"0123456789abcdef"[usize::from(n & 15)]
@@ -464,7 +468,8 @@ fn hex_digit(n: u8) -> u8 {
 
 impl Txt {
     /// The record with the Anyway keys of `keys` added after those it has,
-    /// in the order `anyway`, `aid`, `caps`, `st`, `fw`.
+    /// in the order `anyway`, `aid`, `caps`, `st`, `fw`, and `place` when it
+    /// is not 0.
     ///
     /// # Errors
     ///
@@ -497,6 +502,10 @@ impl Txt {
         self.entries
             .push(entry("st", alloc::format!("{:x}", keys.st).into_bytes()));
         self.entries.push(entry("fw", fw.to_vec()));
+        if keys.place != 0 {
+            let place = alloc::format!("{}", keys.place).into_bytes();
+            self.entries.push(entry("place", place));
+        }
         if self.wire_len() > MAX_TXT_BYTES
             || self.entries.iter().any(|e| {
                 e.key.len() + e.value.as_ref().map_or(0, |v| v.len() + 1) > MAX_TXT_STRING_LEN
@@ -510,7 +519,8 @@ impl Txt {
     /// The Anyway keys of a received record, read leniently: `None` when
     /// `anyway` is absent or not a decimal number, or when `aid` is not 32
     /// hex digits (either case), `caps` or `st` not 1 to 8 hex digits, or
-    /// `fw` absent or longer than [`MAX_FW_LEN`]. Bits not known to the
+    /// `fw` absent or longer than [`MAX_FW_LEN`]. A `place` that is not a
+    /// decimal number reads as 0, and the other keys stand. Bits not known to the
     /// reader are kept as received, for it to ignore.
     pub fn anyway(&self) -> Option<AnywayKeys> {
         let version = self.number("anyway")?;
@@ -535,12 +545,16 @@ impl Txt {
         if fw.len() > MAX_FW_LEN {
             return None;
         }
+        let digits = |v: &&[u8]| !v.is_empty() && v.iter().all(u8::is_ascii_digit);
+        let place = self.get("place").and_then(TxtEntry::value).filter(digits);
+        let place = place.and_then(|v| core::str::from_utf8(v).ok()?.parse().ok());
         Some(AnywayKeys {
             version,
             aid,
             caps: hex32("caps")?,
             st: hex32("st")?,
             fw: String::from(core::str::from_utf8(fw).ok()?),
+            place: place.unwrap_or(0),
         })
     }
 }

@@ -615,6 +615,9 @@ wire! {
     }
 }
 
+mod shapes;
+pub use shapes::*;
+
 /// Writes one output; `DeviceError`, with `out` as it was, when it does
 /// not encode.
 pub(crate) fn output<T: Encode>(

@@ -261,7 +261,7 @@ fn the_objects_are_found_by_role_with_their_class_ids() {
         objects::DEVICE,
         anyway_control_device::model::MethodId {
             level: 3,
-            index: 17,
+            index: 19,
         },
         &(),
     );
@@ -1493,7 +1493,7 @@ fn the_instance_is_the_hosts_and_the_same_on_every_connection() {
             .unwrap();
         id.0.class_version
     };
-    assert_eq!(version(&mut viewer, &mut r), 2);
+    assert_eq!(version(&mut viewer, &mut r), 3);
     let read = |p: &mut Peer, r: &mut Rig| -> Result<([u8; 16],), OcaStatus> {
         p.call(&mut r.dev, objects::DEVICE, d::GET_INSTANCE, &())
     };
@@ -2293,7 +2293,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_6_and_says_its_metrics_url() {
+fn the_engine_is_class_version_7_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2304,7 +2304,7 @@ fn the_engine_is_class_version_6_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 6);
+    assert_eq!(id.class_version, 7);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
