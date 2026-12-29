@@ -140,6 +140,43 @@ pub enum Change {
     /// in Dante Controller, or that it is not. The host keeps it with the
     /// line and checks nothing.
     SetDanteSetUp { uid: [u8; 16], set_up: bool },
+    /// A Dante output block named `name` (class version 7), of `channels`
+    /// channels, sent by the engine `home` while it is heard; silent at
+    /// first. The face checks the name, 1 to 8 channels and a home that is
+    /// not zero; which sizes there are is the host's (it refuses others as
+    /// [`Refused::OutOfRange`](crate::model::Refused::OutOfRange)). The
+    /// host makes its number, address and session and answers
+    /// [`Applied::DanteLine`](crate::model::Applied::DanteLine) with its UID.
+    AddDanteBlock {
+        name: String,
+        channels: u16,
+        home: [u8; 16],
+    },
+    /// The block `uid`, which the face checked is there, named `name`.
+    RenameDanteBlock { uid: [u8; 16], name: String },
+    /// The label of channel `channel` (from 1, within the block) of the
+    /// block `uid`; empty: none.
+    SetDanteLabel {
+        uid: [u8; 16],
+        channel: u16,
+        label: String,
+    },
+    /// The delay of the block `uid`, 5 or 10 ms.
+    SetDanteBlockDelay { uid: [u8; 16], ms: u16 },
+    /// The engine that sends the block `uid` while it is heard, not zero.
+    SetDanteBlockHome { uid: [u8; 16], home: [u8; 16] },
+    /// This engine gives up to the engine `id`, now, the blocks it sends
+    /// that `id` would take; given its own ID, it takes over now what it
+    /// would otherwise take only at the next change (Take over now). The
+    /// face checks only that `id` is not zero.
+    TakeOverDanteBlocks([u8; 16]),
+    /// The engines that may send the Dante output blocks (class version
+    /// 7), first to last, each once, with its rank
+    /// (`numbers::dante_rank`): at most one primary and one secondary. What
+    /// SetDanteChain asks of an engine that has blocks; one of the form
+    /// without ranks ranks none. A host that knows no spares refuses more
+    /// than one ([`Refused::OutOfRange`](crate::model::Refused::OutOfRange)).
+    SetDanteBlockChain(Vec<([u8; 16], u8)>),
 }
 
 impl Change {
@@ -168,6 +205,13 @@ impl Change {
             | Change::SetDanteChain(_)
             | Change::PutDanteDocument(_)
             | Change::SetDanteSetUp { .. }
+            | Change::AddDanteBlock { .. }
+            | Change::RenameDanteBlock { .. }
+            | Change::SetDanteLabel { .. }
+            | Change::SetDanteBlockDelay { .. }
+            | Change::SetDanteBlockHome { .. }
+            | Change::TakeOverDanteBlocks(_)
+            | Change::SetDanteBlockChain(_)
             | Change::ClearEvents => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }

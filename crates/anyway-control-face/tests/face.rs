@@ -2293,7 +2293,7 @@ fn cleared(p: &mut Peer, r: &mut Rig) -> EventsClearedEntry {
 }
 
 #[test]
-fn the_engine_is_class_version_6_and_says_its_metrics_url() {
+fn the_engine_is_class_version_7_and_says_its_metrics_url() {
     let mut r = engine_rig();
     let mut viewer = r.peer(Role::Viewer);
     let (id,): (OcaClassIdentification,) = viewer
@@ -2304,7 +2304,7 @@ fn the_engine_is_class_version_6_and_says_its_metrics_url() {
             &(),
         )
         .unwrap();
-    assert_eq!(id.class_version, 6);
+    assert_eq!(id.class_version, 7);
     let (url,): (String,) = viewer
         .call(
             &mut r.dev,
@@ -4453,4 +4453,602 @@ fn a_no_read_write_lock_on_the_device_object_withholds_its_history_and_states() 
         .call(&mut r.dev, objects::DEVICE, d::GET_HISTORY, &(8u16,))
         .unwrap();
     assert_eq!(lines.len(), 1);
+}
+
+// The Dante output blocks (AnywayEngine class version 6).
+
+const PI_2: [u8; 16] = [0x0b, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+const DESK: [u8; 16] = [0x0c, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+fn pi_2() -> DanteEngineEntry {
+    DanteEngineEntry {
+        device_id: PI_2,
+        name: "Pi 2".into(),
+        kind: numbers::dante_engine_kind::NODE,
+        rank: numbers::dante_rank::NONE,
+        state: numbers::dante_carrier::SENDS,
+        max_blocks: 16,
+        max_channels: 128,
+        ..Default::default()
+    }
+}
+
+fn desk() -> DanteEngineEntry {
+    DanteEngineEntry {
+        device_id: DESK,
+        name: "Desk".into(),
+        kind: numbers::dante_engine_kind::CONDUCTOR,
+        rank: numbers::dante_rank::PRIMARY,
+        state: numbers::dante_carrier::READY,
+        max_blocks: 16,
+        max_channels: 128,
+        ..Default::default()
+    }
+}
+
+/// An engine of class version 6: it has blocks, and no lines.
+fn blocks_rig() -> Rig {
+    let r = rig_within(engine_rig().host, Limits::default());
+    r.host.lock().engine_mut().unwrap().dante_blocks = Some(DanteBlocksEntry {
+        chain: vec![pi_2(), desk()],
+        ..Default::default()
+    });
+    r
+}
+
+fn dante_blocks(p: &mut Peer, r: &mut Rig) -> DanteBlocksEntry {
+    blocks_page(p, r, 0, u16::MAX)
+}
+
+fn blocks_page(p: &mut Peer, r: &mut Rig, start: u32, count: u16) -> DanteBlocksEntry {
+    let method = numbers::engine::GET_DANTE_BLOCKS;
+    let (blocks,) = p
+        .call(&mut r.dev, objects::ENGINE, method, &(start, count))
+        .unwrap();
+    blocks
+}
+
+fn engine_call<P: anyway_control_device::ocp1::Params>(
+    p: &mut Peer,
+    r: &mut Rig,
+    method: anyway_control_device::model::MethodId,
+    given: &P,
+) -> OcaStatus {
+    match p.call::<_, ()>(&mut r.dev, objects::ENGINE, method, given) {
+        Ok(()) => OcaStatus::OK,
+        Err(e) => e,
+    }
+}
+
+fn add_block(
+    p: &mut Peer,
+    r: &mut Rig,
+    name: &str,
+    channels: u16,
+    home: [u8; 16],
+) -> Result<[u8; 16], OcaStatus> {
+    let given = (name.to_string(), channels, home);
+    let method = numbers::engine::ADD_DANTE_BLOCK;
+    let answer: Result<([u8; 16],), _> = p.call(&mut r.dev, objects::ENGINE, method, &given);
+    answer.map(|(uid,)| uid)
+}
+
+#[test]
+fn the_entries_of_the_dante_blocks_cross_the_wire_whole() {
+    use anyway_control_device::ocp1::Encode;
+    let channel = DanteBlockChannelEntry {
+        label: "Amp L".into(),
+        source: DanteSourceEntry {
+            stream: "Stage box : 1".into(),
+            origin: "192.0.2.20".into(),
+            session: 77,
+            channel: 3,
+        },
+        state: numbers::dante_source::SENT,
+        text: "late".into(),
+        late_ms: 25,
+    };
+    let block = DanteBlockEntry {
+        uid: [7; 16],
+        number: 3,
+        name: "Stage amps".into(),
+        group: "239.69.1.3".into(),
+        port: 5004,
+        channels: vec![channel; 8],
+        delay_ms: 10,
+        home: PI_2,
+        sender: DESK,
+        changes: u64::MAX,
+        state: numbers::dante_line::NOT_OUR_TURN,
+        flags: numbers::dante_line_flags::AWAY_FROM_HOME,
+        text: "Pi 2 is offline".into(),
+    };
+    let all = DanteBlocksEntry {
+        system: [5; 16],
+        chain: vec![pi_2(), desk()],
+        wait: 9,
+        total: 70,
+        generation: 12,
+        blocks: vec![block; 2],
+        text: "none".into(),
+    };
+    let mut bytes = Vec::new();
+    all.encode(&mut bytes).unwrap();
+    assert_eq!(from_bytes::<DanteBlocksEntry>(&bytes).unwrap(), all);
+    let names: Vec<&str> = DANTE_BLOCK_CHANNEL.fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, ["Label", "Source", "State", "Text", "Late"]);
+    let names: Vec<&str> = DANTE_ENGINE.fields.iter().map(|f| f.name).collect();
+    assert_eq!(
+        names,
+        [
+            "DeviceID",
+            "Name",
+            "Kind",
+            "Rank",
+            "State",
+            "Sends",
+            "MaxBlocks",
+            "MaxChannels"
+        ]
+    );
+    assert_eq!(DANTE_BLOCK.fields.len(), 13);
+    assert_eq!(DANTE_BLOCKS.fields.len(), 7);
+}
+
+#[test]
+fn a_dante_block_is_added_named_labelled_routed_and_moved_and_each_change_is_told() {
+    use anyway_control_face::numbers::{dante_source, engine as g};
+    let mut r = blocks_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let before = dante_blocks(&mut viewer, &mut r).generation;
+    let mut op = r.peer(Role::Operator);
+    let uid = add_block(&mut op, &mut r, "Stage amps", 8, PI_2).unwrap();
+    r.announce();
+    let told = notified(&mut viewer, &mut r);
+    let raised = value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_BLOCKS);
+    assert_eq!(raised, Some(before + 1), "once");
+    assert_eq!(
+        value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_LINES),
+        None
+    );
+    let all = dante_blocks(&mut viewer, &mut r);
+    assert_eq!((all.total, all.generation), (1, before + 1));
+    let b = &all.blocks[0];
+    assert_eq!((b.uid, b.name.as_str(), b.home), (uid, "Stage amps", PI_2));
+    assert_eq!((b.channels.len(), b.port), (8, 5004));
+
+    let ok = OcaStatus::OK;
+    let rename = (uid, "Stage amps 2".to_string());
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::RENAME_DANTE_BLOCK, &rename),
+        ok
+    );
+    let label = (uid, 1u16, "Amp L".to_string());
+    assert_eq!(engine_call(&mut op, &mut r, g::SET_DANTE_LABEL, &label), ok);
+    let source = DanteSourceEntry {
+        stream: "Stage box : 1".into(),
+        origin: "192.0.2.20".into(),
+        session: 77,
+        channel: 2,
+    };
+    let route = (uid, 1u16, source.clone());
+    assert_eq!(engine_call(&mut op, &mut r, g::SET_DANTE_ROUTE, &route), ok);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_BLOCK_DELAY, &(uid, 10u16)),
+        ok
+    );
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_BLOCK_HOME, &(uid, DESK)),
+        ok
+    );
+    let now = dante_blocks(&mut viewer, &mut r);
+    let b = &now.blocks[0];
+    assert_eq!(b.name, "Stage amps 2");
+    assert_eq!(b.channels[0].label, "Amp L");
+    assert_eq!(b.channels[0].source, source);
+    assert_eq!(b.channels[0].state, dante_source::SENT);
+    assert_eq!((b.delay_ms, b.home), (10, DESK));
+    assert_eq!(now.generation, before + 6, "each change is one");
+    // A label may be taken away.
+    let label = (uid, 1u16, String::new());
+    assert_eq!(engine_call(&mut op, &mut r, g::SET_DANTE_LABEL, &label), ok);
+    assert_eq!(
+        dante_blocks(&mut viewer, &mut r).blocks[0].channels[0].label,
+        ""
+    );
+
+    // The conductor takes over what it sends to it.
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::TAKE_OVER_DANTE_BLOCKS, &(DESK,)),
+        ok
+    );
+    assert_eq!(dante_blocks(&mut viewer, &mut r).blocks[0].sender, DESK);
+
+    let one = (uid,);
+    assert_eq!(engine_call(&mut op, &mut r, g::REMOVE_DANTE_LINE, &one), ok);
+    assert!(dante_blocks(&mut viewer, &mut r).blocks.is_empty());
+}
+
+#[test]
+fn what_a_dante_block_cannot_be_is_refused_by_its_status_and_changes_nothing() {
+    use anyway_control_face::numbers::engine as g;
+    use OcaStatus::{ParameterError, ParameterOutOfRange as Range};
+    let mut r = blocks_rig();
+    let mut op = r.peer(Role::Operator);
+    // The face refuses 0 and 9 only: which sizes there are is the engine's.
+    for channels in [0, 9] {
+        assert_eq!(
+            add_block(&mut op, &mut r, "Amps", channels, PI_2),
+            Err(Range)
+        );
+    }
+    assert_eq!(
+        add_block(&mut op, &mut r, "Amps", 3, PI_2),
+        Err(Range),
+        "the host's word"
+    );
+    assert_eq!(add_block(&mut op, &mut r, "", 2, PI_2), Err(ParameterError));
+    assert_eq!(
+        add_block(&mut op, &mut r, "a\nb", 2, PI_2),
+        Err(ParameterError)
+    );
+    let long = "x".repeat(256);
+    assert_eq!(add_block(&mut op, &mut r, &long, 2, PI_2), Err(Range));
+    assert_eq!(
+        add_block(&mut op, &mut r, "Amps", 2, [0; 16]),
+        Err(ParameterError)
+    );
+    assert!(dante_blocks(&mut op, &mut r).blocks.is_empty());
+
+    let uid = add_block(&mut op, &mut r, "Amps", 2, PI_2).unwrap();
+    let before = dante_blocks(&mut op, &mut r);
+    let label = |r: &mut Rig, p: &mut Peer, uid: [u8; 16], channel: u16, text: &str| {
+        engine_call(p, r, g::SET_DANTE_LABEL, &(uid, channel, text.to_string()))
+    };
+    assert_eq!(label(&mut r, &mut op, uid, 0, "Amp L"), Range);
+    assert_eq!(label(&mut r, &mut op, uid, 3, "Amp L"), Range);
+    assert_eq!(label(&mut r, &mut op, [9; 16], 1, "Amp L"), Range);
+    assert_eq!(label(&mut r, &mut op, uid, 1, "a\u{7}"), ParameterError);
+    let rename = |r: &mut Rig, p: &mut Peer, uid: [u8; 16], name: &str| {
+        engine_call(p, r, g::RENAME_DANTE_BLOCK, &(uid, name.to_string()))
+    };
+    assert_eq!(rename(&mut r, &mut op, uid, ""), ParameterError);
+    assert_eq!(rename(&mut r, &mut op, [9; 16], "Amps 2"), Range);
+    for ms in [0u16, 4, 6, 11] {
+        assert_eq!(
+            engine_call(&mut op, &mut r, g::SET_DANTE_BLOCK_DELAY, &(uid, ms)),
+            Range
+        );
+    }
+    let delay = ([9u8; 16], 5u16);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_BLOCK_DELAY, &delay),
+        Range
+    );
+    let home = (uid, [0u8; 16]);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_BLOCK_HOME, &home),
+        ParameterError
+    );
+    let home = ([9u8; 16], DESK);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_BLOCK_HOME, &home),
+        Range
+    );
+    let take = ([0u8; 16],);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::TAKE_OVER_DANTE_BLOCKS, &take),
+        ParameterError
+    );
+    let source = DanteSourceEntry {
+        stream: "Stage box : 1".into(),
+        origin: "192.0.2.20".into(),
+        session: 77,
+        channel: 1,
+    };
+    for channel in [0u16, 3] {
+        let route = (uid, channel, source.clone());
+        assert_eq!(
+            engine_call(&mut op, &mut r, g::SET_DANTE_ROUTE, &route),
+            Range
+        );
+    }
+    assert_eq!(dante_blocks(&mut op, &mut r), before, "nothing changed");
+}
+
+/// On the smallest device a page of the most blocks, of the most channels,
+/// with the longest names and labels, is one answer that ends no session.
+#[test]
+fn a_page_of_dante_blocks_with_the_longest_names_fits_one_answer() {
+    use anyway_control_device::ocp1::Encode;
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = 256 << 10;
+    let mut r = rig_within(engine_rig().host, limits);
+    let long = "é".repeat(30_000);
+    let channel = DanteBlockChannelEntry {
+        label: long.clone(),
+        source: DanteSourceEntry {
+            stream: long.clone(),
+            origin: long.clone(),
+            session: u64::MAX,
+            channel: u16::MAX,
+        },
+        state: 3,
+        text: long.clone(),
+        late_ms: u16::MAX,
+    };
+    let block = DanteBlockEntry {
+        name: long.clone(),
+        group: long.clone(),
+        channels: vec![channel; 20],
+        text: long.clone(),
+        ..Default::default()
+    };
+    let engine = DanteEngineEntry {
+        name: long.clone(),
+        ..Default::default()
+    };
+    r.host.lock().engine_mut().unwrap().dante_blocks = Some(DanteBlocksEntry {
+        blocks: vec![block; 70],
+        chain: vec![engine; 20],
+        text: long,
+        ..Default::default()
+    });
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let shown = dante_blocks(&mut viewer, &mut r);
+    assert_eq!((shown.blocks.len(), shown.chain.len()), (16, 16));
+    assert_eq!(usize::from(anyway_control_face::dante::PAGE_MAX), 16);
+    assert_eq!(shown.total, 70);
+    let b = &shown.blocks[15];
+    assert_eq!((b.channels.len(), b.name.len()), (8, 254));
+    assert_eq!(b.channels[7].label.len(), 254);
+    assert_eq!(b.channels[7].source.stream.len(), 254);
+    let mut bytes = Vec::new();
+    shown.encode(&mut bytes).unwrap();
+    assert!(bytes.len() < 160 << 10, "{} bytes", bytes.len());
+    assert!(r.dev.is_open(viewer.session()));
+}
+
+/// Class version 6 replaces the lines' own members by the blocks'; an
+/// engine of class version 5 (lines only) answers NotImplemented to the
+/// new ones; every change needs an operator.
+#[test]
+fn the_dante_blocks_need_an_operator_and_an_engine_that_does_them() {
+    use anyway_control_face::engine::method_need;
+    use anyway_control_face::numbers::engine as g;
+    let new = |p: &mut Peer, r: &mut Rig| -> Vec<OcaStatus> {
+        let page = (0u32, 1u16);
+        let read: Result<(DanteBlocksEntry,), _> =
+            p.call(&mut r.dev, objects::ENGINE, g::GET_DANTE_BLOCKS, &page);
+        let add = add_block(p, r, "Amps", 2, PI_2);
+        vec![
+            read.err().unwrap_or(OcaStatus::OK),
+            add.err().unwrap_or(OcaStatus::OK),
+            engine_call(p, r, g::RENAME_DANTE_BLOCK, &([1u8; 16], "A".to_string())),
+            engine_call(p, r, g::SET_DANTE_LABEL, &([1u8; 16], 1u16, String::new())),
+            engine_call(p, r, g::SET_DANTE_BLOCK_DELAY, &([1u8; 16], 5u16)),
+            engine_call(p, r, g::SET_DANTE_BLOCK_HOME, &([1u8; 16], DESK)),
+            engine_call(p, r, g::TAKE_OVER_DANTE_BLOCKS, &(DESK,)),
+        ]
+    };
+    // Class version 5: lines only.
+    let mut r = dante_rig();
+    let mut admin = r.peer(Role::Admin);
+    for answer in new(&mut admin, &mut r) {
+        assert_eq!(answer, OcaStatus::NotImplemented);
+    }
+    // No Dante at all.
+    let mut r = engine_rig();
+    let mut admin = r.peer(Role::Admin);
+    for answer in new(&mut admin, &mut r) {
+        assert_eq!(answer, OcaStatus::NotImplemented);
+    }
+
+    // Class version 6: the lines' own members are replaced.
+    let mut r = blocks_rig();
+    r.host.lock().engine_mut().unwrap().dante = Some(DanteLinesEntry::default());
+    let mut admin = r.peer(Role::Admin);
+    let page = (0u32, 1u16);
+    let read: Result<(DanteLinesEntry,), _> =
+        admin.call(&mut r.dev, objects::ENGINE, g::GET_DANTE_LINES, &page);
+    assert_eq!(read.err(), Some(OcaStatus::NotImplemented));
+    let add: Result<(DanteLineEntry,), _> = admin.call(
+        &mut r.dev,
+        objects::ENGINE,
+        g::ADD_DANTE_LINE,
+        &(amp(), 2u16),
+    );
+    assert_eq!(add.err(), Some(OcaStatus::NotImplemented));
+    let accept = ([1u8; 16], [2u8; 16]);
+    let not = OcaStatus::NotImplemented;
+    assert_eq!(
+        engine_call(&mut admin, &mut r, g::ACCEPT_DANTE_RECEIVER, &accept),
+        not
+    );
+    assert_eq!(
+        engine_call(&mut admin, &mut r, g::SET_DANTE_DELAY, &(5u16,)),
+        not
+    );
+    let uid = add_block(&mut admin, &mut r, "Amps", 2, PI_2).unwrap();
+    let set_up = (uid, true);
+    assert_eq!(
+        engine_call(&mut admin, &mut r, g::SET_DANTE_SET_UP, &set_up),
+        not
+    );
+    // The kept ones work on blocks.
+    let ok = OcaStatus::OK;
+    let one = (uid,);
+    assert_eq!(
+        engine_call(&mut admin, &mut r, g::REMOVE_DANTE_LINE, &one),
+        ok
+    );
+    assert!(dante_blocks(&mut admin, &mut r).blocks.is_empty());
+
+    // Every change needs an operator.
+    let mut viewer = r.peer(Role::Viewer);
+    for answer in new(&mut viewer, &mut r).into_iter().skip(1) {
+        assert_eq!(answer, OcaStatus::PermissionDenied);
+    }
+    assert_eq!(method_need(g::GET_DANTE_BLOCKS), Need::Read);
+    for (change, method) in [
+        (
+            Change::AddDanteBlock {
+                name: "Amps".into(),
+                channels: 2,
+                home: PI_2,
+            },
+            g::ADD_DANTE_BLOCK,
+        ),
+        (
+            Change::RenameDanteBlock {
+                uid: AID,
+                name: "Amps".into(),
+            },
+            g::RENAME_DANTE_BLOCK,
+        ),
+        (
+            Change::SetDanteLabel {
+                uid: AID,
+                channel: 1,
+                label: "Amp L".into(),
+            },
+            g::SET_DANTE_LABEL,
+        ),
+        (
+            Change::SetDanteBlockDelay { uid: AID, ms: 5 },
+            g::SET_DANTE_BLOCK_DELAY,
+        ),
+        (
+            Change::SetDanteBlockHome {
+                uid: AID,
+                home: DESK,
+            },
+            g::SET_DANTE_BLOCK_HOME,
+        ),
+        (Change::TakeOverDanteBlocks(DESK), g::TAKE_OVER_DANTE_BLOCKS),
+    ] {
+        assert_eq!(change.need(), Need::Operate);
+        assert_eq!(method_need(method), Need::Operate);
+    }
+}
+
+/// The seconds until a block can be added are no change of the blocks.
+#[test]
+fn the_seconds_left_are_no_change_of_the_dante_blocks() {
+    use anyway_control_face::numbers::engine as g;
+    let mut r = blocks_rig();
+    let mut viewer = r.peer(Role::Viewer);
+    subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
+    let before = dante_blocks(&mut viewer, &mut r).generation;
+    let mut raised = Vec::new();
+    for left in (0..=5u16).rev() {
+        let mut host = r.host.lock();
+        host.engine_mut()
+            .unwrap()
+            .dante_blocks
+            .as_mut()
+            .unwrap()
+            .wait = left;
+        drop(host);
+        r.announce();
+        let told = notified(&mut viewer, &mut r);
+        raised.extend(value::<u32>(&told, objects::ENGINE, g::PROP_DANTE_BLOCKS));
+        assert_eq!(dante_blocks(&mut viewer, &mut r).wait, left, "it is read");
+    }
+    assert!(raised.len() <= 1, "{raised:?}");
+    assert!(dante_blocks(&mut viewer, &mut r).generation <= before + 1);
+}
+
+/// Class version 7's SetDanteChain carries a rank for each engine; the form
+/// of version 5, without ranks, ranks none.
+#[test]
+fn the_chain_of_the_dante_blocks_has_a_rank_for_each_engine() {
+    use anyway_control_face::numbers::{dante_rank, engine as g};
+    use OcaStatus::{ParameterError, ParameterOutOfRange as Range};
+    let mut r = blocks_rig();
+    let mut op = r.peer(Role::Operator);
+    let ok = OcaStatus::OK;
+    let ranked = (
+        vec![DESK, PI_2],
+        vec![dante_rank::PRIMARY, dante_rank::NONE],
+    );
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &ranked),
+        ok
+    );
+    let chain = dante_blocks(&mut op, &mut r).chain;
+    let got: Vec<_> = chain.iter().map(|e| (e.device_id, e.rank)).collect();
+    assert_eq!(got, [(DESK, dante_rank::PRIMARY), (PI_2, dante_rank::NONE)]);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &(vec![PI_2],)),
+        ok
+    );
+    let chain = dante_blocks(&mut op, &mut r).chain;
+    assert_eq!((chain.len(), chain[0].rank), (1, dante_rank::NONE));
+    let before = dante_blocks(&mut op, &mut r);
+    let short = (vec![DESK, PI_2], vec![dante_rank::PRIMARY]);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &short),
+        ParameterError
+    );
+    let two = (vec![DESK, PI_2], vec![dante_rank::PRIMARY; 2]);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &two),
+        ParameterError
+    );
+    let odd = (vec![DESK], vec![3u8]);
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &odd),
+        Range
+    );
+    assert_eq!(dante_blocks(&mut op, &mut r), before, "nothing changed");
+
+    // The lines know no ranks.
+    let mut r = dante_rig();
+    let mut op = r.peer(Role::Operator);
+    let ranked = (vec![AID], vec![dante_rank::PRIMARY]);
+    let not = OcaStatus::NotImplemented;
+    assert_eq!(
+        engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &ranked),
+        not
+    );
+    let plain = (vec![AID], vec![dante_rank::NONE]);
+    assert_eq!(engine_call(&mut op, &mut r, g::SET_DANTE_CHAIN, &plain), ok);
+}
+
+/// A label is written in a list: no comma, no line break; a name has no
+/// line break; both at most as long as any other name.
+#[test]
+fn a_label_or_a_name_that_would_break_a_list_is_refused() {
+    use anyway_control_face::numbers::engine as g;
+    use OcaStatus::{ParameterError, ParameterOutOfRange as Range};
+    let mut r = blocks_rig();
+    let mut op = r.peer(Role::Operator);
+    let uid = add_block(&mut op, &mut r, "Amps", 2, PI_2).unwrap();
+    let before = dante_blocks(&mut op, &mut r);
+    let label = |r: &mut Rig, p: &mut Peer, text: &str| {
+        engine_call(p, r, g::SET_DANTE_LABEL, &(uid, 1u16, text.to_string()))
+    };
+    for bad in ["Amp L, R", "Amp\rL", "Amp\nL"] {
+        assert_eq!(label(&mut r, &mut op, bad), ParameterError, "{bad:?}");
+    }
+    let longest = "x".repeat(anyway_control_device::MAX_TEXT_LEN);
+    assert_eq!(label(&mut r, &mut op, &(longest.clone() + "x")), Range);
+    for bad in ["Amps\r", "Amps\n2"] {
+        let rename = (uid, bad.to_string());
+        let answer = engine_call(&mut op, &mut r, g::RENAME_DANTE_BLOCK, &rename);
+        assert_eq!(answer, ParameterError, "{bad:?}");
+        assert_eq!(
+            add_block(&mut op, &mut r, bad, 2, PI_2),
+            Err(ParameterError)
+        );
+    }
+    assert_eq!(dante_blocks(&mut op, &mut r), before, "nothing changed");
+    assert_eq!(label(&mut r, &mut op, &longest), OcaStatus::OK);
+    // A comma in a block's name is the name's own.
+    let rename = (uid, "Amps, stage".to_string());
+    let answer = engine_call(&mut op, &mut r, g::RENAME_DANTE_BLOCK, &rename);
+    assert_eq!(answer, OcaStatus::OK);
 }
