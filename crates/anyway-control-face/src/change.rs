@@ -177,6 +177,22 @@ pub enum Change {
     /// without ranks ranks none. A host that knows no spares refuses more
     /// than one ([`Refused::OutOfRange`](crate::model::Refused::OutOfRange)).
     SetDanteBlockChain(Vec<([u8; 16], u8)>),
+    /// The blocks, top first (class version 7): each UID once, none zero,
+    /// at most 256. The first has the best place when engines go offline.
+    /// A UID the host does not know is the host's to refuse
+    /// ([`Refused::Unknown`](crate::model::Refused::Unknown)); a block the
+    /// list leaves out keeps its place after those named.
+    ///
+    /// `take_over` is true when the person confirmed that the block
+    /// dragged takes over at once: the host does a scoped fresh placement
+    /// in the same change of the document.
+    SetDanteBlockOrder {
+        uids: Vec<[u8; 16]>,
+        take_over: bool,
+    },
+    /// Blocks back to their homes, the rest where they fit best (class
+    /// version 7). What moves is silent for a moment.
+    RebalanceDanteBlocks,
 }
 
 impl Change {
@@ -212,6 +228,8 @@ impl Change {
             | Change::SetDanteBlockHome { .. }
             | Change::TakeOverDanteBlocks(_)
             | Change::SetDanteBlockChain(_)
+            | Change::SetDanteBlockOrder { .. }
+            | Change::RebalanceDanteBlocks
             | Change::ClearEvents => Need::Operate,
             Change::Rename(_)
             | Change::SetLabel { .. }

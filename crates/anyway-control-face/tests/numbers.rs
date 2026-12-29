@@ -150,6 +150,7 @@ fn numbers_md_names_every_group_of_the_register() {
         "dante_carrier",
         "dante_engine_kind",
         "dante_rank",
+        "dante_fit",
         "dante_document",
         "detail_kind",
     ] {

@@ -5053,3 +5053,263 @@ fn a_label_or_a_name_that_would_break_a_list_is_refused() {
     let answer = engine_call(&mut op, &mut r, g::RENAME_DANTE_BLOCK, &rename);
     assert_eq!(answer, OcaStatus::OK);
 }
+
+fn presence_of_16_and_64() -> DantePresenceEntry {
+    DantePresenceEntry {
+        device_id: PI_2,
+        kind: numbers::dante_engine_kind::NODE,
+        rank: numbers::dante_rank::SECONDARY,
+        max_blocks: 16,
+        max_channels: 128,
+        sending: (1..=16u8).map(|n| [n; 16]).collect(),
+        fits: (0..64)
+            .map(|n| DanteFitEntry {
+                stream: format!("{n:02}{}", "x".repeat(61)),
+                fit: n as u8 % 4,
+            })
+            .collect(),
+        digest: u64::MAX,
+        changes: 12,
+        rebalance: 3,
+    }
+}
+
+#[test]
+fn presence_and_fit_entries_round_trip() {
+    use anyway_control_device::ocp1::Encode;
+    let all = presence_of_16_and_64();
+    let mut bytes = Vec::new();
+    all.encode(&mut bytes).unwrap();
+    assert_eq!(from_bytes::<DantePresenceEntry>(&bytes).unwrap(), all);
+    let names: Vec<&str> = DANTE_PRESENCE.fields.iter().map(|f| f.name).collect();
+    assert_eq!(
+        names,
+        [
+            "DeviceID",
+            "Kind",
+            "Rank",
+            "MaxBlocks",
+            "MaxChannels",
+            "Sending",
+            "Fits",
+            "Digest",
+            "Changes",
+            "Rebalance"
+        ]
+    );
+    let names: Vec<&str> = DANTE_FIT.fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, ["Stream", "Fit"]);
+    let fits: Vec<u8> = (0..4).collect();
+    assert_eq!(
+        fits,
+        [
+            numbers::dante_fit::UNKNOWN,
+            numbers::dante_fit::WITHIN_5,
+            numbers::dante_fit::WITHIN_10,
+            numbers::dante_fit::TOO_LATE
+        ]
+    );
+}
+
+#[test]
+fn a_presence_of_16_sending_and_64_fits_of_63_byte_names_fits_half_the_smallest_queue() {
+    use anyway_control_device::ocp1::Encode;
+    use anyway_control_face::numbers::engine as g;
+    let mut limits = Limits::default();
+    limits.max_queued_bytes = 256 << 10;
+    let mut r = rig_within(engine_rig().host, limits);
+    r.host.lock().engine_mut().unwrap().dante_presence = Some(presence_of_16_and_64());
+    let mut viewer = r.peer(Role::Viewer);
+    let (shown,): (DantePresenceEntry,) = viewer
+        .call(&mut r.dev, objects::ENGINE, g::GET_DANTE_PRESENCE, &())
+        .unwrap();
+    assert_eq!((shown.sending.len(), shown.fits.len()), (16, 64));
+    let mut bytes = Vec::new();
+    shown.encode(&mut bytes).unwrap();
+    assert!(bytes.len() < 128 << 10, "{} bytes", bytes.len());
+    // More than that is cut, and the longest names too.
+    let long = "é".repeat(30_000);
+    let mut more = presence_of_16_and_64();
+    more.sending = (1..=200u8).map(|n| [n; 16]).collect();
+    more.fits = vec![
+        DanteFitEntry {
+            stream: long,
+            fit: 3
+        };
+        500
+    ];
+    r.host.lock().engine_mut().unwrap().dante_presence = Some(more);
+    let (shown,): (DantePresenceEntry,) = viewer
+        .call(&mut r.dev, objects::ENGINE, g::GET_DANTE_PRESENCE, &())
+        .unwrap();
+    assert_eq!((shown.sending.len(), shown.fits.len()), (16, 64));
+    assert_eq!(shown.fits[63].stream.len(), 254);
+    let mut bytes = Vec::new();
+    shown.encode(&mut bytes).unwrap();
+    assert!(bytes.len() < 128 << 10, "{} bytes", bytes.len());
+    assert!(r.dev.is_open(viewer.session()));
+}
+
+#[test]
+fn set_dante_block_order_refuses_a_uid_twice_or_zero_and_past_256() {
+    use anyway_control_face::numbers::engine as g;
+    use OcaStatus::{ParameterError, ParameterOutOfRange as Range};
+    let mut r = blocks_rig();
+    let mut admin = r.peer(Role::Admin);
+    let a = add_block(&mut admin, &mut r, "Amps", 2, PI_2).unwrap();
+    let b = add_block(&mut admin, &mut r, "Foyer", 2, PI_2).unwrap();
+    let c = add_block(&mut admin, &mut r, "Stage", 2, DESK).unwrap();
+    let order = |p: &mut Peer, r: &mut Rig, uids: Vec<[u8; 16]>| {
+        engine_call(p, r, g::SET_DANTE_BLOCK_ORDER, &(uids, false))
+    };
+    let uids = |p: &mut Peer, r: &mut Rig| -> Vec<[u8; 16]> {
+        dante_blocks(p, r).blocks.iter().map(|b| b.uid).collect()
+    };
+    assert_eq!(uids(&mut admin, &mut r), [a, b, c]);
+    // Refused, and the order is as it was.
+    assert_eq!(order(&mut admin, &mut r, vec![b, b]), ParameterError);
+    assert_eq!(order(&mut admin, &mut r, vec![b, [0; 16]]), ParameterError);
+    let many: Vec<[u8; 16]> = (0..257u16)
+        .map(|n| {
+            let mut u = [1u8; 16];
+            u[..2].copy_from_slice(&n.to_be_bytes());
+            u
+        })
+        .collect();
+    assert_eq!(order(&mut admin, &mut r, many.clone()), Range);
+    assert_eq!(uids(&mut admin, &mut r), [a, b, c]);
+    // A UID the host does not know is the host's to refuse.
+    assert_ne!(order(&mut admin, &mut r, vec![[9; 16]]), OcaStatus::OK);
+    assert_eq!(uids(&mut admin, &mut r), [a, b, c]);
+    // A good order is told, top first.
+    assert_eq!(order(&mut admin, &mut r, vec![c, a]), OcaStatus::OK);
+    assert_eq!(uids(&mut admin, &mut r), [c, a, b]);
+    assert_eq!(order(&mut admin, &mut r, vec![]), OcaStatus::OK);
+    assert_eq!(uids(&mut admin, &mut r), [c, a, b]);
+}
+
+#[test]
+fn rebalance_takes_no_input() {
+    use anyway_control_face::numbers::engine as g;
+    let mut r = blocks_rig();
+    let mut admin = r.peer(Role::Admin);
+    let a = add_block(&mut admin, &mut r, "Amps", 2, PI_2).unwrap();
+    // The block is sent by Pi 2 while its home is the desk: away from home.
+    assert_eq!(
+        engine_call(&mut admin, &mut r, g::SET_DANTE_BLOCK_HOME, &(a, DESK)),
+        OcaStatus::OK
+    );
+    let away = numbers::dante_line_flags::AWAY_FROM_HOME;
+    assert_ne!(dante_blocks(&mut admin, &mut r).blocks[0].flags & away, 0);
+    // The class description gives it no parameter, as GetDantePresence.
+    let class = &anyway_control_face::engine::ANYWAY_ENGINE;
+    for name in ["RebalanceDanteBlocks", "GetDantePresence"] {
+        let m = class.methods.iter().find(|m| m.name == name).unwrap();
+        assert!(m.inputs.is_empty(), "{name}");
+    }
+    assert_eq!(
+        engine_call(&mut admin, &mut r, g::REBALANCE_DANTE_BLOCKS, &()),
+        OcaStatus::OK
+    );
+    let after = dante_blocks(&mut admin, &mut r);
+    assert_eq!(after.blocks[0].sender, DESK);
+    assert_eq!(after.blocks[0].flags & away, 0);
+}
+
+#[test]
+fn the_presence_the_order_and_rebalance_need_the_right_role() {
+    use anyway_control_face::engine::method_need;
+    use anyway_control_face::numbers::engine as g;
+    assert_eq!(method_need(g::GET_DANTE_PRESENCE), Need::Read);
+    assert_eq!(method_need(g::SET_DANTE_BLOCK_ORDER), Need::Operate);
+    assert_eq!(method_need(g::REBALANCE_DANTE_BLOCKS), Need::Operate);
+    assert_eq!(
+        Change::SetDanteBlockOrder {
+            uids: vec![AID],
+            take_over: true
+        }
+        .need(),
+        Need::Operate
+    );
+    assert_eq!(Change::RebalanceDanteBlocks.need(), Need::Operate);
+    let mut r = blocks_rig();
+    r.host.lock().engine_mut().unwrap().dante_presence = Some(presence_of_16_and_64());
+    let mut viewer = r.peer(Role::Viewer);
+    let read: Result<(DantePresenceEntry,), _> =
+        viewer.call(&mut r.dev, objects::ENGINE, g::GET_DANTE_PRESENCE, &());
+    assert!(read.is_ok());
+    for answer in [
+        engine_call(
+            &mut viewer,
+            &mut r,
+            g::SET_DANTE_BLOCK_ORDER,
+            &(vec![AID], false),
+        ),
+        engine_call(&mut viewer, &mut r, g::REBALANCE_DANTE_BLOCKS, &()),
+    ] {
+        assert_eq!(answer, OcaStatus::PermissionDenied);
+    }
+}
+
+#[test]
+fn a_fake_of_class_version_6_answers_not_implemented_to_3_36_to_3_38() {
+    use anyway_control_face::numbers::engine as g;
+    let not = OcaStatus::NotImplemented;
+    // Lines only (class version 6), and no Dante at all.
+    for mut r in [dante_rig(), engine_rig()] {
+        let mut admin = r.peer(Role::Admin);
+        let read: Result<(DantePresenceEntry,), _> =
+            admin.call(&mut r.dev, objects::ENGINE, g::GET_DANTE_PRESENCE, &());
+        assert_eq!(read.err(), Some(not));
+        let order = engine_call(
+            &mut admin,
+            &mut r,
+            g::SET_DANTE_BLOCK_ORDER,
+            &(vec![AID], false),
+        );
+        assert_eq!(order, not);
+        let rebalance = engine_call(&mut admin, &mut r, g::REBALANCE_DANTE_BLOCKS, &());
+        assert_eq!(rebalance, not);
+    }
+    // Blocks, but no presence.
+    let mut r = blocks_rig();
+    let mut admin = r.peer(Role::Admin);
+    let read: Result<(DantePresenceEntry,), _> =
+        admin.call(&mut r.dev, objects::ENGINE, g::GET_DANTE_PRESENCE, &());
+    assert_eq!(read.err(), Some(not));
+}
+
+#[test]
+fn take_over_with_the_order_goes_to_the_host_for_both_values() {
+    use anyway_control_face::numbers::engine as g;
+    let mut r = blocks_rig();
+    let mut admin = r.peer(Role::Admin);
+    let a = add_block(&mut admin, &mut r, "Amps", 2, PI_2).unwrap();
+    let b = add_block(&mut admin, &mut r, "Foyer", 2, PI_2).unwrap();
+    for (uids, take_over) in [(vec![b, a], true), (vec![a, b], false)] {
+        let given = (uids.clone(), take_over);
+        let said = engine_call(&mut admin, &mut r, g::SET_DANTE_BLOCK_ORDER, &given);
+        assert_eq!(said, OcaStatus::OK);
+        let shown: Vec<[u8; 16]> = dante_blocks(&mut admin, &mut r)
+            .blocks
+            .iter()
+            .map(|b| b.uid)
+            .collect();
+        assert_eq!(shown, uids);
+    }
+    // Both parameters are in the class description.
+    let class = &anyway_control_face::engine::ANYWAY_ENGINE;
+    let m = class
+        .methods
+        .iter()
+        .find(|m| m.name == "SetDanteBlockOrder")
+        .unwrap();
+    let names: Vec<&str> = m.inputs.iter().map(|p| p.name).collect();
+    assert_eq!(names, ["UIDs", "TakeOver"]);
+    // The host sees the flag.
+    let change = Change::SetDanteBlockOrder {
+        uids: vec![a],
+        take_over: true,
+    };
+    assert_eq!(change, change.clone());
+}

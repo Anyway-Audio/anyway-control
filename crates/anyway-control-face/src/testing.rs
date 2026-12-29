@@ -1260,7 +1260,9 @@ impl VirtualHost {
             | Change::SetDanteBlockDelay { .. }
             | Change::SetDanteBlockHome { .. }
             | Change::TakeOverDanteBlocks(_)
-            | Change::SetDanteBlockChain(_)) => {
+            | Change::SetDanteBlockChain(_)
+            | Change::SetDanteBlockOrder { .. }
+            | Change::RebalanceDanteBlocks) => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 let applied = e.edit_dante(change)?;
                 self.notices.push(Notice::DanteLines);
@@ -1352,6 +1354,9 @@ pub struct VirtualEngine {
     /// none. An engine with them answers NotImplemented to the lines' own
     /// members, and the members kept work on them.
     pub dante_blocks: Option<crate::wire::DanteBlocksEntry>,
+    /// What it tells another engine of the chain (GetDantePresence); `None`,
+    /// it answers NotImplemented.
+    pub dante_presence: Option<crate::wire::DantePresenceEntry>,
     /// What its alerts say as numbers and details; `None`, it numbers
     /// nothing.
     pub alert_details: Option<Vec<crate::wire::AlertDetailsEntry>>,
@@ -1581,6 +1586,26 @@ impl VirtualEngine {
                     away(b);
                 }
             }
+            // The blocks named come first, in that order; the others keep
+            // theirs after them.
+            Change::SetDanteBlockOrder { uids, .. } => {
+                if uids.iter().any(|u| at(d, *u).is_err()) {
+                    return Err(Refused::Unknown);
+                }
+                let mut first = Vec::new();
+                for u in &uids {
+                    first.push(d.blocks.remove(at(d, *u)?));
+                }
+                first.append(&mut d.blocks);
+                d.blocks = first;
+            }
+            // Each block back with its home.
+            Change::RebalanceDanteBlocks => {
+                for b in d.blocks.iter_mut() {
+                    b.sender = b.home;
+                    away(b);
+                }
+            }
             Change::SetDanteBlockChain(ranked) => {
                 if ranked.len() > 2 {
                     return Err(Refused::OutOfRange);
@@ -1725,6 +1750,10 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn dante_blocks(&self) -> Option<crate::wire::DanteBlocksEntry> {
         self.dante_blocks.clone()
+    }
+
+    fn dante_presence(&self) -> Option<crate::wire::DantePresenceEntry> {
+        self.dante_presence.clone()
     }
 
     fn alert_details(&self) -> Option<Vec<crate::wire::AlertDetailsEntry>> {
@@ -1936,6 +1965,8 @@ impl Host for VirtualHost {
                 | Change::SetDanteBlockHome { .. }
                 | Change::TakeOverDanteBlocks(_)
                 | Change::SetDanteBlockChain(_)
+                | Change::SetDanteBlockOrder { .. }
+                | Change::RebalanceDanteBlocks
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();

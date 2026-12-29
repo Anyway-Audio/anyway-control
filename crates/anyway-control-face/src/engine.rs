@@ -57,11 +57,11 @@ use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
     output, output_page, AcknowledgedAlertEntry, AlertDetailsEntry, AlertEntry, ClockPointEntry,
-    DanteBlocksEntry, DanteLinesEntry, DanteReceiverEntry, DanteSourceEntry, EventEntry,
-    EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
+    DanteBlocksEntry, DanteLinesEntry, DantePresenceEntry, DanteReceiverEntry, DanteSourceEntry,
+    EventEntry, EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
     StreamSeenEntry, TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, ALERT_DETAILS, CLOCK_POINT,
-    DANTE_BLOCKS, DANTE_LINE, DANTE_LINES, DANTE_RECEIVER, DANTE_SOURCE, EVENT, EVENTS_CLEARED,
-    FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
+    DANTE_BLOCKS, DANTE_LINE, DANTE_LINES, DANTE_PRESENCE, DANTE_RECEIVER, DANTE_SOURCE, EVENT,
+    EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
 };
 
 /// The most items one page carries.
@@ -170,6 +170,13 @@ pub trait EngineFacts {
     /// [`Notice::DanteLines`](crate::model::Notice::DanteLines) when
     /// anything in it changes.
     fn dante_blocks(&self) -> Option<DanteBlocksEntry> {
+        None
+    }
+    /// What another engine of the chain needs to place blocks on this one
+    /// (class version 7; the face cuts it to what an answer holds); `None`
+    /// (the default) for an engine that has no blocks: GetDantePresence
+    /// answers NotImplemented.
+    fn dante_presence(&self) -> Option<DantePresenceEntry> {
         None
     }
     /// What the alerts raised now say, as numbers and details, in the order
@@ -759,6 +766,26 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[],
         ),
         method(
+            "GetDantePresence",
+            g::GET_DANTE_PRESENCE,
+            &[],
+            &[param(
+                "Presence",
+                "AnywayDantePresence",
+                TypeDesc::Struct(&DANTE_PRESENCE),
+            )],
+        ),
+        method(
+            "SetDanteBlockOrder",
+            g::SET_DANTE_BLOCK_ORDER,
+            &[
+                param("UIDs", "Vec<OcaBlobFixedLen<16>>", TypeDesc::List(&ID)),
+                param("TakeOver", "OcaBoolean", TypeDesc::Bool),
+            ],
+            &[],
+        ),
+        method("RebalanceDanteBlocks", g::REBALANCE_DANTE_BLOCKS, &[], &[]),
+        method(
             "GetAlertDetails",
             g::GET_ALERT_DETAILS,
             &PAGE_IN,
@@ -1061,7 +1088,9 @@ pub fn method_need(method: MethodId) -> anyway_control_device::Need {
         | g::SET_DANTE_LABEL
         | g::SET_DANTE_BLOCK_DELAY
         | g::SET_DANTE_BLOCK_HOME
-        | g::TAKE_OVER_DANTE_BLOCKS => anyway_control_device::Need::Operate,
+        | g::TAKE_OVER_DANTE_BLOCKS
+        | g::SET_DANTE_BLOCK_ORDER
+        | g::REBALANCE_DANTE_BLOCKS => anyway_control_device::Need::Operate,
         g::SET_TRUSTED_LEADERS | g::ACCEPT_HELD_STEP => anyway_control_device::Need::Administer,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
     }
@@ -1428,6 +1457,26 @@ impl Object for AnywayEngine {
                 dante::check_engine(&id)?;
                 let change = Change::TakeOverDanteBlocks(id);
                 self.edit_dante(cx, change, |d| d.blocks().map(drop))?;
+                Ok(0)
+            }
+            g::GET_DANTE_PRESENCE => {
+                inputs::<()>(param_count, params)?;
+                let presence = with(&*self.cell, |h| facts(&*h, |e| e.dante_presence()))?;
+                output(
+                    out,
+                    &dante::within_presence(presence.ok_or(OcaStatus::NotImplemented)?),
+                )
+            }
+            g::SET_DANTE_BLOCK_ORDER => {
+                let (uids, take_over) = inputs::<(Vec<[u8; 16]>, bool)>(param_count, params)?;
+                dante::check_order(&uids)?;
+                let change = Change::SetDanteBlockOrder { uids, take_over };
+                self.edit_dante(cx, change, |d| d.blocks().map(drop))?;
+                Ok(0)
+            }
+            g::REBALANCE_DANTE_BLOCKS => {
+                inputs::<()>(param_count, params)?;
+                self.edit_dante(cx, Change::RebalanceDanteBlocks, |d| d.blocks().map(drop))?;
                 Ok(0)
             }
             g::GET_ALERT_DETAILS => {
