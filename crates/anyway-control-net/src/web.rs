@@ -35,6 +35,11 @@
 //! `Sec-WebSocket-Version: 13`), 431 (a head over [`MAX_HEAD_BYTES`] or
 //! with more than [`MAX_HEADERS`] fields).
 //!
+//! **Streams.** With a [`WebOptions::stream`], a `GET` whose target starts
+//! with its prefix is a body without an end, sent in chunks as it comes and
+//! out of the bounds below once it starts: see [`StreamSource`]. It is the
+//! one answer without `Content-Length`, and has `Cache-Control: no-store`.
+//!
 //! **The upgrade.** A `GET` with `Upgrade: websocket` at
 //! [`WebOptions::ws_path`] becomes an OCP.1 session of the device, counted
 //! in its session table with the TCP sessions (`Limits::max_sessions`),
@@ -372,6 +377,9 @@ pub struct WebOptions {
     /// source gives for `<endpoint>`, or `404` when it gives none. Behind
     /// the same Host rule and peer filter as every request.
     pub sdp: Option<SdpSource>,
+    /// What `GET <prefix><rest>` streams (default none). See
+    /// [`StreamSource`] and [`WebOptions::with_stream`].
+    pub stream: Option<StreamSource>,
     /// A private listener (default false): it serves a page and that
     /// page's own WebSocket, is not an AES70 transport and is never
     /// announced, so AES70-3-2024 8.4.3.4.1's port rule (80, or 49152 to
@@ -410,6 +418,137 @@ impl std::fmt::Debug for SdpSource {
     }
 }
 
+/// A body without an end, for `GET <prefix><rest>` (sound for a page's
+/// `<audio>`, say): asked of a function on the listener's task, then sent
+/// by the listener in pieces, as they come, until the source says it has
+/// ended or the client goes.
+///
+/// The function is given the request's target after the prefix (its query
+/// with it, as sent, not decoded) and answers with the body, or with why
+/// not ([`StreamRefused`]: 404, 409 or 503, its text the body). It must
+/// return quickly, and it bounds how many streams there are: the listener
+/// has no bound of its own for them.
+///
+/// Once the body is given, the connection leaves the listener's places
+/// (the bounds of [`MAX_HANDSHAKES`] and [`MAX_ANSWERING_PER_ADDRESS`] are
+/// no longer its own) and is served with the listener's other connections
+/// until it ends; it ends with the listener. The answer is `200` with the
+/// body's `Content-Type`, `Transfer-Encoding: chunked` on HTTP/1.1 (on
+/// HTTP/1.0 the body ends where the connection does), `Cache-Control:
+/// no-store` and the headers every answer has (see the module). Every
+/// [`Streamed::new`]'s `every` the listener asks the body for what it has
+/// (`fill`), and sends it as one chunk if there is any; the body ends when
+/// `fill` says so (a last empty chunk is sent), when the client closes its
+/// side or fails (anything else it sends is read and dropped), or when a
+/// piece cannot be written within [`WebOptions::response_timeout`]. In each
+/// case the body is dropped, so that its `Drop` can give back what it held.
+/// Only `GET`: a `HEAD` of the path is 405, an upgrade is not taken there.
+/// Behind the same Host rule and peer filter as every request.
+#[derive(Clone)]
+pub struct StreamSource {
+    prefix: &'static str,
+    open: std::sync::Arc<StreamFn>,
+}
+
+/// The function a [`StreamSource`] holds.
+type StreamFn = dyn Fn(&str) -> Result<Streamed, StreamRefused> + Send + Sync;
+
+impl StreamSource {
+    /// A source of the paths that start with `prefix` (`/listen/`), answering with `open`.
+    pub fn new(
+        prefix: &'static str,
+        open: impl Fn(&str) -> Result<Streamed, StreamRefused> + Send + Sync + 'static,
+    ) -> StreamSource {
+        StreamSource {
+            prefix,
+            open: std::sync::Arc::new(open),
+        }
+    }
+
+    /// The prefix of its paths.
+    pub fn prefix(&self) -> &'static str {
+        self.prefix
+    }
+
+    /// The body for `rest`, the target after the prefix.
+    pub fn open(&self, rest: &str) -> Result<Streamed, StreamRefused> {
+        (self.open)(rest)
+    }
+}
+
+impl std::fmt::Debug for StreamSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "StreamSource({:?}, ..)", self.prefix)
+    }
+}
+
+/// Why a [`StreamSource`] gives no body: the answer's status and its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StreamRefused {
+    /// 404: nothing there.
+    NotFound,
+    /// 409: there is, but it is taken (by another client, say).
+    Busy(&'static str),
+    /// 503: there is no room for it now.
+    NoRoom(&'static str),
+}
+
+impl StreamRefused {
+    /// Its status.
+    pub fn status(&self) -> u16 {
+        match self {
+            StreamRefused::NotFound => 404,
+            StreamRefused::Busy(_) => 409,
+            StreamRefused::NoRoom(_) => 503,
+        }
+    }
+
+    fn message(&self) -> &'static str {
+        match self {
+            StreamRefused::NotFound => "",
+            StreamRefused::Busy(m) | StreamRefused::NoRoom(m) => m,
+        }
+    }
+}
+
+/// A body a [`StreamSource`] gives (see there).
+pub struct Streamed {
+    content_type: &'static str,
+    every: Duration,
+    fill: Box<FillFn>,
+}
+
+/// The function a [`Streamed`] holds.
+type FillFn = dyn FnMut(&mut Vec<u8>) -> bool + Send;
+
+impl Streamed {
+    /// A body of `content_type`, asked every `every` (at least 1 ms) to
+    /// append to the empty buffer it is given what it has now; it returns
+    /// whether more is to come. It runs on the listener's task: it must not
+    /// wait.
+    pub fn new(
+        content_type: &'static str,
+        every: Duration,
+        fill: impl FnMut(&mut Vec<u8>) -> bool + Send + 'static,
+    ) -> Streamed {
+        Streamed {
+            content_type,
+            every: every.max(Duration::from_millis(1)),
+            fill: Box::new(fill),
+        }
+    }
+}
+
+impl std::fmt::Debug for Streamed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Streamed")
+            .field("content_type", &self.content_type)
+            .field("every", &self.every)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for WebOptions {
     fn default() -> WebOptions {
         WebOptions {
@@ -430,6 +569,7 @@ impl Default for WebOptions {
             max_answering_per_address: MAX_ANSWERING_PER_ADDRESS,
             content_security_policy: CONTENT_SECURITY_POLICY,
             sdp: None,
+            stream: None,
             private: false,
             secure: false,
         }
@@ -462,6 +602,12 @@ impl WebOptions {
     /// The same options, serving `GET /sdp/<endpoint>` from `sdp`.
     pub fn with_sdp(mut self, sdp: SdpSource) -> WebOptions {
         self.sdp = Some(sdp);
+        self
+    }
+
+    /// The same options, streaming `GET <prefix><rest>` from `stream`.
+    pub fn with_stream(mut self, stream: StreamSource) -> WebOptions {
+        self.stream = Some(stream);
         self
     }
 
@@ -915,6 +1061,7 @@ where
 pub fn fuzz_route(head: &[u8], options: &WebOptions) -> (u16, bool) {
     match route(head, options) {
         Route::Answer(a) => (a.status, false),
+        Route::Stream { .. } => (200, false),
         Route::Upgrade { .. } => (101, true),
     }
 }
@@ -937,9 +1084,10 @@ where
         answering: Arc::new(AtomicUsize::new(0)),
         counted: false,
     };
-    serve_until(stream, options, deadline, mark)
-        .await
-        .map(|o| o.ws)
+    match serve_until(stream, options, deadline, mark).await {
+        Some(Done::Upgraded(o)) => Some(o.ws),
+        _ => None,
+    }
 }
 
 /// As [`serve`], with the upgrade's `Origin`.
@@ -957,9 +1105,32 @@ where
         answering: Arc::new(AtomicUsize::new(0)),
         counted: false,
     };
-    serve_until(stream, options, deadline, mark)
-        .await
-        .map(|o| (o.ws, o.origin))
+    match serve_until(stream, options, deadline, mark).await {
+        Some(Done::Upgraded(o)) => Some((o.ws, o.origin)),
+        _ => None,
+    }
+}
+
+/// As [`serve`], a stream's head and body sent too.
+#[cfg(test)]
+pub(crate) async fn serve_streaming<S>(stream: S, options: &WebOptions)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let deadline = Instant::now() + options.head_timeout;
+    let mark = Mark {
+        headed: Arc::new(AtomicBool::new(false)),
+        answering: Arc::new(AtomicUsize::new(0)),
+        counted: false,
+    };
+    if let Some(Done::Streaming {
+        stream,
+        body,
+        chunked,
+    }) = serve_until(stream, options, deadline, mark).await
+    {
+        stream_out(stream, options.response_timeout, body, chunked).await;
+    }
 }
 
 /// What a connection tells its pool: whether its whole head has come, and
@@ -1012,15 +1183,29 @@ struct Opened<S> {
     secure: bool,
 }
 
+/// What a connection served by [`serve_until`] goes on as.
+// Nearly every one is an upgrade; a stream is the rare one.
+#[allow(clippy::large_enum_variant)]
+enum Done<S> {
+    /// A WebSocket, for a session.
+    Upgraded(Opened<S>),
+    /// A stream's body, to send ([`stream_out`]); `chunked` on HTTP/1.1.
+    Streaming {
+        stream: S,
+        body: Streamed,
+        chunked: bool,
+    },
+}
+
 /// [`serve`], the whole head due by `deadline` (the accept's time plus the
 /// head timeout), telling its pool by `mark`: the WebSocket and its
-/// upgrade's `Origin`, if it had one.
+/// upgrade's `Origin`, if it had one, or a stream's body to send.
 async fn serve_until<S>(
     mut stream: S,
     options: &WebOptions,
     deadline: Instant,
     mut mark: Mark,
-) -> Option<Opened<S>>
+) -> Option<Done<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -1065,6 +1250,27 @@ where
             answer(&mut stream, options, a).await;
             None
         }
+        Route::Stream { rest, chunked } => {
+            let opened = options.stream.as_ref().map(|s| s.open(&rest));
+            match opened {
+                Some(Ok(body)) => Some(Done::Streaming {
+                    stream,
+                    body,
+                    chunked,
+                }),
+                refused => {
+                    let refused = match refused {
+                        Some(Err(r)) => r,
+                        _ => StreamRefused::NotFound,
+                    };
+                    let mut a = Answer::error(refused.status(), false);
+                    a.message = refused.message();
+                    mark.refusing();
+                    answer(&mut stream, options, a).await;
+                    None
+                }
+            }
+        }
         Route::Upgrade { protocol, origin } => {
             let replay = Replay {
                 head,
@@ -1093,11 +1299,11 @@ where
             let handshake =
                 tokio_tungstenite::accept_hdr_async_with_config(replay, callback, Some(config));
             match timeout(options.response_timeout, handshake).await {
-                Ok(Ok(ws)) => Some(Opened {
+                Ok(Ok(ws)) => Some(Done::Upgraded(Opened {
                     ws: WsStream::wrap(ws),
                     origin,
                     secure: protocol == Some(SECURE_SUBPROTOCOL),
-                }),
+                })),
                 _ => None,
             }
         }
@@ -1107,7 +1313,7 @@ where
 /// A WebSocket upgraded on a web listener's connection.
 pub(crate) type Upgraded = WsStream<Replay<TcpStream>>;
 
-type Served = Option<Opened<TcpStream>>;
+type Served = Option<Done<TcpStream>>;
 
 /// One connection of a web listener between accept and session.
 struct Slot {
@@ -1133,6 +1339,8 @@ pub(crate) struct Pool {
     waiting: Option<(TcpStream, SocketAddr, Instant)>,
     /// Per address with a connection here: how many are being answered.
     answering: HashMap<IpAddr, Arc<AtomicUsize>>,
+    /// The streams being sent ([`StreamSource`]): out of the places.
+    streams: Vec<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Pool {
@@ -1142,6 +1350,7 @@ impl Pool {
             slots: Vec::new(),
             waiting: None,
             answering: HashMap::new(),
+            streams: Vec::new(),
         }
     }
 
@@ -1239,8 +1448,20 @@ impl Pool {
                         progressed = true;
                         let peer = slot.peer;
                         drop(self.slots.remove(i));
-                        if let Some(o) = ws {
-                            upgraded(o.ws, peer, o.origin.as_deref(), o.secure);
+                        match ws {
+                            Some(Done::Upgraded(o)) => {
+                                upgraded(o.ws, peer, o.origin.as_deref(), o.secure);
+                            }
+                            Some(Done::Streaming {
+                                stream,
+                                body,
+                                chunked,
+                            }) => {
+                                let limit = self.options.response_timeout;
+                                self.streams
+                                    .push(Box::pin(stream_out(stream, limit, body, chunked)));
+                            }
+                            None => {}
                         }
                     }
                 }
@@ -1258,7 +1479,11 @@ impl Pool {
                 }
                 waiting => {
                     self.waiting = waiting;
-                    return progressed;
+                    // The streams, the new ones too, so that they register their wakers.
+                    let before = self.streams.len();
+                    self.streams
+                        .retain_mut(|s| s.as_mut().poll(cx).is_pending());
+                    return progressed || self.streams.len() != before;
                 }
             }
         }
@@ -1308,6 +1533,9 @@ enum Route {
         protocol: Option<&'static str>,
         origin: Option<String>,
     },
+    /// Ask [`WebOptions::stream`] for the body of `rest` (the target after
+    /// its prefix); `chunked` on HTTP/1.1.
+    Stream { rest: String, chunked: bool },
 }
 
 /// An answer: a status, maybe a file, maybe one more header.
@@ -1356,6 +1584,7 @@ fn reason(status: u16) -> &'static str {
         304 => "Not Modified",
         406 => "Not Acceptable",
         408 => "Request Timeout",
+        409 => "Conflict",
         426 => "Upgrade Required",
         431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
@@ -1598,6 +1827,102 @@ fn single_raw<'h>(
     }
 }
 
+/// The client's data a stream reads (and drops) at most in one turn.
+const STREAM_READ_BYTES: usize = 4 * 1024;
+
+/// Sends a stream's head, then its body in chunks as [`StreamSource`]
+/// says, until it ends, the client goes, or a write takes longer than
+/// `limit`. The body is dropped when it returns.
+async fn stream_out<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    limit: Duration,
+    mut body: Streamed,
+    chunked: bool,
+) {
+    let mut head = String::with_capacity(320);
+    let _ = write!(
+        head,
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\n",
+        body.content_type
+    );
+    if chunked {
+        head.push_str("Transfer-Encoding: chunked\r\n");
+    }
+    head.push_str(
+        "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n",
+    );
+    let first = async {
+        stream.write_all(head.as_bytes()).await?;
+        stream.flush().await
+    };
+    if !matches!(timeout(limit, first).await, Ok(Ok(()))) {
+        return;
+    }
+    let mut tick = tokio::time::interval(body.every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut piece = Vec::new();
+    let mut out = Vec::new();
+    let mut sink = [0u8; 512];
+    let ended = loop {
+        // The next turn, or the client's end: what it sends is dropped.
+        let gone = std::future::poll_fn(|cx| {
+            let mut read = 0;
+            while read < STREAM_READ_BYTES {
+                let mut buf = ReadBuf::new(&mut sink);
+                match Pin::new(&mut stream).poll_read(cx, &mut buf) {
+                    Poll::Ready(Ok(())) if !buf.filled().is_empty() => read += buf.filled().len(),
+                    Poll::Ready(_) => return Poll::Ready(true),
+                    Poll::Pending => break,
+                }
+            }
+            tick.poll_tick(cx).map(|_| false)
+        })
+        .await;
+        if gone {
+            break false;
+        }
+        piece.clear();
+        let more = (body.fill)(&mut piece);
+        if !piece.is_empty() {
+            out.clear();
+            if chunked {
+                let _ = write!(Vecw(&mut out), "{:x}\r\n", piece.len());
+            }
+            out.extend_from_slice(&piece);
+            if chunked {
+                out.extend_from_slice(b"\r\n");
+            }
+            let write = async {
+                for part in out.chunks(crate::MAX_WRITE_BYTES) {
+                    stream.write_all(part).await?;
+                }
+                stream.flush().await
+            };
+            if !matches!(timeout(limit, write).await, Ok(Ok(()))) {
+                break false;
+            }
+        }
+        if !more {
+            break true;
+        }
+    };
+    drop(body);
+    if ended && chunked {
+        let _ = timeout(REFUSAL_TIMEOUT, stream.write_all(b"0\r\n\r\n")).await;
+    }
+    let _ = timeout(REFUSAL_TIMEOUT, stream.shutdown()).await;
+}
+
+/// `write!` into a `Vec<u8>`.
+struct Vecw<'a>(&'a mut Vec<u8>);
+
+impl std::fmt::Write for Vecw<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+}
+
 /// Decides what a whole request head is answered with.
 fn route(head: &[u8], options: &WebOptions) -> Route {
     let mut fields = [httparse::EMPTY_HEADER; MAX_HEADERS];
@@ -1696,6 +2021,19 @@ fn route(head: &[u8], options: &WebOptions) -> Route {
             }),
             None => refuse(404),
         };
+    }
+    if let Some(source) = options.stream.as_ref() {
+        if let Some(rest) = target.strip_prefix(source.prefix()) {
+            if head_only {
+                let mut a = Answer::error(405, true);
+                a.extra = "Allow: GET";
+                return Route::Answer(a);
+            }
+            return Route::Stream {
+                rest: rest.to_string(),
+                chunked: version >= 1,
+            };
+        }
     }
     let path = if path == "/" { options.index } else { path };
     let mut plain = None;

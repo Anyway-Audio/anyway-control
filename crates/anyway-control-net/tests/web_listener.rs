@@ -22,7 +22,7 @@ use anyway_control_device::controls::Gain;
 use anyway_control_device::{Device, DeviceInfo, Handle};
 use anyway_control_net::controller::{connect_stream, Client};
 use anyway_control_net::device::{Bound, DeviceHandle, ListenerKind, Server};
-use anyway_control_net::web::{File, OriginList, WebOptions};
+use anyway_control_net::web::{File, OriginList, StreamSource, Streamed, WebOptions};
 use anyway_control_net::ws::{WsStream, SUBPROTOCOL};
 use futures_util::StreamExt;
 use std::future::Future;
@@ -1097,4 +1097,64 @@ async fn a_session_that_ended_is_not_reset_and_holds_no_place() {
     })
     .await;
     drop(held);
+}
+
+/// Twenty streams from one address, more than the listener's places (16)
+/// and than one address may have answered (8): each is sent to its client,
+/// and the page is still served beside them; each body is dropped when its
+/// client goes.
+#[tokio::test]
+async fn streams_are_out_of_the_places_and_end_with_their_clients() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Live(Arc<AtomicUsize>);
+    impl Drop for Live {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let live = Arc::new(AtomicUsize::new(0));
+    let counted = live.clone();
+    let source = StreamSource::new("/listen/", move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        let held = Live(counted.clone());
+        Ok(Streamed::new(
+            "audio/wav",
+            Duration::from_millis(5),
+            move |out| {
+                let _ = &held;
+                out.extend_from_slice(b"sound");
+                true
+            },
+        ))
+    });
+    let addr = web_with(WebOptions::new(FILES).with_stream(source)).await;
+    let mut clients = Vec::new();
+    for _ in 0..20 {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(format!("GET /listen/x HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 2048];
+        while !got.windows(5).any(|w| w == b"sound") {
+            let n = soon("a piece of the stream", s.read(&mut buf))
+                .await
+                .unwrap();
+            assert_ne!(n, 0, "the stream goes on");
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert!(got.starts_with(b"HTTP/1.1 200 OK\r\n"));
+        clients.push(s);
+    }
+    assert_eq!(live.load(Ordering::SeqCst), 20);
+    let page = http(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+    drop(clients);
+    soon("every body dropped", async {
+        while live.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }
