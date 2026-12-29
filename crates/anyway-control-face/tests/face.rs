@@ -4455,7 +4455,7 @@ fn a_no_read_write_lock_on_the_device_object_withholds_its_history_and_states() 
     assert_eq!(lines.len(), 1);
 }
 
-// The Dante output blocks (AnywayEngine class version 6).
+// The Dante output blocks (AnywayEngine class version 7).
 
 const PI_2: [u8; 16] = [0x0b, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
 const DESK: [u8; 16] = [0x0c, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
@@ -4486,7 +4486,7 @@ fn desk() -> DanteEngineEntry {
     }
 }
 
-/// An engine of class version 6: it has blocks, and no lines.
+/// An engine of class version 7: it has blocks, and no lines.
 fn blocks_rig() -> Rig {
     let r = rig_within(engine_rig().host, Limits::default());
     r.host.lock().engine_mut().unwrap().dante_blocks = Some(DanteBlocksEntry {
@@ -4798,20 +4798,21 @@ fn a_page_of_dante_blocks_with_the_longest_names_fits_one_answer() {
     let mut viewer = r.peer(Role::Viewer);
     subscribe(&mut viewer, &mut r, objects::ENGINE, (1, 1));
     let shown = dante_blocks(&mut viewer, &mut r);
-    assert_eq!((shown.blocks.len(), shown.chain.len()), (16, 16));
+    assert_eq!((shown.blocks.len(), shown.chain.len()), (8, 16));
     assert_eq!(usize::from(anyway_control_face::dante::PAGE_MAX), 16);
+    assert_eq!(usize::from(anyway_control_face::dante::BLOCKS_PAGE_MAX), 8);
     assert_eq!(shown.total, 70);
-    let b = &shown.blocks[15];
+    let b = &shown.blocks[7];
     assert_eq!((b.channels.len(), b.name.len()), (8, 254));
     assert_eq!(b.channels[7].label.len(), 254);
     assert_eq!(b.channels[7].source.stream.len(), 254);
     let mut bytes = Vec::new();
     shown.encode(&mut bytes).unwrap();
-    assert!(bytes.len() < 160 << 10, "{} bytes", bytes.len());
+    assert!(bytes.len() < 128 << 10, "{} bytes", bytes.len());
     assert!(r.dev.is_open(viewer.session()));
 }
 
-/// Class version 6 replaces the lines' own members by the blocks'; an
+/// Class version 7 replaces the lines' own members by the blocks'; an
 /// engine of class version 5 (lines only) answers NotImplemented to the
 /// new ones; every change needs an operator.
 #[test]

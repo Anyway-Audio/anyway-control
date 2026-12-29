@@ -32,11 +32,13 @@ use crate::wire::{
     DanteSourceEntry,
 };
 
-/// The most lines one answer of GetDanteLines carries, and the most blocks
-/// one of GetDanteBlocks: with the longest names the lines take half of
-/// what the smallest device queues for a session (256 KiB), the blocks,
-/// with their labels, less than 160 KiB.
+/// The most lines one answer of GetDanteLines carries: with the longest
+/// names they take half of what the smallest device queues for a session
+/// (256 KiB).
 pub const PAGE_MAX: u16 = 16;
+/// The most blocks one answer of GetDanteBlocks carries: with the longest
+/// names and labels they take under half of the same 256 KiB.
+pub const BLOCKS_PAGE_MAX: u16 = 8;
 /// The most channels of a line or a block.
 pub const CHANNELS_MAX: u16 = 8;
 /// The most computers in the chain.
@@ -96,7 +98,7 @@ pub(crate) fn page_of_blocks(mut d: DanteBlocksEntry, start: u32, count: u16) ->
     d.total = u32::try_from(d.blocks.len()).unwrap_or(u32::MAX);
     let start = usize::try_from(start).unwrap_or(usize::MAX);
     d.blocks.drain(..start.min(d.blocks.len()));
-    d.blocks.truncate(usize::from(count.min(PAGE_MAX)));
+    d.blocks.truncate(usize::from(count.min(BLOCKS_PAGE_MAX)));
     d.chain.truncate(CHAIN_MAX);
     within(&mut d.text);
     d.chain.iter_mut().for_each(|c| within(&mut c.name));
