@@ -707,6 +707,41 @@ wire! {
     }
 }
 
+wire! {
+    /// How well one announced stream fits an engine's clock: a part of
+    /// [`DantePresenceEntry`] (class version 7).
+    DanteFitEntry, DANTE_FIT, "AnywayDanteFit" {
+        /// The stream's name, as announced.
+        stream: String = "Stream" => TEXT,
+        /// `numbers::dante_fit`.
+        fit: u8 = "Fit" => U8,
+    }
+}
+
+wire! {
+    /// GetDantePresence's answer: what another engine of the chain needs
+    /// to place blocks on this one (class version 7).
+    DantePresenceEntry, DANTE_PRESENCE, "AnywayDantePresence" {
+        device_id: [u8; 16] = "DeviceID" => AID,
+        /// `numbers::dante_engine_kind`.
+        kind: u8 = "Kind" => U8,
+        /// `numbers::dante_rank`.
+        rank: u8 = "Rank" => U8,
+        /// The most blocks it can send, and the most channels in all.
+        max_blocks: u16 = "MaxBlocks" => U16,
+        max_channels: u16 = "MaxChannels" => U16,
+        /// The UIDs of the blocks it sends now; at most 16 are carried.
+        sending: Vec<[u8; 16]> = "Sending" => TypeDesc::List(&AID),
+        /// How the streams it hears fit its clock; at most 64 are carried.
+        fits: Vec<DanteFitEntry> = "Fits" => TypeDesc::List(&TypeDesc::Struct(&DANTE_FIT)),
+        /// Of the document it holds, and how many changes and Rebalances
+        /// it has seen.
+        digest: u64 = "Digest" => U64,
+        changes: u64 = "Changes" => U64,
+        rebalance: u64 = "Rebalance" => U64,
+    }
+}
+
 /// Writes one output; `DeviceError`, with `out` as it was, when it does
 /// not encode.
 pub(crate) fn output<T: Encode>(

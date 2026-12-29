@@ -28,8 +28,8 @@ use crate::control_network::cut;
 use crate::numbers::dante_receiver;
 use crate::transport::check_text;
 use crate::wire::{
-    DanteBlockEntry, DanteBlocksEntry, DanteLineEntry, DanteLinesEntry, DanteReceiverEntry,
-    DanteSourceEntry,
+    DanteBlockEntry, DanteBlocksEntry, DanteLineEntry, DanteLinesEntry, DantePresenceEntry,
+    DanteReceiverEntry, DanteSourceEntry,
 };
 
 /// The most lines one answer of GetDanteLines carries: with the longest
@@ -41,6 +41,12 @@ pub const PAGE_MAX: u16 = 16;
 pub const BLOCKS_PAGE_MAX: u16 = 8;
 /// The most channels of a line or a block.
 pub const CHANNELS_MAX: u16 = 8;
+/// The most blocks GetDantePresence names as sent, and the most streams it
+/// says a fit of.
+pub const SENDING_MAX: usize = 16;
+pub const FITS_MAX: usize = 64;
+/// The most blocks SetDanteBlockOrder names.
+pub const ORDER_MAX: usize = 256;
 /// The most computers in the chain.
 pub const CHAIN_MAX: usize = 16;
 /// The most bytes of a document: half of what a session of an engine
@@ -168,6 +174,28 @@ pub(crate) fn block<'a>(
     found.ok_or(OcaStatus::ParameterOutOfRange)
 }
 
+/// A presence within what an answer can hold: at most `SENDING_MAX`
+/// blocks and `FITS_MAX` fits, each stream name cut to the text limit.
+pub(crate) fn within_presence(mut d: DantePresenceEntry) -> DantePresenceEntry {
+    d.sending.truncate(SENDING_MAX);
+    d.fits.truncate(FITS_MAX);
+    d.fits.iter_mut().for_each(|f| within(&mut f.stream));
+    d
+}
+
+/// The blocks, top first: each UID once, none zero, at most `ORDER_MAX`.
+pub(crate) fn check_order(uids: &[[u8; 16]]) -> Result<(), OcaStatus> {
+    in_range(uids.len() <= ORDER_MAX)?;
+    let mut seen: Vec<&[u8; 16]> = Vec::new();
+    for uid in uids {
+        if *uid == NONE || seen.contains(&uid) {
+            return Err(OcaStatus::ParameterError);
+        }
+        seen.push(uid);
+    }
+    Ok(())
+}
+
 /// A block's name: text a person gave, not empty.
 pub(crate) fn check_name(name: &str) -> Result<(), OcaStatus> {
     check_text(name)?;
@@ -290,4 +318,29 @@ pub(crate) fn check_chain(ids: &[[u8; 16]]) -> Result<(), OcaStatus> {
 
 pub(crate) fn check_document(document: &[u8]) -> Result<(), OcaStatus> {
     in_range(!document.is_empty() && document.len() <= DOCUMENT_MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uids(n: u16) -> Vec<[u8; 16]> {
+        (1..=n)
+            .map(|n| {
+                let mut u = [1u8; 16];
+                u[..2].copy_from_slice(&n.to_be_bytes());
+                u
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_order_of_256_is_fine_and_of_257_is_not() {
+        assert_eq!(check_order(&uids(256)), Ok(()));
+        assert_eq!(check_order(&[]), Ok(()));
+        assert_eq!(check_order(&uids(257)), Err(OcaStatus::ParameterOutOfRange));
+        let twice = [uids(1)[0], uids(1)[0]];
+        assert_eq!(check_order(&twice), Err(OcaStatus::ParameterError));
+        assert_eq!(check_order(&[NONE]), Err(OcaStatus::ParameterError));
+    }
 }

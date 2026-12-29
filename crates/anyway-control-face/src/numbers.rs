@@ -40,7 +40,7 @@ pub const DEVICE_CLASS_VERSION: u16 = 2;
 /// adds the Dante lines (methods 3.19 to 3.27, property 3.12) and the
 /// alerts' details (method 3.40); 6 adds the word that a Dante line's
 /// receiver is set up (method 3.28, a flag of the line); 7 adds the Dante
-/// output blocks (methods 3.29 to 3.35, property 3.13, a rank for each
+/// output blocks (methods 3.29 to 3.38, property 3.13, a rank for each
 /// engine of SetDanteChain), which replace the lines' own members
 /// (methods 3.19, 3.20, 3.23, 3.24 and 3.28, property 3.12): an engine that
 /// has blocks answers NotImplemented to those.
@@ -230,7 +230,12 @@ pub mod engine {
     pub const SET_DANTE_BLOCK_DELAY: MethodId = m(33);
     pub const SET_DANTE_BLOCK_HOME: MethodId = m(34);
     pub const TAKE_OVER_DANTE_BLOCKS: MethodId = m(35);
-    // 3.36 to 3.39 are set aside for members being built.
+    /// Class version 7: what another engine needs to place blocks, the
+    /// order of the blocks, and Rebalance.
+    pub const GET_DANTE_PRESENCE: MethodId = m(36);
+    pub const SET_DANTE_BLOCK_ORDER: MethodId = m(37);
+    pub const REBALANCE_DANTE_BLOCKS: MethodId = m(38);
+    // 3.39 is set aside for a member being built.
     /// Class version 5.
     pub const GET_ALERT_DETAILS: MethodId = m(40);
 
@@ -594,6 +599,17 @@ pub mod dante_rank {
     pub const SECONDARY: u8 = 2;
 }
 
+/// How well a stream fits an engine's clock (class version 7).
+pub mod dante_fit {
+    pub const UNKNOWN: u8 = 0;
+    /// Within 5 ms.
+    pub const WITHIN_5: u8 = 1;
+    /// Within 10 ms, not 5.
+    pub const WITHIN_10: u8 = 2;
+    /// Later than 10 ms.
+    pub const TOO_LATE: u8 = 3;
+}
+
 /// What PutDanteDocument answers: whose document holds now.
 pub mod dante_document {
     /// The one given.
@@ -911,6 +927,15 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
             ],
         ),
         (
+            "dante_fit",
+            alloc::vec![
+                ("unknown", b(dante_fit::UNKNOWN)),
+                ("within_5", b(dante_fit::WITHIN_5)),
+                ("within_10", b(dante_fit::WITHIN_10)),
+                ("too_late", b(dante_fit::TOO_LATE)),
+            ],
+        ),
+        (
             "dante_document",
             alloc::vec![
                 ("given", b(dante_document::GIVEN)),
@@ -1001,6 +1026,9 @@ const ENGINE_METHODS: &Members = &[
     ("SetDanteBlockDelay", (3, 33)),
     ("SetDanteBlockHome", (3, 34)),
     ("TakeOverDanteBlocks", (3, 35)),
+    ("GetDantePresence", (3, 36)),
+    ("SetDanteBlockOrder", (3, 37)),
+    ("RebalanceDanteBlocks", (3, 38)),
     ("GetAlertDetails", (3, 40)),
 ];
 

@@ -84,6 +84,9 @@
         "SetDanteBlockDelay": "3.33",
         "SetDanteBlockHome": "3.34",
         "TakeOverDanteBlocks": "3.35",
+        "GetDantePresence": "3.36",
+        "SetDanteBlockOrder": "3.37",
+        "RebalanceDanteBlocks": "3.38",
         "GetAlertDetails": "3.40"
       },
       "properties": {
@@ -318,6 +321,12 @@
     "none": 0,
     "primary": 1,
     "secondary": 2
+  },
+  "dante_fit": {
+    "unknown": 0,
+    "within_5": 1,
+    "within_10": 2,
+    "too_late": 3
   },
   "dante_document": {
     "given": 1,

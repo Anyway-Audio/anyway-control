@@ -134,13 +134,16 @@ authorize hook; a page greys it for an operator.
 | m 3.26 | GetDanteDocument | Class version 5. The lines as the engines keep them, an OcaLongBlob of at most 512 KiB; empty where there is none yet |
 | m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`). An engine that knows no spares may refuse every document |
 | m 3.28 | SetDanteSetUp(UID, set up) | Operate; class version 6. A person's word that the line's receiver is set up in Dante Controller, kept with the line; nobody checks it. Replaced in class version 7: NotImplemented on an engine that has Dante output blocks |
-| m 3.29 | GetDanteBlocks(start, count) | Class version 7. A page of at most 16 blocks. AnywayDanteBlocks: System, Chain (AnywayDanteEngine: DeviceID, Name, Kind (`dante_engine_kind`), Rank (`dante_rank`), State (`dante_carrier`), Sends, MaxBlocks, MaxChannels), Wait (seconds until AddDanteBlock will do), Total, Generation, Blocks and Text. An AnywayDanteBlock: UID, Number, Name, Group, Port, Channels (each its Label, Source, State, Text and Late, ms, 0 not measured), Delay (ms), Home, Sender (zeros: none heard), Changes, State (`dante_line`), Flags (`dante_line_flags`) and Text. NotImplemented on an engine that has no blocks |
+| m 3.29 | GetDanteBlocks(start, count) | Class version 7. A page of at most 8 blocks, in their priority order, top first. AnywayDanteBlocks: System, Chain (AnywayDanteEngine: DeviceID, Name, Kind (`dante_engine_kind`), Rank (`dante_rank`), State (`dante_carrier`), Sends, MaxBlocks, MaxChannels), Wait (seconds until AddDanteBlock will do), Total, Generation, Blocks and Text. An AnywayDanteBlock: UID, Number, Name, Group, Port, Channels (each its Label, Source, State, Text and Late, ms, 0 not measured), Delay (ms), Home, Sender (zeros: none heard), Changes, State (`dante_line`), Flags (`dante_line_flags`) and Text. NotImplemented on an engine that has no blocks |
 | m 3.30 | AddDanteBlock(name, channels, home) | Operate; class version 7. A name (not empty, no control characters, at most 255 bytes: ParameterError, ParameterOutOfRange), 1 to 8 channels (which sizes there are is the engine's), a home device ID not zero (ParameterError); answers its UID |
 | m 3.31 | RenameDanteBlock(UID, name) | Operate; class version 7. The name as AddDanteBlock's |
 | m 3.32 | SetDanteLabel(UID, channel, label) | Operate; class version 7. The channel from 1; the label may be empty, has no comma and no control characters (ParameterError), at most 255 bytes |
 | m 3.33 | SetDanteBlockDelay(UID, ms) | Operate; class version 7. 5 or 10 |
 | m 3.34 | SetDanteBlockHome(UID, device ID) | Operate; class version 7. Not zero |
 | m 3.35 | TakeOverDanteBlocks(device ID) | Operate; class version 7. This engine gives up to that one, now, what it sends that the other would take; given its own ID, it takes over now (Take over now). Not zero |
+| m 3.36 | GetDantePresence() | Class version 7. Read. AnywayDantePresence of this engine, what another engine of the chain needs to place blocks (design 7a): DeviceID, Kind (`dante_engine_kind`), Rank (`dante_rank`), MaxBlocks, MaxChannels, Sending (the UIDs of the blocks it sends, at most 16 carried), Fits (AnywayDanteFit: Stream, Fit (`dante_fit`); at most 64 carried, each name cut to 255 bytes), Digest, Changes, Rebalance. NotImplemented on an engine that has no blocks |
+| m 3.37 | SetDanteBlockOrder(UIDs, take over) | Operate; class version 7. TakeOver is true when the person confirmed that the dragged block takes over at once (a scoped fresh placement in the same change). The blocks, top first: each UID at most once and not zero (ParameterError), at most 256 (ParameterOutOfRange). A UID the host does not know is the host's to refuse; a block left out keeps its place after those named |
+| m 3.38 | RebalanceDanteBlocks() | Operate; class version 7. No parameter. Blocks back to their homes, the rest where they fit best. NotImplemented on an engine that has no blocks |
 | m 3.40 | GetAlertDetails(start, count) | Class version 5. Paged, at most 16 and at most 15 KiB: total, generation (0, reserved), AnywayAlertDetails: Sequence, Text, Parts; a part is Message (a number of the engine's) and Details; a detail is Slot, Kind (`detail_kind`), Number, Text. Only the alerts whose sentence has a number. NotImplemented where the engine numbers nothing |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
@@ -157,7 +160,7 @@ authorize hook; a page greys it for an operator.
 | p 3.13 | DanteBlocks | Class version 7. The generation of the blocks, raised when anything in them changes but Wait: read them again |
 | e 3.1 | EventAdded | One event |
 
-Methods 3.36 to 3.39 are set aside for members being built.
+Method 3.39 is set aside for a member being built.
 
 A page carries at most 64 items, one of GetAlertDetails at most 16. The face keeps the acknowledged alerts and
 the events' cutoff itself, in memory, for the run: an acknowledgement is
@@ -340,6 +343,9 @@ An engine of the chain of the blocks (class version 7): what it is
 (`dante_engine_kind`): 0 unknown, 1 node (an engine on a Pi or a small
 device), 2 conductor (an engine on a PC); its rank (`dante_rank`): 0 none, 1
 primary, 2 secondary. The primary takes over first.
+
+How a stream fits an engine's clock (`dante_fit`, class version 7): 0 unknown,
+1 within 5 ms, 2 within 10 ms, 3 too late (later than 10 ms).
 
 PutDanteDocument's answer (`dante_document`): 1 the document given holds, 2
 the one that was here, 3 one made of both.
