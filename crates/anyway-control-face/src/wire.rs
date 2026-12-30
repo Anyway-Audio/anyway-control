@@ -615,6 +615,136 @@ wire! {
     }
 }
 
+wire! {
+    /// One channel of a Dante output block, in its order (class version 7):
+    /// its label, its source, and whether that is sent on.
+    DanteBlockChannelEntry, DANTE_BLOCK_CHANNEL, "AnywayDanteBlockChannel" {
+        /// A person's name for it; may be empty.
+        label: String = "Label" => TEXT,
+        source: DanteSourceEntry = "Source" => TypeDesc::Struct(&DANTE_SOURCE),
+        /// `numbers::dante_source`.
+        state: u8 = "State" => U8,
+        /// Why it is silent or late, in the engine's words; for one that
+        /// is sent, what is in doubt of it. Else empty.
+        text: String = "Text" => TEXT,
+        /// How late its source arrives at the engine that sends the block,
+        /// in milliseconds; 0: not measured.
+        late_ms: u16 = "Late" => U16,
+    }
+}
+
+wire! {
+    /// One Dante output block (class version 7): one stream of a fixed
+    /// address, session and size, which a Dante receiver subscribes to as
+    /// one device, sent by one engine at a time.
+    DanteBlockEntry, DANTE_BLOCK, "AnywayDanteBlock" {
+        uid: [u8; 16] = "UID" => AID,
+        /// The number of its stream.
+        number: u16 = "Number" => U16,
+        /// A person's name for it, which is its session's name.
+        name: String = "Name" => TEXT,
+        group: String = "Group" => TEXT,
+        port: u16 = "Port" => U16,
+        /// 1 to 8 of them.
+        channels: Vec<DanteBlockChannelEntry> = "Channels" => TypeDesc::List(&TypeDesc::Struct(&DANTE_BLOCK_CHANNEL)),
+        /// 5 or 10.
+        delay_ms: u16 = "Delay" => U16,
+        /// The engine that sends it while it is heard, by its device ID.
+        home: [u8; 16] = "Home" => AID,
+        /// The engine heard sending it now; zeros: none heard.
+        sender: [u8; 16] = "Sender" => AID,
+        /// How often persons changed this block, on all engines.
+        changes: u64 = "Changes" => U64,
+        /// `numbers::dante_line`.
+        state: u8 = "State" => U8,
+        /// `numbers::dante_line_flags`.
+        flags: u16 = "Flags" => BITS,
+        /// Why nothing of it is sent, in the engine's words; empty when it
+        /// is sent, by this engine or by another.
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// An engine that may send the Dante output blocks (class version 7).
+    DanteEngineEntry, DANTE_ENGINE, "AnywayDanteEngine" {
+        device_id: [u8; 16] = "DeviceID" => AID,
+        name: String = "Name" => TEXT,
+        /// `numbers::dante_engine_kind`.
+        kind: u8 = "Kind" => U8,
+        /// `numbers::dante_rank`.
+        rank: u8 = "Rank" => U8,
+        /// `numbers::dante_carrier`.
+        state: u8 = "State" => U8,
+        /// How many blocks it sends now.
+        sends: u16 = "Sends" => U16,
+        /// The most blocks it can send, and the most channels in all.
+        max_blocks: u16 = "MaxBlocks" => U16,
+        max_channels: u16 = "MaxChannels" => U16,
+    }
+}
+
+wire! {
+    /// GetDanteBlocks' answer: the system's Dante output blocks as this
+    /// engine has them, a page of them (class version 7).
+    DanteBlocksEntry, DANTE_BLOCKS, "AnywayDanteBlocks" {
+        /// Made at random with the system's first block; zeros before.
+        system: [u8; 16] = "System" => AID,
+        /// The engines that may send the blocks, first to last.
+        chain: Vec<DanteEngineEntry> = "Chain" => TypeDesc::List(&TypeDesc::Struct(&DANTE_ENGINE)),
+        /// For how many seconds more AddDanteBlock is refused
+        /// (ProcessingFailed): other systems' blocks are looked for first.
+        wait: u16 = "Wait" => U16,
+        /// How many blocks there are, on this page or not.
+        total: u32 = "Total" => U32,
+        /// Raised by one whenever anything of the blocks changes, as the
+        /// property DanteBlocks says it.
+        generation: u32 = "Generation" => U32,
+        /// Those of the page asked for, in the engine's order.
+        blocks: Vec<DanteBlockEntry> = "Blocks" => TypeDesc::List(&TypeDesc::Struct(&DANTE_BLOCK)),
+        /// Why this engine sends none of them, in its words; else empty.
+        text: String = "Text" => TEXT,
+    }
+}
+
+wire! {
+    /// How well one announced stream fits an engine's clock: a part of
+    /// [`DantePresenceEntry`] (class version 7).
+    DanteFitEntry, DANTE_FIT, "AnywayDanteFit" {
+        /// The stream's name, as announced.
+        stream: String = "Stream" => TEXT,
+        /// `numbers::dante_fit`.
+        fit: u8 = "Fit" => U8,
+    }
+}
+
+wire! {
+    /// GetDantePresence's answer: what another engine of the chain needs
+    /// to place blocks on this one (class version 7).
+    DantePresenceEntry, DANTE_PRESENCE, "AnywayDantePresence" {
+        device_id: [u8; 16] = "DeviceID" => AID,
+        /// `numbers::dante_engine_kind`.
+        kind: u8 = "Kind" => U8,
+        /// `numbers::dante_rank`.
+        rank: u8 = "Rank" => U8,
+        /// The most blocks it can send, and the most channels in all.
+        max_blocks: u16 = "MaxBlocks" => U16,
+        max_channels: u16 = "MaxChannels" => U16,
+        /// The UIDs of the blocks it sends now; at most 16 are carried.
+        sending: Vec<[u8; 16]> = "Sending" => TypeDesc::List(&AID),
+        /// How the streams it hears fit its clock; at most 64 are carried.
+        fits: Vec<DanteFitEntry> = "Fits" => TypeDesc::List(&TypeDesc::Struct(&DANTE_FIT)),
+        /// Of the document it holds, and how many changes and Rebalances
+        /// it has seen.
+        digest: u64 = "Digest" => U64,
+        changes: u64 = "Changes" => U64,
+        rebalance: u64 = "Rebalance" => U64,
+        /// It could send no block now, as it has no clock to send by or
+        /// no wired network: none is given to it.
+        cannot_send: bool = "CannotSend" => BOOL,
+    }
+}
+
 /// Writes one output; `DeviceError`, with `out` as it was, when it does
 /// not encode.
 pub(crate) fn output<T: Encode>(

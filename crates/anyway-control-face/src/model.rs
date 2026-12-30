@@ -291,7 +291,7 @@ pub struct ClockSettings {
     pub domain: u8,
     pub priority1: u8,
     pub priority2: u8,
-    /// Never lead (IEEE 1588-2019 9.2.2.1, `master_capable` false).
+    /// Never lead: do not offer to be the grandmaster (IEEE 1588-2019 9.2.2.1).
     pub never_lead: bool,
 }
 
@@ -509,7 +509,7 @@ pub enum Applied {
     Endpoint(EndpointId),
     /// A send's new destination, `a.b.c.d:port`.
     Destination(String),
-    /// The Dante line added, by its UID.
+    /// The Dante line or output block added, by its UID.
     DanteLine([u8; 16]),
     /// Whose Dante document holds now (`numbers::dante_document`).
     DanteDocument(u8),
@@ -616,6 +616,7 @@ pub enum Notice {
     /// The PTP guards: the trusted-leader list or the step held
     /// (AnywayEngine).
     ClockGuards,
-    /// The Dante lines, or the state of one (AnywayEngine).
+    /// The Dante lines or output blocks, or the state of one
+    /// (AnywayEngine).
     DanteLines,
 }

@@ -1252,7 +1252,17 @@ impl VirtualHost {
             | Change::AcceptDanteReceiver { .. }
             | Change::SetDanteDelay { .. }
             | Change::SetDanteChain(_)
-            | Change::PutDanteDocument(_)) => {
+            | Change::PutDanteDocument(_)
+            | Change::SetDanteSetUp { .. }
+            | Change::AddDanteBlock { .. }
+            | Change::RenameDanteBlock { .. }
+            | Change::SetDanteLabel { .. }
+            | Change::SetDanteBlockDelay { .. }
+            | Change::SetDanteBlockHome { .. }
+            | Change::TakeOverDanteBlocks(_)
+            | Change::SetDanteBlockChain(_)
+            | Change::SetDanteBlockOrder { .. }
+            | Change::RebalanceDanteBlocks) => {
                 let e = self.engine.as_mut().ok_or(Refused::NotImplemented)?;
                 let applied = e.edit_dante(change)?;
                 self.notices.push(Notice::DanteLines);
@@ -1340,6 +1350,13 @@ pub struct VirtualEngine {
     /// Its Dante document. [`Change::PutDanteDocument`] keeps the longer of
     /// two: the real rule is a host's own.
     pub dante_document: Option<Vec<u8>>,
+    /// The Dante output blocks it has (class version 7); `None`, it has
+    /// none. An engine with them answers NotImplemented to the lines' own
+    /// members, and the members kept work on them.
+    pub dante_blocks: Option<crate::wire::DanteBlocksEntry>,
+    /// What it tells another engine of the chain (GetDantePresence); `None`,
+    /// it answers NotImplemented.
+    pub dante_presence: Option<crate::wire::DantePresenceEntry>,
     /// What its alerts say as numbers and details; `None`, it numbers
     /// nothing.
     pub alert_details: Option<Vec<crate::wire::AlertDetailsEntry>>,
@@ -1348,9 +1365,14 @@ pub struct VirtualEngine {
 #[cfg(feature = "engine")]
 impl VirtualEngine {
     fn edit_dante(&mut self, change: Change) -> Result<Applied, Refused> {
-        use crate::numbers::{dante_document, dante_line, dante_receiver, dante_source};
+        use crate::numbers::{
+            dante_document, dante_line, dante_line_flags, dante_receiver, dante_source,
+        };
         use crate::wire::{DanteCarrierEntry, DanteChannelEntry, DanteLineEntry};
 
+        if self.dante_blocks.is_some() {
+            return self.edit_blocks(change);
+        }
         let d = self.dante.as_mut().ok_or(Refused::NotImplemented)?;
         let at = |d: &crate::wire::DanteLinesEntry, uid: [u8; 16]| {
             let found = d.lines.iter().position(|l| l.uid == uid);
@@ -1416,6 +1438,15 @@ impl VirtualEngine {
                 line.heard = [0; 16];
                 line.changes += 1;
             }
+            Change::SetDanteSetUp { uid, set_up } => {
+                let i = at(d, uid)?;
+                let line = &mut d.lines[i];
+                match set_up {
+                    true => line.flags |= dante_line_flags::SET_UP,
+                    false => line.flags &= !dante_line_flags::SET_UP,
+                }
+                line.changes += 1;
+            }
             Change::SetDanteDelay { ms } => d.delay_ms = ms,
             Change::SetDanteChain(ids) => {
                 if ids.len() > 1 {
@@ -1426,6 +1457,167 @@ impl VirtualEngine {
                     ..Default::default()
                 };
                 d.chain = ids.into_iter().map(carrier).collect();
+            }
+            Change::PutDanteDocument(given) => {
+                let here = self.dante_document.as_ref().map_or(0, Vec::len);
+                if given.len() <= here {
+                    return Ok(Applied::DanteDocument(dante_document::KEPT));
+                }
+                self.dante_document = Some(given);
+                return Ok(Applied::DanteDocument(dante_document::GIVEN));
+            }
+            _ => return Err(Refused::NotImplemented),
+        }
+        Ok(Applied::Done)
+    }
+
+    /// The blocks' part of [`Self::edit_dante`]: sizes 1, 2, 4 and 8, and
+    /// as many blocks as the home's `max_blocks` (an engine of the chain).
+    fn edit_blocks(&mut self, change: Change) -> Result<Applied, Refused> {
+        use crate::numbers::{dante_document, dante_line, dante_line_flags, dante_source};
+        use crate::wire::{DanteBlockChannelEntry, DanteBlockEntry, DanteEngineEntry};
+
+        let d = self.dante_blocks.as_mut().ok_or(Refused::NotImplemented)?;
+        let at = |d: &crate::wire::DanteBlocksEntry, uid: [u8; 16]| {
+            let found = d.blocks.iter().position(|b| b.uid == uid);
+            found.ok_or(Refused::Unknown)
+        };
+        let away = |b: &mut DanteBlockEntry| match b.sender != b.home {
+            true => b.flags |= dante_line_flags::AWAY_FROM_HOME,
+            false => b.flags &= !dante_line_flags::AWAY_FROM_HOME,
+        };
+        match change {
+            Change::AddDanteBlock {
+                name,
+                channels,
+                home,
+            } => {
+                if ![1, 2, 4, 8].contains(&channels) {
+                    return Err(Refused::OutOfRange);
+                }
+                let engine = d.chain.iter().find(|e| e.device_id == home);
+                let engine = engine.ok_or(Refused::Unknown)?;
+                let homed = d.blocks.iter().filter(|b| b.home == home).count();
+                if homed >= usize::from(engine.max_blocks) {
+                    return Err(Refused::TooMany);
+                }
+                let taken = |n: u16| d.blocks.iter().any(|b| b.number == n);
+                let number = (1..=u16::MAX).find(|n| !taken(*n));
+                let number = number.ok_or(Refused::TooMany)?;
+                let mut uid = [0xdb; 16];
+                uid[14..].copy_from_slice(&number.to_be_bytes());
+                let silent = DanteBlockChannelEntry {
+                    state: dante_source::NONE,
+                    ..Default::default()
+                };
+                d.blocks.push(DanteBlockEntry {
+                    uid,
+                    number,
+                    name,
+                    group: format!("239.69.201.{number}"),
+                    port: 5004,
+                    channels: alloc::vec![silent; usize::from(channels)],
+                    delay_ms: 5,
+                    home,
+                    sender: home,
+                    changes: 1,
+                    state: dante_line::SENDING,
+                    ..Default::default()
+                });
+                return Ok(Applied::DanteLine(uid));
+            }
+            Change::RemoveDanteLine { uid } => {
+                let i = at(d, uid)?;
+                d.blocks.remove(i);
+            }
+            Change::RenameDanteBlock { uid, name } => {
+                let i = at(d, uid)?;
+                d.blocks[i].name = name;
+                d.blocks[i].changes += 1;
+            }
+            Change::SetDanteLabel {
+                uid,
+                channel,
+                label,
+            } => {
+                let i = at(d, uid)?;
+                let c = usize::from(channel).checked_sub(1);
+                let c = c.and_then(|c| d.blocks[i].channels.get_mut(c));
+                c.ok_or(Refused::OutOfRange)?.label = label;
+                d.blocks[i].changes += 1;
+            }
+            Change::SetDanteRoute {
+                uid,
+                channel,
+                source,
+            } => {
+                let i = at(d, uid)?;
+                let block = &mut d.blocks[i];
+                let c = usize::from(channel).checked_sub(1);
+                let c = c.and_then(|c| block.channels.get_mut(c));
+                let c = c.ok_or(Refused::OutOfRange)?;
+                c.state = match source {
+                    Some(_) => dante_source::SENT,
+                    None => dante_source::NONE,
+                };
+                c.source = source.unwrap_or_default();
+                c.text = String::new();
+                block.changes += 1;
+            }
+            Change::SetDanteBlockDelay { uid, ms } => {
+                let i = at(d, uid)?;
+                d.blocks[i].delay_ms = ms;
+                d.blocks[i].changes += 1;
+            }
+            Change::SetDanteBlockHome { uid, home } => {
+                let i = at(d, uid)?;
+                let block = &mut d.blocks[i];
+                block.home = home;
+                block.changes += 1;
+                away(block);
+            }
+            // The engine `id` sends what it is home of.
+            Change::TakeOverDanteBlocks(id) => {
+                if !d.chain.iter().any(|e| e.device_id == id) {
+                    return Err(Refused::Unknown);
+                }
+                for b in d.blocks.iter_mut().filter(|b| b.home == id) {
+                    b.sender = id;
+                    away(b);
+                }
+            }
+            // The blocks named come first, in that order; the others keep
+            // theirs after them.
+            Change::SetDanteBlockOrder { uids, .. } => {
+                if uids.iter().any(|u| at(d, *u).is_err()) {
+                    return Err(Refused::Unknown);
+                }
+                let mut first = Vec::new();
+                for u in &uids {
+                    first.push(d.blocks.remove(at(d, *u)?));
+                }
+                first.append(&mut d.blocks);
+                d.blocks = first;
+            }
+            // Each block back with its home.
+            Change::RebalanceDanteBlocks => {
+                for b in d.blocks.iter_mut() {
+                    b.sender = b.home;
+                    away(b);
+                }
+            }
+            Change::SetDanteBlockChain(ranked) => {
+                if ranked.len() > 2 {
+                    return Err(Refused::OutOfRange);
+                }
+                let engine = |(device_id, rank)| DanteEngineEntry {
+                    device_id,
+                    rank,
+                    max_blocks: 16,
+                    max_channels: 128,
+                    ..Default::default()
+                };
+                d.chain = ranked.into_iter().map(engine).collect();
             }
             Change::PutDanteDocument(given) => {
                 let here = self.dante_document.as_ref().map_or(0, Vec::len);
@@ -1554,6 +1746,14 @@ impl crate::engine::EngineFacts for VirtualEngine {
 
     fn dante_document(&self) -> Option<Vec<u8>> {
         self.dante_document.clone()
+    }
+
+    fn dante_blocks(&self) -> Option<crate::wire::DanteBlocksEntry> {
+        self.dante_blocks.clone()
+    }
+
+    fn dante_presence(&self) -> Option<crate::wire::DantePresenceEntry> {
+        self.dante_presence.clone()
     }
 
     fn alert_details(&self) -> Option<Vec<crate::wire::AlertDetailsEntry>> {
@@ -1757,6 +1957,16 @@ impl Host for VirtualHost {
                 | Change::SetDanteDelay { .. }
                 | Change::SetDanteChain(_)
                 | Change::PutDanteDocument(_)
+                | Change::SetDanteSetUp { .. }
+                | Change::AddDanteBlock { .. }
+                | Change::RenameDanteBlock { .. }
+                | Change::SetDanteLabel { .. }
+                | Change::SetDanteBlockDelay { .. }
+                | Change::SetDanteBlockHome { .. }
+                | Change::TakeOverDanteBlocks(_)
+                | Change::SetDanteBlockChain(_)
+                | Change::SetDanteBlockOrder { .. }
+                | Change::RebalanceDanteBlocks
                 | Change::AcceptStep { .. }
         );
         let before = self.settings.clone();
