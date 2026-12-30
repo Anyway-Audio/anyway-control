@@ -739,6 +739,9 @@ wire! {
         digest: u64 = "Digest" => U64,
         changes: u64 = "Changes" => U64,
         rebalance: u64 = "Rebalance" => U64,
+        /// It could send no block now, as it has no clock to send by or
+        /// no wired network: none is given to it.
+        cannot_send: bool = "CannotSend" => BOOL,
     }
 }
 

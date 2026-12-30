@@ -5071,6 +5071,7 @@ fn presence_of_16_and_64() -> DantePresenceEntry {
         digest: u64::MAX,
         changes: 12,
         rebalance: 3,
+        cannot_send: true,
     }
 }
 
@@ -5094,7 +5095,8 @@ fn presence_and_fit_entries_round_trip() {
             "Fits",
             "Digest",
             "Changes",
-            "Rebalance"
+            "Rebalance",
+            "CannotSend"
         ]
     );
     let names: Vec<&str> = DANTE_FIT.fields.iter().map(|f| f.name).collect();
