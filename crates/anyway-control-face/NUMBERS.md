@@ -23,9 +23,11 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 3 for AnywayDevice, 7 for
+in `numbers.json` stays `true` while no ID is registered. Class version 3 for AnywayDevice, 8 for
 AnywayEngine, 2 for AnywayRoutes (each version adds members; earlier
-versions' are unchanged).
+versions' are unchanged; AnywayEngine's version 7's Dante output blocks replace
+members of the Dante lines, which an engine that has blocks answers
+NotImplemented).
 
 | Index | Class | Status |
 |---|---|---|
@@ -128,16 +130,26 @@ authorize hook; a page greys it for an operator.
 | m 3.16 | AcceptHeldStep(by) | Administer; class version 3. Follows the held step, only as GetHeldStep reads it now |
 | m 3.17 | GetOutputGroups | Class version 4. At most 64 AnywayOutputGroup: First and Channels (a run of output ports), Kind (0 the card, 1 the output the computer uses, 2 another), Name, Now, State (0 ready, 1 open, 2 not here, 3 could not be opened), Next and NextID (kind 1: the output the computer uses now; empty when none) |
 | m 3.18 | MoveSpeakers(id) | Operate; class version 4. The group of kind 1 plays on what the computer uses now, only while it is silent (state 2 or 3) and only where `id` is its NextID |
-| m 3.19 | GetDanteLines(start, count) | Class version 5. A page of at most 16 lines. AnywayDanteLines: System, Delay (ms), Chain (the computers that may carry the lines, first to last), MaxLines, Wait (seconds until AddDanteLine will do), Total, Generation, Lines and Text. An AnywayDanteLine: UID, Number, Name, Group, Port, Channels (each its Source, State and Text), Receiver, Paired, ReceiverState, Heard, Changes, State, Flags and Text. NotImplemented on an engine that does not do Dante lines |
-| m 3.20 | AddDanteLine(receiver, channels) | Operate; class version 5. 1 to 8 channels; answers the line made |
-| m 3.21 | RemoveDanteLine(UID) | Operate; class version 5 |
-| m 3.22 | SetDanteRoute(UID, channel, source) | Operate; class version 5. The channel of the line from 1; a source that is all empty is silence. The source it has, given again, accepts the device found for it now |
-| m 3.23 | AcceptDanteReceiver(UID, device ID) | Operate; class version 5. Only the device that answers to the receiver's name now, as Heard reads |
-| m 3.24 | SetDanteDelay(ms) | Operate; class version 5. 5 or 10 |
-| m 3.25 | SetDanteChain(device IDs) | Operate; class version 5. An engine that knows no spares refuses more than one, an ID that is neither its own nor found by it, and its own while another computer sends the lines |
+| m 3.19 | GetDanteLines(start, count) | Class version 5. A page of at most 16 lines. AnywayDanteLines: System, Delay (ms), Chain (the computers that may carry the lines, first to last), MaxLines, Wait (seconds until AddDanteLine will do), Total, Generation, Lines and Text. An AnywayDanteLine: UID, Number, Name, Group, Port, Channels (each its Source, State and Text), Receiver, Paired, ReceiverState, Heard, Changes, State, Flags and Text. NotImplemented on an engine that does not do Dante lines. Replaced in class version 7: NotImplemented on an engine that has Dante output blocks |
+| m 3.20 | AddDanteLine(receiver, channels) | Operate; class version 5. 1 to 8 channels; answers the line made. Replaced in class version 7: NotImplemented on an engine that has Dante output blocks |
+| m 3.21 | RemoveDanteLine(UID) | Operate; class version 5. Kept in class version 7: removes a block too |
+| m 3.22 | SetDanteRoute(UID, channel, source) | Operate; class version 5. The channel of the line from 1; a source that is all empty is silence. The source it has, given again, accepts the device found for it now. Kept in class version 7: a block's channel too |
+| m 3.23 | AcceptDanteReceiver(UID, device ID) | Operate; class version 5. Only the device that answers to the receiver's name now, as Heard reads. Replaced in class version 7: NotImplemented on an engine that has Dante output blocks |
+| m 3.24 | SetDanteDelay(ms) | Operate; class version 5. 5 or 10. Replaced in class version 7: NotImplemented on an engine that has Dante output blocks |
+| m 3.25 | SetDanteChain(device IDs, ranks) | Operate; class version 5. An engine that knows no spares refuses more than one, an ID that is neither its own nor found by it, and its own while another computer sends the lines. Class version 7 adds Ranks, one `dante_rank` for each ID, at most one primary and one secondary (ParameterError; a rank past 2 ParameterOutOfRange); the form without Ranks ranks none, and an engine of lines answers NotImplemented to any rank but none. On an engine of blocks it sets the engines that may send them |
 | m 3.26 | GetDanteDocument | Class version 5. The lines as the engines keep them, an OcaLongBlob of at most 512 KiB; empty where there is none yet |
 | m 3.27 | PutDanteDocument(document) | Operate; class version 5. Joined with the one here, the newer of each part holding; answers whose holds (`dante_document`). An engine that knows no spares may refuse every document |
-| m 3.28 | SetDanteSetUp(UID, set up) | Operate; class version 6. A person's word that the line's receiver is set up in Dante Controller, kept with the line; nobody checks it |
+| m 3.28 | SetDanteSetUp(UID, set up) | Operate; class version 6. A person's word that the line's receiver is set up in Dante Controller, kept with the line; nobody checks it. Replaced in class version 7: NotImplemented on an engine that has Dante output blocks |
+| m 3.29 | GetDanteBlocks(start, count) | Class version 7. A page of at most 8 blocks, in their priority order, top first. AnywayDanteBlocks: System, Chain (AnywayDanteEngine: DeviceID, Name, Kind (`dante_engine_kind`), Rank (`dante_rank`), State (`dante_carrier`), Sends, MaxBlocks, MaxChannels), Wait (seconds until AddDanteBlock will do), Total, Generation, Blocks and Text. An AnywayDanteBlock: UID, Number, Name, Group, Port, Channels (each its Label, Source, State, Text and Late, ms, 0 not measured), Delay (ms), Home, Sender (zeros: none heard), Changes, State (`dante_line`), Flags (`dante_line_flags`) and Text. NotImplemented on an engine that has no blocks |
+| m 3.30 | AddDanteBlock(name, channels, home) | Operate; class version 7. A name (not empty, no control characters, at most 255 bytes: ParameterError, ParameterOutOfRange), 1 to 8 channels (which sizes there are is the engine's), a home device ID not zero (ParameterError); answers its UID |
+| m 3.31 | RenameDanteBlock(UID, name) | Operate; class version 7. The name as AddDanteBlock's |
+| m 3.32 | SetDanteLabel(UID, channel, label) | Operate; class version 7. The channel from 1; the label may be empty, has no comma and no control characters (ParameterError), at most 255 bytes |
+| m 3.33 | SetDanteBlockDelay(UID, ms) | Operate; class version 7. 5 or 10 |
+| m 3.34 | SetDanteBlockHome(UID, device ID) | Operate; class version 7. Not zero |
+| m 3.35 | TakeOverDanteBlocks(device ID) | Operate; class version 7. This engine gives up to that one, now, what it sends that the other would take; given its own ID, it takes over now (Take over now). Not zero |
+| m 3.36 | GetDantePresence() | Class version 7. Read. AnywayDantePresence of this engine, what another engine of the chain needs to place blocks (design 7a): DeviceID, Kind (`dante_engine_kind`), Rank (`dante_rank`), MaxBlocks, MaxChannels, Sending (the UIDs of the blocks it sends, at most 16 carried), Fits (AnywayDanteFit: Stream, Fit (`dante_fit`); at most 64 carried, each name cut to 255 bytes), Digest, Changes, Rebalance. NotImplemented on an engine that has no blocks |
+| m 3.37 | SetDanteBlockOrder(UIDs, take over) | Operate; class version 7. TakeOver is true when the person confirmed that the dragged block takes over at once (a scoped fresh placement in the same change). The blocks, top first: each UID at most once and not zero (ParameterError), at most 256 (ParameterOutOfRange). A UID the host does not know is the host's to refuse; a block left out keeps its place after those named |
+| m 3.38 | RebalanceDanteBlocks() | Operate; class version 7. No parameter. Blocks back to their homes, the rest where they fit best. NotImplemented on an engine that has no blocks |
 | m 3.40 | GetAlertDetails(start, count) | Class version 5. Paged, at most 16 and at most 15 KiB: total, generation (0, reserved), AnywayAlertDetails: Sequence, Text, Parts; a part is Message (a number of the engine's) and Details; a detail is Slot, Kind (`detail_kind`), Number, Text. Only the alerts whose sentence has a number. NotImplemented where the engine numbers nothing |
 | p 3.1 | StreamsSeen | Raises the generation only |
 | p 3.2 | DevicesFound | Raises the generation only |
@@ -150,10 +162,11 @@ authorize hook; a page greys it for an operator.
 | p 3.9 | TrustedLeaders | Raised when it changes |
 | p 3.10 | HeldStep | Raised when it changes |
 | p 3.11 | OutputGroups | Raised whole when it changes |
-| p 3.12 | DanteLines | The generation of the lines, raised when anything in them changes: read them again |
+| p 3.12 | DanteLines | The generation of the lines, raised when anything in them changes: read them again. Replaced in class version 7: never raised by an engine that has blocks |
+| p 3.13 | DanteBlocks | Class version 7. The generation of the blocks, raised when anything in them changes but Wait: read them again |
 | e 3.1 | EventAdded | One event |
 
-Methods 3.29 to 3.39 are set aside for members being built.
+Method 3.39 is set aside for a member being built.
 
 A page carries at most 64 items, one of GetAlertDetails at most 16. The face keeps the acknowledged alerts and
 the events' cutoff itself, in memory, for the run: an acknowledgement is
@@ -165,7 +178,7 @@ DeletePort (AES70's own methods 3.1 and 3.2), which a device answers only
 with capability bit 17: AddPort adds a port after the last of its direction
 (at most `max_settable_ports`, 64, in each), DeletePort removes the last.
 
-Class version 7: m 3.41 GetClocksHeard(start, count), Read, answers the PTP
+Class version 8: m 3.41 GetClocksHeard(start, count), Read, answers the PTP
 clocks heard as the other pages: Address, Maker, Answered (else all of it is
 from what it announces), PortState (0 not known), StepsRemoved, and the
 clock. A read at 0 has the network asked anew, at most every 10 s. 3.29 to
@@ -337,7 +350,7 @@ clock, 1 leading, 2 following, 3 alone.
 
 A line's state (`dante_line`): 0 unknown (this engine does not carry the
 lines), 1 sending, 2 no PTP clock, 3 taken: another device sent to its
-address first, and it waits, 4 failed, 5 not our turn: another computer of
+address first, and it waits, 4 failed, 5 not our turn: another engine of
 the chain sends it, and this one stands by, 6 not sent for another reason
 (Text). None says that the receiver plays: that is never known.
 
@@ -346,7 +359,9 @@ address too, 2 name taken: another system announces a line of this name, 4
 two versions: it was changed on two computers that were apart, and one
 version waits until a person routes the line again, 8 set up (class version
 6): a person said that its receiver is set up in Dante Controller, or the line
-is in use; nobody checked it, and it does not say that the receiver plays.
+is in use; nobody checked it, and it does not say that the receiver plays, 16
+away from home (class version 7): a block sent by an engine that is not its
+home.
 
 A channel (`dante_source`): 0 unknown, 1 none chosen, 2 sent: its source
 arrives and is sent on, 3 silent: the source is missing, or not known to be
@@ -363,6 +378,14 @@ heard, 5 gone.
 
 A computer of the chain (`dante_carrier`): 0 unknown, 1 sends, 2 ready, 3 not
 here.
+
+An engine of the chain of the blocks (class version 7): what it is
+(`dante_engine_kind`): 0 unknown, 1 node (an engine on a Pi or a small
+device), 2 conductor (an engine on a PC); its rank (`dante_rank`): 0 none, 1
+primary, 2 secondary. The primary takes over first.
+
+How a stream fits an engine's clock (`dante_fit`, class version 7): 0 unknown,
+1 within 5 ms, 2 within 10 ms, 3 too late (later than 10 ms).
 
 PutDanteDocument's answer (`dante_document`): 1 the document given holds, 2
 the one that was here, 3 one made of both.

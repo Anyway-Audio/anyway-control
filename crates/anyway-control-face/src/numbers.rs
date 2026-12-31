@@ -46,10 +46,14 @@ pub const ROUTES_CLASS_VERSION: u16 = 2;
 /// adds the groups of outputs (methods 3.17 and 3.18, property 3.11); 5
 /// adds the Dante lines (methods 3.19 to 3.27, property 3.12) and the
 /// alerts' details (method 3.40); 6 adds the word that a Dante line's
-/// receiver is set up (method 3.28, a flag of the line); 7 adds the PTP
-/// clocks heard (method 3.41).
+/// receiver is set up (method 3.28, a flag of the line); 7 adds the Dante
+/// output blocks (methods 3.29 to 3.38, property 3.13, a rank for each
+/// engine of SetDanteChain), which replace the lines' own members
+/// (methods 3.19, 3.20, 3.23, 3.24 and 3.28, property 3.12): an engine that
+/// has blocks answers NotImplemented to those.
+/// 8 adds the PTP clocks heard (method 3.41).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 7;
+pub const ENGINE_CLASS_VERSION: u16 = 8;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -226,22 +230,39 @@ pub mod engine {
     /// Class version 4.
     pub const GET_OUTPUT_GROUPS: MethodId = m(17);
     pub const MOVE_SPEAKERS: MethodId = m(18);
-    /// Class version 5.
+    /// Class version 5; replaced in class version 7 (the blocks).
     pub const GET_DANTE_LINES: MethodId = m(19);
+    /// Replaced in class version 7.
     pub const ADD_DANTE_LINE: MethodId = m(20);
+    /// Class version 5, kept for blocks.
     pub const REMOVE_DANTE_LINE: MethodId = m(21);
     pub const SET_DANTE_ROUTE: MethodId = m(22);
+    /// Class version 5; replaced in class version 7.
     pub const ACCEPT_DANTE_RECEIVER: MethodId = m(23);
     pub const SET_DANTE_DELAY: MethodId = m(24);
+    /// Class version 5, kept for blocks.
     pub const SET_DANTE_CHAIN: MethodId = m(25);
     pub const GET_DANTE_DOCUMENT: MethodId = m(26);
     pub const PUT_DANTE_DOCUMENT: MethodId = m(27);
-    /// Class version 6.
+    /// Class version 6; replaced in class version 7.
     pub const SET_DANTE_SET_UP: MethodId = m(28);
-    // 3.29 to 3.39 are set aside for members being built.
+    /// Class version 7: the Dante output blocks.
+    pub const GET_DANTE_BLOCKS: MethodId = m(29);
+    pub const ADD_DANTE_BLOCK: MethodId = m(30);
+    pub const RENAME_DANTE_BLOCK: MethodId = m(31);
+    pub const SET_DANTE_LABEL: MethodId = m(32);
+    pub const SET_DANTE_BLOCK_DELAY: MethodId = m(33);
+    pub const SET_DANTE_BLOCK_HOME: MethodId = m(34);
+    pub const TAKE_OVER_DANTE_BLOCKS: MethodId = m(35);
+    /// Class version 7: what another engine needs to place blocks, the
+    /// order of the blocks, and Rebalance.
+    pub const GET_DANTE_PRESENCE: MethodId = m(36);
+    pub const SET_DANTE_BLOCK_ORDER: MethodId = m(37);
+    pub const REBALANCE_DANTE_BLOCKS: MethodId = m(38);
+    // 3.39 is set aside for a member being built.
     /// Class version 5.
     pub const GET_ALERT_DETAILS: MethodId = m(40);
-    /// Class version 7.
+    /// Class version 8.
     pub const GET_CLOCKS_HEARD: MethodId = m(41);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
@@ -258,8 +279,10 @@ pub mod engine {
     pub const PROP_HELD_STEP: PropertyId = p(10);
     /// Class version 4.
     pub const PROP_OUTPUT_GROUPS: PropertyId = p(11);
-    /// Class version 5.
+    /// Class version 5; replaced in class version 7.
     pub const PROP_DANTE_LINES: PropertyId = p(12);
+    /// Class version 7.
+    pub const PROP_DANTE_BLOCKS: PropertyId = p(13);
 
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
@@ -545,7 +568,7 @@ pub mod dante_line {
     /// Another device sent to the line's address first: it waits.
     pub const TAKEN: u8 = 3;
     pub const FAILED: u8 = 4;
-    /// Another computer of the chain sends it, and this one stands by.
+    /// Another engine of the chain sends it, and this one stands by.
     pub const NOT_OUR_TURN: u8 = 5;
     /// It is not sent for another reason, which the entry's Text says.
     pub const NOT_SENT: u8 = 6;
@@ -564,6 +587,8 @@ pub mod dante_line_flags {
     /// it is in use (class version 6). Nobody checked it, and it does not
     /// say that the receiver plays.
     pub const SET_UP: u16 = 8;
+    /// A block sent by an engine that is not its home (class version 7).
+    pub const AWAY_FROM_HOME: u16 = 16;
 }
 
 /// The state of a Dante line's channel in GetDanteLines.
@@ -602,12 +627,41 @@ pub mod dante_receiver {
     pub const GONE: u8 = 5;
 }
 
-/// A computer of the chain that carries the Dante lines.
+/// A computer of the chain that carries the Dante lines, or an engine of
+/// the chain that may send the blocks.
 pub mod dante_carrier {
     pub const UNKNOWN: u8 = 0;
     pub const SENDS: u8 = 1;
     pub const READY: u8 = 2;
     pub const NOT_HERE: u8 = 3;
+}
+
+/// What an engine of the chain is (class version 7).
+pub mod dante_engine_kind {
+    pub const UNKNOWN: u8 = 0;
+    /// An engine on a Pi or a small device.
+    pub const NODE: u8 = 1;
+    /// An engine on a PC.
+    pub const CONDUCTOR: u8 = 2;
+}
+
+/// A conductor's rank in the chain (class version 7): the primary takes
+/// over first.
+pub mod dante_rank {
+    pub const NONE: u8 = 0;
+    pub const PRIMARY: u8 = 1;
+    pub const SECONDARY: u8 = 2;
+}
+
+/// How well a stream fits an engine's clock (class version 7).
+pub mod dante_fit {
+    pub const UNKNOWN: u8 = 0;
+    /// Within 5 ms.
+    pub const WITHIN_5: u8 = 1;
+    /// Within 10 ms, not 5.
+    pub const WITHIN_10: u8 = 2;
+    /// Later than 10 ms.
+    pub const TOO_LATE: u8 = 3;
 }
 
 /// What PutDanteDocument answers: whose document holds now.
@@ -1035,6 +1089,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("name_taken", s(dante_line_flags::NAME_TAKEN)),
                 ("two_versions", s(dante_line_flags::TWO_VERSIONS)),
                 ("set_up", s(dante_line_flags::SET_UP)),
+                ("away_from_home", s(dante_line_flags::AWAY_FROM_HOME)),
             ],
         ),
         (
@@ -1068,6 +1123,31 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("sends", b(dante_carrier::SENDS)),
                 ("ready", b(dante_carrier::READY)),
                 ("not_here", b(dante_carrier::NOT_HERE)),
+            ],
+        ),
+        (
+            "dante_engine_kind",
+            alloc::vec![
+                ("unknown", b(dante_engine_kind::UNKNOWN)),
+                ("node", b(dante_engine_kind::NODE)),
+                ("conductor", b(dante_engine_kind::CONDUCTOR)),
+            ],
+        ),
+        (
+            "dante_rank",
+            alloc::vec![
+                ("none", b(dante_rank::NONE)),
+                ("primary", b(dante_rank::PRIMARY)),
+                ("secondary", b(dante_rank::SECONDARY)),
+            ],
+        ),
+        (
+            "dante_fit",
+            alloc::vec![
+                ("unknown", b(dante_fit::UNKNOWN)),
+                ("within_5", b(dante_fit::WITHIN_5)),
+                ("within_10", b(dante_fit::WITHIN_10)),
+                ("too_late", b(dante_fit::TOO_LATE)),
             ],
         ),
         (
@@ -1273,6 +1353,16 @@ const ENGINE_METHODS: &Members = &[
     ("GetDanteDocument", (3, 26)),
     ("PutDanteDocument", (3, 27)),
     ("SetDanteSetUp", (3, 28)),
+    ("GetDanteBlocks", (3, 29)),
+    ("AddDanteBlock", (3, 30)),
+    ("RenameDanteBlock", (3, 31)),
+    ("SetDanteLabel", (3, 32)),
+    ("SetDanteBlockDelay", (3, 33)),
+    ("SetDanteBlockHome", (3, 34)),
+    ("TakeOverDanteBlocks", (3, 35)),
+    ("GetDantePresence", (3, 36)),
+    ("SetDanteBlockOrder", (3, 37)),
+    ("RebalanceDanteBlocks", (3, 38)),
     ("GetAlertDetails", (3, 40)),
     ("GetClocksHeard", (3, 41)),
 ];
@@ -1290,6 +1380,7 @@ const ENGINE_PROPERTIES: &Members = &[
     ("HeldStep", (3, 10)),
     ("OutputGroups", (3, 11)),
     ("DanteLines", (3, 12)),
+    ("DanteBlocks", (3, 13)),
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];

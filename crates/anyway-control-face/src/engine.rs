@@ -27,6 +27,14 @@
 //! it once in Dante Controller, and what each of their channels carries.
 //! It also adds what the alerts say as numbers and details beside their
 //! English text, for a screen that writes the sentence itself.
+//!
+//! Class version 6 adds a person's word that a Dante line's receiver is set
+//! up.
+//!
+//! Class version 7 adds the Dante output blocks, which replace the lines'
+//! own members: an engine that has blocks answers NotImplemented to
+//! GetDanteLines, AddDanteLine, AcceptDanteReceiver, SetDanteDelay and
+//! SetDanteSetUp, and raises DanteBlocks in place of DanteLines.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -42,18 +50,18 @@ use anyway_control_device::{impl_agent, AgentBase, Context, Object, MAX_TEXT_LEN
 
 use crate::change::{Change, ChangeSource};
 use crate::control_network::cut;
-use crate::dante;
+use crate::dante::{self, Held};
 use crate::host::{with, Cell, Host};
 use crate::model::Applied;
 use crate::numbers::{self, class_index, engine as g, roles};
 use crate::transport::permit;
 use crate::wire::{
     output, output_page, AcknowledgedAlertEntry, AlertDetailsEntry, AlertEntry, ClockPointEntry,
-    DanteLinesEntry, DanteReceiverEntry, DanteSourceEntry, EventEntry, EventsClearedEntry,
-    FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry, StreamSeenEntry,
-    TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, ALERT_DETAILS, CLOCK_POINT, DANTE_LINE,
-    DANTE_LINES, DANTE_RECEIVER, DANTE_SOURCE, EVENT, EVENTS_CLEARED, FOUND_DEVICE, HEALTH,
-    HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
+    DanteBlocksEntry, DanteLinesEntry, DantePresenceEntry, DanteReceiverEntry, DanteSourceEntry,
+    EventEntry, EventsClearedEntry, FoundDeviceEntry, HealthEntry, HeldStepEntry, OutputGroupEntry,
+    StreamSeenEntry, TrustedLeadersEntry, ACKNOWLEDGED_ALERT, ALERT, ALERT_DETAILS, CLOCK_POINT,
+    DANTE_BLOCKS, DANTE_LINE, DANTE_LINES, DANTE_PRESENCE, DANTE_RECEIVER, DANTE_SOURCE, EVENT,
+    EVENTS_CLEARED, FOUND_DEVICE, HEALTH, HELD_STEP, OUTPUT_GROUP, STREAM_SEEN, TRUSTED_LEADERS,
 };
 
 /// The most items one page carries.
@@ -151,6 +159,24 @@ pub trait EngineFacts {
     /// other: the host's own form, which begins with its version. `None`
     /// (the default) where there is none yet.
     fn dante_document(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// All the Dante output blocks as this engine has them, with their
+    /// states (class version 7; the face makes the pages, and sets `total`
+    /// and `generation`); `None` (the default) for an engine that has
+    /// none, whose methods for them answer NotImplemented. An engine that
+    /// has them answers NotImplemented to the lines' own members whatever
+    /// [`EngineFacts::dante_lines`] says. A host pushes
+    /// [`Notice::DanteLines`](crate::model::Notice::DanteLines) when
+    /// anything in it changes.
+    fn dante_blocks(&self) -> Option<DanteBlocksEntry> {
+        None
+    }
+    /// What another engine of the chain needs to place blocks on this one
+    /// (class version 7; the face cuts it to what an answer holds); `None`
+    /// (the default) for an engine that has no blocks: GetDantePresence
+    /// answers NotImplemented.
+    fn dante_presence(&self) -> Option<DantePresenceEntry> {
         None
     }
     /// What the alerts raised now say, as numbers and details, in the order
@@ -303,6 +329,7 @@ const fn param(name: &'static str, type_name: &'static str, ty: TypeDesc) -> Par
 
 const ID: TypeDesc = TypeDesc::Array(&TypeDesc::U8, 16);
 const UID_IN: ParamInfo = param("UID", "OcaBlobFixedLen<16>", ID);
+const NAME_IN: ParamInfo = param("Name", "OcaString", TypeDesc::String);
 
 const PAGE_IN: [ParamInfo; 2] = [
     param("Start", "OcaUint32", TypeDesc::U32),
@@ -441,6 +468,13 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             "OcaUint32",
             TypeDesc::U32,
             g::GET_DANTE_LINES,
+        ),
+        property(
+            "DanteBlocks",
+            g::PROP_DANTE_BLOCKS,
+            "OcaUint32",
+            TypeDesc::U32,
+            g::GET_DANTE_BLOCKS,
         ),
     ],
     methods: &[
@@ -666,11 +700,10 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
         method(
             "SetDanteChain",
             g::SET_DANTE_CHAIN,
-            &[param(
-                "DeviceIDs",
-                "Vec<OcaBlobFixedLen<16>>",
-                TypeDesc::List(&ID),
-            )],
+            &[
+                param("DeviceIDs", "Vec<OcaBlobFixedLen<16>>", TypeDesc::List(&ID)),
+                param("Ranks", "Vec<OcaUint8>", TypeDesc::List(&TypeDesc::U8)),
+            ],
             &[],
         ),
         method(
@@ -691,6 +724,80 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
             &[UID_IN, param("SetUp", "OcaBoolean", TypeDesc::Bool)],
             &[],
         ),
+        method(
+            "GetDanteBlocks",
+            g::GET_DANTE_BLOCKS,
+            &PAGE_IN,
+            &[param(
+                "Blocks",
+                "AnywayDanteBlocks",
+                TypeDesc::Struct(&DANTE_BLOCKS),
+            )],
+        ),
+        method(
+            "AddDanteBlock",
+            g::ADD_DANTE_BLOCK,
+            &[
+                NAME_IN,
+                param("Channels", "OcaUint16", TypeDesc::U16),
+                param("Home", "OcaBlobFixedLen<16>", ID),
+            ],
+            &[UID_IN],
+        ),
+        method(
+            "RenameDanteBlock",
+            g::RENAME_DANTE_BLOCK,
+            &[UID_IN, NAME_IN],
+            &[],
+        ),
+        method(
+            "SetDanteLabel",
+            g::SET_DANTE_LABEL,
+            &[
+                UID_IN,
+                param("Channel", "OcaUint16", TypeDesc::U16),
+                param("Label", "OcaString", TypeDesc::String),
+            ],
+            &[],
+        ),
+        method(
+            "SetDanteBlockDelay",
+            g::SET_DANTE_BLOCK_DELAY,
+            &[UID_IN, param("Delay", "OcaUint16", TypeDesc::U16)],
+            &[],
+        ),
+        method(
+            "SetDanteBlockHome",
+            g::SET_DANTE_BLOCK_HOME,
+            &[UID_IN, param("Home", "OcaBlobFixedLen<16>", ID)],
+            &[],
+        ),
+        method(
+            "TakeOverDanteBlocks",
+            g::TAKE_OVER_DANTE_BLOCKS,
+            &[param("DeviceID", "OcaBlobFixedLen<16>", ID)],
+            &[],
+        ),
+        method(
+            "GetDantePresence",
+            g::GET_DANTE_PRESENCE,
+            &[],
+            &[param(
+                "Presence",
+                "AnywayDantePresence",
+                TypeDesc::Struct(&DANTE_PRESENCE),
+            )],
+        ),
+        method(
+            "SetDanteBlockOrder",
+            g::SET_DANTE_BLOCK_ORDER,
+            &[
+                param("UIDs", "Vec<OcaBlobFixedLen<16>>", TypeDesc::List(&ID)),
+                param("TakeOver", "OcaBoolean", TypeDesc::Bool),
+            ],
+            &[],
+        ),
+        method("RebalanceDanteBlocks", g::REBALANCE_DANTE_BLOCKS, &[], &[]),
         method(
             "GetAlertDetails",
             g::GET_ALERT_DETAILS,
@@ -735,10 +842,15 @@ fn facts<R>(h: &dyn Host, f: impl FnOnce(&dyn EngineFacts) -> R) -> Result<R, Oc
     h.engine().map(f).ok_or(OcaStatus::NotImplemented)
 }
 
-/// All the engine's Dante lines; NotImplemented for one that does not do
-/// them.
-fn lines(h: &dyn Host) -> Result<DanteLinesEntry, OcaStatus> {
-    facts(h, |e| e.dante_lines())?.ok_or(OcaStatus::NotImplemented)
+/// The engine's Dante blocks where it has them, else its lines;
+/// NotImplemented for one that does neither.
+fn held(h: &dyn Host) -> Result<Held, OcaStatus> {
+    let (blocks, lines) = facts(h, |e| (e.dante_blocks(), e.dante_lines()))?;
+    match (blocks, lines) {
+        (Some(b), _) => Ok(Held::Blocks(b)),
+        (None, Some(l)) => Ok(Held::Lines(l)),
+        (None, None) => Err(OcaStatus::NotImplemented),
+    }
 }
 
 pub(crate) fn alerts(e: &dyn EngineFacts) -> Vec<AlertEntry> {
@@ -759,6 +871,7 @@ pub(crate) struct EngineShown {
     pub held: Option<HeldStepEntry>,
     pub groups: Option<Vec<OutputGroupEntry>>,
     pub dante: Option<DanteLinesEntry>,
+    pub blocks: Option<DanteBlocksEntry>,
 }
 
 /// The alerts of `standing` acknowledged as their text reads now, in
@@ -793,15 +906,21 @@ pub struct AnywayEngine {
     told_groups: Vec<OutputGroupEntry>,
     told_dante: Option<DanteLinesEntry>,
     dante_generation: u32,
+    told_blocks: Option<DanteBlocksEntry>,
+    blocks_generation: u32,
 }
 
 impl AnywayEngine {
     pub(crate) fn new(cell: Cell) -> AnywayEngine {
         // What the engine boots with is what controllers are told from: a list
         // on, or a step held, at start is raised when it changes.
-        let (told_trusted, told_held, told_groups, told_dante) = with(&*cell, |h| {
+        let (told_trusted, told_held, told_groups, told_dante, told_blocks) = with(&*cell, |h| {
             h.engine()
-                .map(|e| (trusted_of(e), held_of(e), groups_of(e), e.dante_lines()))
+                .map(|e| {
+                    let blocks = e.dante_blocks().map(|d| DanteBlocksEntry { wait: 0, ..d });
+                    let dante = e.dante_lines().map(|d| DanteLinesEntry { wait: 0, ..d });
+                    (trusted_of(e), held_of(e), groups_of(e), dante, blocks)
+                })
                 .unwrap_or_default()
         });
         AnywayEngine {
@@ -817,6 +936,8 @@ impl AnywayEngine {
             told_groups,
             told_dante,
             dante_generation: 1,
+            told_blocks,
+            blocks_generation: 1,
         }
     }
 
@@ -882,23 +1003,53 @@ impl AnywayEngine {
         }
     }
 
-    /// One edit of the Dante lines: `check` against them as they are now,
-    /// before the hook; then the checks of every change and the host;
-    /// answers what it made, with the lines as they read after.
+    /// Raises the Dante blocks' generation as [`Self::settle_dante`] does
+    /// the lines'.
+    fn settle_blocks(&mut self, cx: &mut Context<'_>, now: Option<DanteBlocksEntry>) {
+        let now = now.map(|d| DanteBlocksEntry { wait: 0, ..d });
+        if let Some(d) = now.filter(|d| self.told_blocks.as_ref() != Some(d)) {
+            self.blocks_generation = self.blocks_generation.wrapping_add(1);
+            cx.property_changed(g::PROP_DANTE_BLOCKS, &self.blocks_generation);
+            self.told_blocks = Some(d);
+        }
+    }
+
+    /// Raises what an engine of blocks or of lines has changed.
+    fn settle_held(&mut self, cx: &mut Context<'_>, now: Held) {
+        match now {
+            Held::Blocks(b) => self.settle_blocks(cx, Some(b)),
+            Held::Lines(l) => self.settle_dante(cx, Some(l)),
+        }
+    }
+
+    /// One edit of the Dante lines or blocks: `check` against them as they
+    /// are now, before the hook; then the checks of every change and the
+    /// host; answers what it made, with them as they read after.
     fn edit_dante(
         &mut self,
         cx: &mut Context<'_>,
         change: Change,
-        check: impl FnOnce(&DanteLinesEntry) -> Result<(), OcaStatus>,
-    ) -> Result<(Applied, DanteLinesEntry), OcaStatus> {
+        check: impl FnOnce(&Held) -> Result<(), OcaStatus>,
+    ) -> Result<(Applied, Held), OcaStatus> {
         let src = ChangeSource::of(cx.grant());
         let (applied, after) = with(&*self.cell, |h| {
-            check(&lines(&*h)?)?;
+            check(&held(&*h)?)?;
             let applied = crate::transport::submit(h, &src, change)?;
-            Ok::<_, OcaStatus>((applied, lines(&*h)?))
+            Ok::<_, OcaStatus>((applied, held(&*h)?))
         })?;
-        self.settle_dante(cx, Some(after.clone()));
+        self.settle_held(cx, after.clone());
         Ok((applied, after))
+    }
+
+    /// One edit of the blocks that is about the block `uid`.
+    fn edit_block(
+        &mut self,
+        cx: &mut Context<'_>,
+        change: Change,
+        uid: [u8; 16],
+    ) -> Result<u8, OcaStatus> {
+        self.edit_dante(cx, change, |d| dante::block(d.blocks()?, &uid).map(drop))?;
+        Ok(0)
     }
 
     pub(crate) fn told_event(&self) -> u64 {
@@ -925,7 +1076,10 @@ impl AnywayEngine {
             cx.property_changed(g::PROP_OUTPUT_GROUPS, &groups);
             self.told_groups = groups;
         }
-        self.settle_dante(cx, shown.dante);
+        match shown.blocks {
+            Some(b) => self.settle_blocks(cx, Some(b)),
+            None => self.settle_dante(cx, shown.dante),
+        }
         for e in shown.events {
             if e.seq > self.told_event {
                 self.told_event = e.seq;
@@ -941,7 +1095,7 @@ fn inputs<P: Params>(param_count: u8, params: &[u8]) -> Result<P, OcaStatus> {
 
 /// What a method of AnywayEngine needs: reads are Read; acknowledging an
 /// alert, clearing the events, moving the speakers and every change to the
-/// Dante lines are Operate, as routing is; the PTP guards (the trusted-leader list, accepting a held step) are
+/// Dante lines and blocks are Operate, as routing is; the PTP guards (the trusted-leader list, accepting a held step) are
 /// Administer, as the clock settings are.
 pub fn method_need(method: MethodId) -> anyway_control_device::Need {
     match method {
@@ -955,7 +1109,15 @@ pub fn method_need(method: MethodId) -> anyway_control_device::Need {
         | g::SET_DANTE_DELAY
         | g::SET_DANTE_CHAIN
         | g::PUT_DANTE_DOCUMENT
-        | g::SET_DANTE_SET_UP => anyway_control_device::Need::Operate,
+        | g::SET_DANTE_SET_UP
+        | g::ADD_DANTE_BLOCK
+        | g::RENAME_DANTE_BLOCK
+        | g::SET_DANTE_LABEL
+        | g::SET_DANTE_BLOCK_DELAY
+        | g::SET_DANTE_BLOCK_HOME
+        | g::TAKE_OVER_DANTE_BLOCKS
+        | g::SET_DANTE_BLOCK_ORDER
+        | g::REBALANCE_DANTE_BLOCKS => anyway_control_device::Need::Operate,
         g::SET_TRUSTED_LEADERS | g::ACCEPT_HELD_STEP => anyway_control_device::Need::Administer,
         _ => anyway_control_device::method_access(&ANYWAY_ENGINE, method),
     }
@@ -1163,7 +1325,7 @@ impl Object for AnywayEngine {
             }
             g::GET_DANTE_LINES => {
                 let (start, count) = inputs::<(u32, u16)>(param_count, params)?;
-                let all = with(&*self.cell, |h| lines(&*h))?;
+                let all = with(&*self.cell, |h| held(&*h)?.lines().cloned())?;
                 let mut page = dante::page_of(all, start, count);
                 page.generation = self.dante_generation;
                 output(out, &page)
@@ -1174,20 +1336,17 @@ impl Object for AnywayEngine {
                 dante::check_receiver(&receiver)?;
                 dante::check_channels(channels)?;
                 let change = Change::AddDanteLine { receiver, channels };
-                let (applied, after) = self.edit_dante(cx, change, |_| Ok(()))?;
-                let Applied::DanteLine(uid) = applied else {
+                let (applied, after) = self.edit_dante(cx, change, |d| d.lines().map(drop))?;
+                let (Applied::DanteLine(uid), Held::Lines(mut after)) = (applied, after) else {
                     return Err(OcaStatus::DeviceError);
                 };
-                let mut after = after;
                 after.lines.retain(|l| l.uid == uid);
                 let made = dante::page_of(after, 0, 1).lines.pop();
                 output(out, &made.ok_or(OcaStatus::DeviceError)?)
             }
             g::REMOVE_DANTE_LINE => {
                 let (uid,) = inputs::<([u8; 16],)>(param_count, params)?;
-                self.edit_dante(cx, Change::RemoveDanteLine { uid }, |d| {
-                    dante::line(d, &uid).map(drop)
-                })?;
+                self.edit_dante(cx, Change::RemoveDanteLine { uid }, |d| d.has(&uid))?;
                 Ok(0)
             }
             g::SET_DANTE_ROUTE => {
@@ -1205,31 +1364,50 @@ impl Object for AnywayEngine {
             g::ACCEPT_DANTE_RECEIVER => {
                 let (uid, device_id) = inputs::<([u8; 16], [u8; 16])>(param_count, params)?;
                 let change = Change::AcceptDanteReceiver { uid, device_id };
-                self.edit_dante(cx, change, |d| dante::check_accept(d, &uid, &device_id))?;
+                self.edit_dante(cx, change, |d| {
+                    dante::check_accept(d.lines()?, &uid, &device_id)
+                })?;
                 Ok(0)
             }
             g::SET_DANTE_SET_UP => {
                 let (uid, set_up) = inputs::<([u8; 16], bool)>(param_count, params)?;
                 let change = Change::SetDanteSetUp { uid, set_up };
-                self.edit_dante(cx, change, |d| dante::line(d, &uid).map(drop))?;
+                self.edit_dante(cx, change, |d| dante::line(d.lines()?, &uid).map(drop))?;
                 Ok(0)
             }
             g::SET_DANTE_DELAY => {
                 let (ms,) = inputs::<(u16,)>(param_count, params)?;
                 dante::check_delay(ms)?;
-                self.edit_dante(cx, Change::SetDanteDelay { ms }, |_| Ok(()))?;
+                self.edit_dante(cx, Change::SetDanteDelay { ms }, |d| d.lines().map(drop))?;
                 Ok(0)
             }
             g::SET_DANTE_CHAIN => {
-                let (ids,) = inputs::<(Vec<[u8; 16]>,)>(param_count, params)?;
+                // Class version 7 adds a rank for each engine; the form of
+                // version 5, without ranks, ranks none.
+                let (ids, ranks) = if param_count < 2 {
+                    let (ids,) = inputs::<(Vec<[u8; 16]>,)>(param_count, params)?;
+                    let none = alloc::vec![numbers::dante_rank::NONE; ids.len()];
+                    (ids, none)
+                } else {
+                    inputs::<(Vec<[u8; 16]>, Vec<u8>)>(param_count, params)?
+                };
                 dante::check_chain(&ids)?;
-                self.edit_dante(cx, Change::SetDanteChain(ids), |_| Ok(()))?;
+                dante::check_ranks(&ids, &ranks)?;
+                let ranked = ranks.iter().any(|r| *r != numbers::dante_rank::NONE);
+                let is_blocks = with(&*self.cell, |h| held(&*h).map(|d| d.blocks().is_ok()))?;
+                let change = match is_blocks {
+                    true => Change::SetDanteBlockChain(ids.into_iter().zip(ranks).collect()),
+                    // The lines know no ranks.
+                    false if ranked => return Err(OcaStatus::NotImplemented),
+                    false => Change::SetDanteChain(ids),
+                };
+                self.edit_dante(cx, change, |_| Ok(()))?;
                 Ok(0)
             }
             g::GET_DANTE_DOCUMENT => {
                 inputs::<()>(param_count, params)?;
                 let document = with(&*self.cell, |h| {
-                    lines(&*h)?;
+                    held(&*h)?;
                     facts(&*h, |e| e.dante_document())
                 })?;
                 let document = document.unwrap_or_default();
@@ -1246,6 +1424,87 @@ impl Object for AnywayEngine {
                     Applied::DanteDocument(holds) => output(out, &holds),
                     _ => Err(OcaStatus::DeviceError),
                 }
+            }
+            g::GET_DANTE_BLOCKS => {
+                let (start, count) = inputs::<(u32, u16)>(param_count, params)?;
+                let all = with(&*self.cell, |h| held(&*h)?.blocks().cloned())?;
+                let mut page = dante::page_of_blocks(all, start, count);
+                page.generation = self.blocks_generation;
+                output(out, &page)
+            }
+            g::ADD_DANTE_BLOCK => {
+                let (name, channels, home) =
+                    inputs::<(String, u16, [u8; 16])>(param_count, params)?;
+                dante::check_name(&name)?;
+                dante::check_channels(channels)?;
+                dante::check_engine(&home)?;
+                let change = Change::AddDanteBlock {
+                    name,
+                    channels,
+                    home,
+                };
+                let (applied, after) = self.edit_dante(cx, change, |d| d.blocks().map(drop))?;
+                let (Applied::DanteLine(uid), Held::Blocks(after)) = (applied, after) else {
+                    return Err(OcaStatus::DeviceError);
+                };
+                dante::block(&after, &uid).map_err(|_| OcaStatus::DeviceError)?;
+                output(out, &uid)
+            }
+            g::RENAME_DANTE_BLOCK => {
+                let (uid, name) = inputs::<([u8; 16], String)>(param_count, params)?;
+                dante::check_name(&name)?;
+                self.edit_block(cx, Change::RenameDanteBlock { uid, name }, uid)
+            }
+            g::SET_DANTE_LABEL => {
+                let (uid, channel, label) = inputs::<([u8; 16], u16, String)>(param_count, params)?;
+                dante::check_label(&label)?;
+                let change = Change::SetDanteLabel {
+                    uid,
+                    channel,
+                    label,
+                };
+                self.edit_dante(cx, change, |d| {
+                    d.blocks()?;
+                    dante::check_channel(d, &uid, channel)
+                })?;
+                Ok(0)
+            }
+            g::SET_DANTE_BLOCK_DELAY => {
+                let (uid, ms) = inputs::<([u8; 16], u16)>(param_count, params)?;
+                dante::check_delay(ms)?;
+                self.edit_block(cx, Change::SetDanteBlockDelay { uid, ms }, uid)
+            }
+            g::SET_DANTE_BLOCK_HOME => {
+                let (uid, home) = inputs::<([u8; 16], [u8; 16])>(param_count, params)?;
+                dante::check_engine(&home)?;
+                self.edit_block(cx, Change::SetDanteBlockHome { uid, home }, uid)
+            }
+            g::TAKE_OVER_DANTE_BLOCKS => {
+                let (id,) = inputs::<([u8; 16],)>(param_count, params)?;
+                dante::check_engine(&id)?;
+                let change = Change::TakeOverDanteBlocks(id);
+                self.edit_dante(cx, change, |d| d.blocks().map(drop))?;
+                Ok(0)
+            }
+            g::GET_DANTE_PRESENCE => {
+                inputs::<()>(param_count, params)?;
+                let presence = with(&*self.cell, |h| facts(&*h, |e| e.dante_presence()))?;
+                output(
+                    out,
+                    &dante::within_presence(presence.ok_or(OcaStatus::NotImplemented)?),
+                )
+            }
+            g::SET_DANTE_BLOCK_ORDER => {
+                let (uids, take_over) = inputs::<(Vec<[u8; 16]>, bool)>(param_count, params)?;
+                dante::check_order(&uids)?;
+                let change = Change::SetDanteBlockOrder { uids, take_over };
+                self.edit_dante(cx, change, |d| d.blocks().map(drop))?;
+                Ok(0)
+            }
+            g::REBALANCE_DANTE_BLOCKS => {
+                inputs::<()>(param_count, params)?;
+                self.edit_dante(cx, Change::RebalanceDanteBlocks, |d| d.blocks().map(drop))?;
+                Ok(0)
             }
             g::GET_ALERT_DETAILS => {
                 let (start, count) = inputs::<(u32, u16)>(param_count, params)?;

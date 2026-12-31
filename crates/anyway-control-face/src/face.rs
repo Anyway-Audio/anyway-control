@@ -363,6 +363,7 @@ pub fn announce<C: HostCell>(dev: &mut Device, face: &Face, host: &C) {
             }
             if any(&[Notice::DanteLines]) {
                 s.dante = e.dante_lines();
+                s.blocks = e.dante_blocks();
             }
             s
         });

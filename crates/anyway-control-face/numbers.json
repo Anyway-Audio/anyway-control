@@ -48,7 +48,7 @@
     "AnywayEngine": {
       "index": 3,
       "class_id": [1, 2, 65535, 0, 0, 3],
-      "class_version": 7,
+      "class_version": 8,
       "role": "Anyway Engine",
       "object": 4098,
       "methods": {
@@ -80,6 +80,16 @@
         "GetDanteDocument": "3.26",
         "PutDanteDocument": "3.27",
         "SetDanteSetUp": "3.28",
+        "GetDanteBlocks": "3.29",
+        "AddDanteBlock": "3.30",
+        "RenameDanteBlock": "3.31",
+        "SetDanteLabel": "3.32",
+        "SetDanteBlockDelay": "3.33",
+        "SetDanteBlockHome": "3.34",
+        "TakeOverDanteBlocks": "3.35",
+        "GetDantePresence": "3.36",
+        "SetDanteBlockOrder": "3.37",
+        "RebalanceDanteBlocks": "3.38",
         "GetAlertDetails": "3.40",
         "GetClocksHeard": "3.41"
       },
@@ -95,7 +105,8 @@
         "TrustedLeaders": "3.9",
         "HeldStep": "3.10",
         "OutputGroups": "3.11",
-        "DanteLines": "3.12"
+        "DanteLines": "3.12",
+        "DanteBlocks": "3.13"
       },
       "events": {
         "EventAdded": "3.1"
@@ -307,7 +318,8 @@
     "intruder": 1,
     "name_taken": 2,
     "two_versions": 4,
-    "set_up": 8
+    "set_up": 8,
+    "away_from_home": 16
   },
   "dante_source": {
     "unknown": 0,
@@ -332,6 +344,22 @@
     "sends": 1,
     "ready": 2,
     "not_here": 3
+  },
+  "dante_engine_kind": {
+    "unknown": 0,
+    "node": 1,
+    "conductor": 2
+  },
+  "dante_rank": {
+    "none": 0,
+    "primary": 1,
+    "secondary": 2
+  },
+  "dante_fit": {
+    "unknown": 0,
+    "within_5": 1,
+    "within_10": 2,
+    "too_late": 3
   },
   "dante_document": {
     "given": 1,

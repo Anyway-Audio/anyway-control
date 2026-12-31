@@ -245,3 +245,6 @@ match 172.16.9.10 scripts/nmos-control-check.sh 4 -- synthetic address of a made
 match 172.16.9.50 scripts/nmos-control-check.sh 1 -- synthetic address of the made-up laptop on its second card
 match 10.0.0.1 crates/anyway-control-nmos-net/src/controller/browse.rs 1 -- synthetic address of a made-up registry in a private network (that it is private is what is tested)
 match 10.0.0.2 crates/anyway-control-nmos-net/src/controller/browse.rs 1 -- synthetic address of a made-up registry in a private network (that it is private is what is tested)
+match b.home crates/anyway-control-face/src/testing.rs 4 -- a field of the code: a Dante block's home, no host name
+match block.home crates/anyway-control-face/src/testing.rs 1 -- a field of the code: a Dante block's home, no host name
+match b.home crates/anyway-control-face/tests/face.rs 2 -- a field of the code: a Dante block's home, no host name
