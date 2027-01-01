@@ -87,5 +87,6 @@ of it is checked by anything of ours.
 - **Without `gh`**: all of the above, and also the release as it stands on GitHub (the
   checksum only shows the download is whole).
 
-The macOS programs are not signed with a Developer ID or notarized. The build is not
+The macOS programs are signed with a Developer ID and notarized from the first release after
+0.1.0-beta.15 (`codesign -dvv anyway-control` shows by whom). The build is not
 reproducible bit for bit, so a second party cannot yet rebuild a release and compare.
