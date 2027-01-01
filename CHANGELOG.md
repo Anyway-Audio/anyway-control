@@ -12,6 +12,8 @@ note were written under the old names and stay as written.
 - **Added** (`anyway-control-face`): the shapes of Anyway Route 1.0, each NotImplemented until a host does it. AnywayRoutes is in the face now (feature `engine`, class version 2, `Host::routes`): Take, the sets, a computer's place. AnywayDevice class version 3: GetChecks and GetReport. AnywayEngine class version 8: GetClocksHeard. A standard Identify object (`Host::identifies`), a send's address over SetEndpointAdaptationData (`Host::moves_sends`), a channel taken out of a send (`Host::takes_send_gaps`), device states 5 to 7, the register of alerts and checks, and `request`, a controller's calls of the new members. A host that implements none of it answers as before, but for the class versions.
 - **Added** (`anyway-control-discovery`): TXT `place=` (`AnywayKeys::place`). **Breaking**: `AnywayKeys` has a field more; `AnywayKeys::new` is unchanged.
 
+- **macOS**: the programs of a release are signed with a Developer ID and notarized by Apple, so a copy downloaded with a browser runs too. A release without the signing secrets fails (docs/packaging/macos-signing.md).
+
 ## 0.1.0-beta.15 (2026-12-30), Dante output blocks: streams of 1, 2, 4 or 8 channels for Dante receivers, passed on between engines
 
 The nine crates on crates.io move to `0.1.0-beta.15` together, each requiring the others at exactly that version. They require the crates of Anyway Base at `0.1.0-beta.16` at least, as `0.1.0-beta.14` did. The breaks are marked below; both are in `anyway-control-face`.
