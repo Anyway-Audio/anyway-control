@@ -63,7 +63,7 @@ NMOS registry), three in each archive.
   `curl -fsSL https://raw.githubusercontent.com/Anyway-Audio/anyway-control/main/scripts/install.sh | sh`
   (read it first if you like). It checks the download and installs into `~/.local/bin`.
 - Windows x86-64: the `.zip` of the release page; unpack it. Not signed: SmartScreen may warn.
-- The macOS programs are not signed or notarized yet; the script's download runs as it is.
+- The macOS programs are signed and notarized from the first release after 0.1.0-beta.15; before that they are not, and the script's download runs as it is.
 - Check a file yourself: [docs/verifying-downloads.md](docs/verifying-downloads.md).
 
 ## Quick start
