@@ -22,6 +22,8 @@ pub(crate) struct Session {
     /// last found nothing waiting; `None` while the host does not say
     /// ([`Device::read_empty`]), when silence is judged by the clock alone.
     empty_at: Option<u64>,
+    /// Its last command that was refused.
+    pub(crate) refused: Option<crate::context::RefusedCommand>,
 }
 
 /// Why a PDU was not queued.
@@ -54,6 +56,7 @@ impl Session {
             grant,
             heartbeat: Heartbeat::new(None, now),
             empty_at: None,
+            refused: None,
         }
     }
 

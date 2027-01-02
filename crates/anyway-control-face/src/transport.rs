@@ -1363,5 +1363,10 @@ impl OcaMediaTransportApplication for Transport {
 impl_object!(
     Transport,
     OcaMediaTransportApplication,
-    OCA_MEDIA_TRANSPORT_APPLICATION
+    OCA_MEDIA_TRANSPORT_APPLICATION,
+    {
+        fn reason(&mut self) -> Option<Vec<u8>> {
+            crate::details::reason(&*self.cell)
+        }
+    }
 );

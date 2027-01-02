@@ -41,7 +41,7 @@ pub use authz::{
 pub use base::MAX_TEXT_LEN;
 pub use base::{AgentBase, WorkerBase};
 pub use block::Block;
-pub use context::{Context, RaisedEvent, SessionId};
+pub use context::{Context, RaisedEvent, RefusedCommand, SessionId};
 pub use device::{Admitted, Device};
 pub use firmware::{FirmwareHost, FirmwareManager};
 pub use handle::{AddError, Handle};

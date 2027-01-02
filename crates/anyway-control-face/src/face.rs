@@ -239,7 +239,10 @@ impl DeviceManagerHook for ManagerHook {
             if h.name() == name {
                 return Ok(());
             }
-            submit(h, &src, Change::Rename(name.clone())).map(|_| ())
+            submit(h, &src, Change::Rename(name.clone()))
+                .map(|_| ())
+                // The manager's answers carry no reason: it is not the next one's.
+                .inspect_err(|_| drop(h.refusal()))
         })?;
         Ok(name)
     }
@@ -255,7 +258,10 @@ impl DeviceManagerHook for ManagerHook {
             if h.device_role() == role {
                 return Ok(());
             }
-            submit(h, &src, Change::SetDeviceRole(role.clone())).map(|_| ())
+            submit(h, &src, Change::SetDeviceRole(role.clone()))
+                .map(|_| ())
+                // The manager's answers carry no reason: it is not the next one's.
+                .inspect_err(|_| drop(h.refusal()))
         })?;
         Ok(role)
     }

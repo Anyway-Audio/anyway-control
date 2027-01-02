@@ -326,6 +326,30 @@ pub static ANYWAY_DEVICE: ClassInfo = ClassInfo {
             &[],
             &[param("Report", "AnywayReport", TypeDesc::Struct(&REPORT))],
         ),
+        method(
+            "GetTextDetails",
+            d::GET_TEXT_DETAILS,
+            &[param(
+                "Texts",
+                "Vec<OcaString>",
+                TypeDesc::List(&TypeDesc::String),
+            )],
+            &[param(
+                "Details",
+                "Vec<AnywayTextDetails>",
+                TypeDesc::List(&TypeDesc::Struct(&crate::wire::TEXT_DETAILS)),
+            )],
+        ),
+        method(
+            "GetRefusal",
+            d::GET_REFUSAL,
+            &[],
+            &[param(
+                "Refusal",
+                "AnywayRefusal",
+                TypeDesc::Struct(&crate::wire::REFUSAL),
+            )],
+        ),
     ],
     events: &[EventInfo {
         name: "HistoryAdded",
@@ -839,6 +863,15 @@ impl Object for AnywayDevice {
                 }
                 output(out, &report)
             }
+            d::GET_TEXT_DETAILS => {
+                let (texts,) = inputs::<(Vec<String>,)>(param_count, params)?;
+                let all = with(&*self.cell, |h| crate::details::of_texts(&*h, &texts));
+                output(out, &all.ok_or(OcaStatus::NotImplemented)?)
+            }
+            d::GET_REFUSAL => {
+                none(param_count, params)?;
+                output(out, &crate::details::refusal(cx))
+            }
             d::RESTART => {
                 none(param_count, params)?;
                 self.change(
@@ -892,6 +925,10 @@ impl Object for AnywayDevice {
             _ if method.level == 3 => Err(OcaStatus::BadMethod),
             _ => dispatch_oca_agent(self, cx, method, param_count, params, out),
         }
+    }
+
+    fn reason(&mut self) -> Option<Vec<u8>> {
+        crate::details::reason(&*self.cell)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any {

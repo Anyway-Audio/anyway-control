@@ -162,6 +162,22 @@ pub trait Host {
         src: &ChangeSource,
         change: Change,
     ) -> Result<Applied, Refused>;
+    /// Why the last [`Host::apply`] was refused, in words and by number,
+    /// taken: asked once after each that was. `None` (the default): the
+    /// status is all there is. GetRefusal gives it to the session that
+    /// asked for the change.
+    fn refusal(&mut self) -> Option<crate::wire::ReasonEntry> {
+        None
+    }
+    /// The numbers and details of each of `texts`, in their order: texts
+    /// this device gave in English (a history line, an event, a state), as
+    /// they read there; no parts for one it does not know or has no number
+    /// for. `None` (the default) for a device that numbers nothing:
+    /// GetTextDetails answers NotImplemented.
+    fn text_details(&self, texts: &[String]) -> Option<Vec<Vec<crate::wire::PartEntry>>> {
+        let _ = texts;
+        None
+    }
     /// What changed since last taken, for the announcer.
     fn take_notices(&mut self, out: &mut Vec<Notice>);
     /// The hook (secure-control R2), asked before every change. By default

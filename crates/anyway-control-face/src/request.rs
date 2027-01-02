@@ -8,6 +8,7 @@
 //! controller asks only an object whose class version has the member
 //! ([`since`]) and takes NotImplemented for "this device does not do it".
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
@@ -16,8 +17,8 @@ use anyway_control_device::ocp1::{DecodeError, Encode, EncodeError, Params};
 
 use crate::numbers::{device as d, engine as g, routes as r};
 use crate::wire::{
-    CheckEntry, ClockHeardEntry, PlaceEntry, PlaceStateEntry, ReportEntry, SetEntry, SetHeadEntry,
-    TakeAnswerEntry, TakeEntry,
+    CheckEntry, ClockHeardEntry, PlaceEntry, PlaceStateEntry, RefusalEntry, ReportEntry, SetEntry,
+    SetHeadEntry, TakeAnswerEntry, TakeEntry, TextDetailsEntry,
 };
 
 /// A call: what to send, and `A`, the outputs its answer reads as.
@@ -112,6 +113,17 @@ pub fn get_report() -> Request<(ReportEntry,)> {
     Request::new(d::GET_REPORT)
 }
 
+/// AnywayDevice 3.19: an answer with fewer entries than texts ends where it
+/// was full, and the rest is asked again.
+pub fn get_text_details(texts: &[String]) -> Encoded<(Vec<TextDetailsEntry>,)> {
+    Request::new(d::GET_TEXT_DETAILS).with(&texts.to_vec())
+}
+
+/// AnywayDevice 3.20, on the connection whose command was refused.
+pub fn get_refusal() -> Request<(RefusalEntry,)> {
+    Request::new(d::GET_REFUSAL)
+}
+
 /// AnywayEngine 3.41: how many there are, 0, and those from `start` on. A
 /// read at 0 has the engine ask the network anew.
 pub fn get_clocks_heard(start: u32, count: u16) -> Encoded<(u32, u32, Vec<ClockHeardEntry>)> {
@@ -125,6 +137,8 @@ pub mod since {
     pub const ROUTES: u16 = 2;
     /// The checks and the report.
     pub const DEVICE: u16 = 3;
+    /// What a text says by number, and why a command was refused.
+    pub const DEVICE_DETAILS: u16 = 4;
     /// The clocks heard.
     pub const ENGINE: u16 = 7;
 }

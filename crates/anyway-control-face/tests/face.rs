@@ -261,7 +261,7 @@ fn the_objects_are_found_by_role_with_their_class_ids() {
         objects::DEVICE,
         anyway_control_device::model::MethodId {
             level: 3,
-            index: 19,
+            index: 21,
         },
         &(),
     );
@@ -1493,7 +1493,7 @@ fn the_instance_is_the_hosts_and_the_same_on_every_connection() {
             .unwrap();
         id.0.class_version
     };
-    assert_eq!(version(&mut viewer, &mut r), 3);
+    assert_eq!(version(&mut viewer, &mut r), 4);
     let read = |p: &mut Peer, r: &mut Rig| -> Result<([u8; 16],), OcaStatus> {
         p.call(&mut r.dev, objects::DEVICE, d::GET_INSTANCE, &())
     };

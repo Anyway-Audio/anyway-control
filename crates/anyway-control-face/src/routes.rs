@@ -444,6 +444,10 @@ impl Object for AnywayRoutes {
         &ANYWAY_ROUTES
     }
 
+    fn reason(&mut self) -> Option<Vec<u8>> {
+        crate::details::reason(&*self.cell)
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
         self
     }

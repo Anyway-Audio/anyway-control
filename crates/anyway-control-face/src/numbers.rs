@@ -30,9 +30,10 @@ pub const CLASS_VERSION: u16 = 1;
 
 /// The class version of AnywayDevice: 2 adds the instance of the running
 /// device (method 3.16, property 3.7); 3 adds the checks (method 3.17,
-/// property 3.8) and the report (method 3.18). Earlier versions' members
-/// are unchanged.
-pub const DEVICE_CLASS_VERSION: u16 = 3;
+/// property 3.8) and the report (method 3.18); 4 adds what its texts say by
+/// number (method 3.19) and why it refused (method 3.20). Earlier versions'
+/// members are unchanged.
+pub const DEVICE_CLASS_VERSION: u16 = 4;
 
 /// The class version of AnywayRoutes: 1 is ChangeEndpointChannelMap alone
 /// (method 3.1); 2 adds the Take, the sets (methods 3.2 to 3.5, property
@@ -189,6 +190,9 @@ pub mod device {
     /// Class version 3.
     pub const GET_CHECKS: MethodId = m(17);
     pub const GET_REPORT: MethodId = m(18);
+    /// Class version 4.
+    pub const GET_TEXT_DETAILS: MethodId = m(19);
+    pub const GET_REFUSAL: MethodId = m(20);
 
     pub const PROP_DEVICE_INFO: PropertyId = p(1);
     pub const PROP_STATES: PropertyId = p(2);
@@ -1309,6 +1313,8 @@ const DEVICE_METHODS: &Members = &[
     ("GetInstance", (3, 16)),
     ("GetChecks", (3, 17)),
     ("GetReport", (3, 18)),
+    ("GetTextDetails", (3, 19)),
+    ("GetRefusal", (3, 20)),
 ];
 
 const DEVICE_PROPERTIES: &Members = &[

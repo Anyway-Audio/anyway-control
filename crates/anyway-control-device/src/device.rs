@@ -1185,7 +1185,16 @@ impl Device {
         for c in commands {
             let raised = events.len();
             let mut out = Vec::new();
-            let result = self.execute(s, c, &mut events, &mut out);
+            let mut reason = None;
+            let result = self.execute(s, c, &mut events, &mut out, &mut reason);
+            if let (Err(status), Some(session)) = (&result, self.sessions.get_mut(&s)) {
+                session.refused = Some(crate::RefusedCommand {
+                    target: c.target,
+                    method: c.method,
+                    status: *status,
+                    reason,
+                });
+            }
             pending = events
                 .get(raised..)
                 .unwrap_or_default()
@@ -1284,13 +1293,15 @@ impl Device {
     }
 
     /// Executes one command from session `s`: `Ok(n)` with `n` output
-    /// parameters written to `out`, or the failure status.
+    /// parameters written to `out`, or the failure status, and the object's
+    /// `reason` for it.
     fn execute(
         &mut self,
         s: SessionId,
         c: &Command<'_>,
         events: &mut Vec<RaisedEvent>,
         out: &mut Vec<u8>,
+        reason: &mut Option<Vec<u8>>,
     ) -> Result<u8, OcaStatus> {
         let class = self.tree.class(c.target).ok_or(OcaStatus::BadONo)?;
         // The authorizer first (deny by default), so that a refused session
@@ -1331,8 +1342,12 @@ impl Device {
             Some(&mut self.subscriptions),
         )
         .with_grant(&session.grant)
-        .with_keep_alive(session.heartbeat_ms());
+        .with_keep_alive(session.heartbeat_ms())
+        .with_refused(session.refused.as_ref());
         let result = object.dispatch(&mut cx, c.method, c.param_count, c.params, out);
+        if result.is_err() {
+            *reason = object.reason();
+        }
         let dropped = cx.dropped_events();
         self.count_dropped(dropped);
         result
