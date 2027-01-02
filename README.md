@@ -16,7 +16,7 @@ Alliance or the Audio Engineering Society.
 
 ## Status
 
-Beta releases, at `0.1.0-beta.15`. Any release may break the
+Beta releases, at `0.1.0-beta.16`. Any release may break the
 API. Each crate pins the others to the exact same version. The library is
 nine published crates (`anyway-control-model`, `-ocp1`, `-device`, `-client`,
 `-net`, `-discovery`, `-web`, `-face`, the device core's AES70 face, and
@@ -40,15 +40,15 @@ What the first beta promises, and what it does not (in full:
 ## Install
 
 The crates are beta releases; name the version, as a pre-release is not
-picked by a plain requirement. These commands install `0.1.0-beta.15`:
+picked by a plain requirement. These commands install `0.1.0-beta.16`:
 
-    cargo add anyway-control-model@=0.1.0-beta.15 anyway-control-ocp1@=0.1.0-beta.15
-    cargo add anyway-control-device@=0.1.0-beta.15 anyway-control-client@=0.1.0-beta.15
-    cargo add anyway-control-net@=0.1.0-beta.15 --features device,controller
-    cargo add anyway-control-discovery@=0.1.0-beta.15 --features net
-    cargo add anyway-control-web@=0.1.0-beta.15
-    cargo add anyway-control-face@=0.1.0-beta.15 --features std,engine
-    cargo add anyway-control-nmos@=0.1.0-beta.15
+    cargo add anyway-control-model@=0.1.0-beta.16 anyway-control-ocp1@=0.1.0-beta.16
+    cargo add anyway-control-device@=0.1.0-beta.16 anyway-control-client@=0.1.0-beta.16
+    cargo add anyway-control-net@=0.1.0-beta.16 --features device,controller
+    cargo add anyway-control-discovery@=0.1.0-beta.16 --features net
+    cargo add anyway-control-web@=0.1.0-beta.16
+    cargo add anyway-control-face@=0.1.0-beta.16 --features std,engine
+    cargo add anyway-control-nmos@=0.1.0-beta.16
 
 ## Download
 
@@ -63,7 +63,7 @@ NMOS registry), three in each archive.
   `curl -fsSL https://raw.githubusercontent.com/Anyway-Audio/anyway-control/main/scripts/install.sh | sh`
   (read it first if you like). It checks the download and installs into `~/.local/bin`.
 - Windows x86-64: the `.zip` of the release page; unpack it. Not signed: SmartScreen may warn.
-- The macOS programs are not signed or notarized yet; the script's download runs as it is.
+- The macOS programs are signed and notarized from the first release after 0.1.0-beta.15; before that they are not, and the script's download runs as it is.
 - Check a file yourself: [docs/verifying-downloads.md](docs/verifying-downloads.md).
 
 ## Quick start

@@ -29,8 +29,16 @@ pub const CORE_VERSION: u16 = 1;
 pub const CLASS_VERSION: u16 = 1;
 
 /// The class version of AnywayDevice: 2 adds the instance of the running
-/// device (method 3.16, property 3.7). Version 1's members are unchanged.
-pub const DEVICE_CLASS_VERSION: u16 = 2;
+/// device (method 3.16, property 3.7); 3 adds the checks (method 3.17,
+/// property 3.8) and the report (method 3.18); 4 adds what its texts say by
+/// number (method 3.19) and why it refused (method 3.20). Earlier versions'
+/// members are unchanged.
+pub const DEVICE_CLASS_VERSION: u16 = 4;
+
+/// The class version of AnywayRoutes: 1 is ChangeEndpointChannelMap alone
+/// (method 3.1); 2 adds the Take, the sets (methods 3.2 to 3.5, property
+/// 3.1) and the place (methods 3.6 to 3.9).
+pub const ROUTES_CLASS_VERSION: u16 = 2;
 
 /// The class version of AnywayEngine: 2 adds the acknowledged alerts,
 /// the events' cutoff and the metrics URL (members 3.8 to 3.12,
@@ -44,8 +52,9 @@ pub const DEVICE_CLASS_VERSION: u16 = 2;
 /// engine of SetDanteChain), which replace the lines' own members
 /// (methods 3.19, 3.20, 3.23, 3.24 and 3.28, property 3.12): an engine that
 /// has blocks answers NotImplemented to those.
+/// 8 adds the PTP clocks heard (method 3.41).
 /// Earlier versions' members are unchanged.
-pub const ENGINE_CLASS_VERSION: u16 = 7;
+pub const ENGINE_CLASS_VERSION: u16 = 8;
 
 /// Class indices, the last field of an Anyway class ID.
 pub mod class_index {
@@ -63,6 +72,9 @@ pub mod class_index {
     /// AnywaySecurity: who is approved, pairing and the device lock. The
     /// class is in `anyway-control-net` (feature `secure`).
     pub const SECURITY: u16 = 6;
+    /// AnywayRoutes: routes changed by what is to be different, the sets
+    /// of routes and the place of a computer.
+    pub const ROUTES: u16 = 7;
     /// The first index kept for testing (AES70-1-2024 6.2.2.5.3 Table 1).
     pub const TESTING_FIRST: u16 = 0xFF00;
     /// The last index kept for testing.
@@ -100,6 +112,10 @@ pub mod roles {
     pub const DEVICE: &str = "Anyway Device";
     /// The AnywayEngine object.
     pub const ENGINE: &str = "Anyway Engine";
+    /// The AnywayRoutes object.
+    pub const ROUTES: &str = "Anyway Routes";
+    /// The OcaIdentificationActuator object.
+    pub const IDENTIFY: &str = "Identify";
     /// The OcaControlNetwork object (AES70-1-2018 7.3.1 requires one).
     pub const CONTROL_NETWORK: &str = "Control Network";
     /// The AnywaySecurity object.
@@ -131,6 +147,10 @@ pub mod objects {
     /// The AnywaySecurity object. Contract, unlike the others: a controller
     /// that may read nothing yet has to find it.
     pub const SECURITY: u32 = 64_000;
+    /// The AnywayRoutes object.
+    pub const ROUTES: u32 = 64_001;
+    /// The OcaIdentificationActuator object.
+    pub const IDENTIFY: u32 = 64_002;
 }
 
 const fn m(index: u16) -> MethodId {
@@ -167,6 +187,12 @@ pub mod device {
     pub const FACTORY_RESET: MethodId = m(15);
     /// Class version 2.
     pub const GET_INSTANCE: MethodId = m(16);
+    /// Class version 3.
+    pub const GET_CHECKS: MethodId = m(17);
+    pub const GET_REPORT: MethodId = m(18);
+    /// Class version 4.
+    pub const GET_TEXT_DETAILS: MethodId = m(19);
+    pub const GET_REFUSAL: MethodId = m(20);
 
     pub const PROP_DEVICE_INFO: PropertyId = p(1);
     pub const PROP_STATES: PropertyId = p(2);
@@ -176,6 +202,8 @@ pub mod device {
     pub const PROP_POWER_LOSS_RESTORE: PropertyId = p(6);
     /// Class version 2.
     pub const PROP_INSTANCE: PropertyId = p(7);
+    /// Class version 3.
+    pub const PROP_CHECKS: PropertyId = p(8);
 
     pub const EVENT_HISTORY_ADDED: EventId = e(1);
 }
@@ -238,6 +266,8 @@ pub mod engine {
     // 3.39 is set aside for a member being built.
     /// Class version 5.
     pub const GET_ALERT_DETAILS: MethodId = m(40);
+    /// Class version 8.
+    pub const GET_CLOCKS_HEARD: MethodId = m(41);
 
     pub const PROP_STREAMS_SEEN: PropertyId = p(1);
     pub const PROP_DEVICES_FOUND: PropertyId = p(2);
@@ -261,6 +291,26 @@ pub mod engine {
     pub const EVENT_EVENT_ADDED: EventId = e(1);
 }
 
+/// AnywayRoutes' members.
+pub mod routes {
+    use super::{m, p};
+    use anyway_control_device::model::{MethodId, PropertyId};
+
+    pub const CHANGE_ENDPOINT_CHANNEL_MAP: MethodId = m(1);
+    /// Class version 2.
+    pub const TAKE: MethodId = m(2);
+    pub const GET_SETS: MethodId = m(3);
+    pub const GET_SET: MethodId = m(4);
+    pub const PUT_SET: MethodId = m(5);
+    pub const GET_PLACE: MethodId = m(6);
+    pub const TAKE_PLACE: MethodId = m(7);
+    pub const GET_PLACE_STATE: MethodId = m(8);
+    pub const SET_PLACE_PLAYS: MethodId = m(9);
+
+    /// Class version 2.
+    pub const PROP_SETS: PropertyId = p(1);
+}
+
 /// The Anyway TXT keys, after `txtvers` and `protovers` (and `path`), in
 /// this order.
 pub mod txt {
@@ -269,6 +319,8 @@ pub mod txt {
     pub const CAPS: &str = "caps";
     pub const ST: &str = "st";
     pub const FW: &str = "fw";
+    /// The number of the computer's place, decimal; absent when it is 0.
+    pub const PLACE: &str = "place";
     /// The longest `fw=` value.
     pub const FW_MAX_LEN: usize = 23;
     /// The longest key.
@@ -406,6 +458,12 @@ pub mod device_state {
     pub const STORE_OLDER_COPY: u16 = 3;
     /// Neither copy of the store read: factory settings.
     pub const STORE_FACTORY: u16 = 4;
+    /// It is to take the place of another computer and looks for that one.
+    pub const PLACE_LOOKING: u16 = 5;
+    /// The other computer still answers: nothing was changed.
+    pub const PLACE_OTHER_ANSWERS: u16 = 6;
+    /// Another computer has this one's place: this one is silent.
+    pub const PLACE_TAKEN: u16 = 7;
     /// The first code kept for the sound card.
     pub const CARD_FIRST: u16 = 16;
     /// The last code kept for the sound card.
@@ -636,12 +694,173 @@ pub mod detail_kind {
     pub const DECIMAL: u8 = 5;
 }
 
+/// What a Take did with one output. Any but 0 and 1 stops the whole Take
+/// when it was given lines.
+pub mod take_result {
+    /// Nothing stands against it, and nothing was changed: another line
+    /// stopped the Take.
+    pub const NOT_DONE: u8 = 0;
+    pub const DONE: u8 = 1;
+    /// The output plays something else than expected.
+    pub const CHANGED_SINCE: u8 = 2;
+    pub const NO_SUCH_OUTPUT: u8 = 3;
+    pub const SOURCE_NOT_HEARD: u8 = 4;
+    pub const NO_ROOM: u8 = 5;
+}
+
+/// By what the source of a Take's line was found.
+pub mod source_match {
+    /// It was not found, or nothing was asked for.
+    pub const NONE: u8 = 0;
+    /// The device ID and the send's UID.
+    pub const DEVICE: u8 = 1;
+    /// The origin and the session.
+    pub const SESSION: u8 = 2;
+    /// The name, which only one stream has.
+    pub const NAME: u8 = 3;
+}
+
+/// A set's flags.
+pub mod set_flags {
+    /// Only an administrator changes it.
+    pub const PROTECTED: u16 = 1;
+    /// It was deleted: the mark that is kept, with no lines.
+    pub const DELETED: u16 = 2;
+    /// An engine made it for Undo.
+    pub const UNDO: u16 = 4;
+}
+
+/// The kinds of a set's lines.
+pub mod set_line {
+    /// Output, send, channel, each a Uint16.
+    pub const ROUTE: u8 = 1;
+    /// The same, then the send and the channel that must still play there.
+    pub const UNDO: u8 = 2;
+    /// The send of a line whose output plays nothing.
+    pub const NOTHING: u16 = 0xFFFF;
+}
+
+/// Whether an engine plays in its place, in GetPlaceState.
+pub mod place_state {
+    pub const UNKNOWN: u8 = 0;
+    /// It plays and sends, or would.
+    pub const PLAYS: u8 = 1;
+    /// It looks whether another has its place, and is silent so long.
+    pub const LOOKS: u8 = 2;
+    /// Another has its place: it is silent until a person says otherwise.
+    pub const SILENT: u8 = 3;
+}
+
+/// The result of a check. 0 is what a field nobody filled in reads.
+pub mod check_result {
+    pub const NOT_CHECKED: u8 = 0;
+    pub const GOOD: u8 = 1;
+    pub const WARN: u8 = 2;
+    pub const FAIL: u8 = 3;
+}
+
+/// The one register of alerts and checks: 1 to 127 are Route's alerts, 128
+/// to 255 Clock's, from 256 checks that are no alerts.
+pub mod alert {
+    pub const ROUTE_FIRST: u16 = 1;
+    pub const ROUTE_LAST: u16 = 127;
+    pub const CLOCK_FIRST: u16 = 128;
+    pub const CLOCK_LAST: u16 = 255;
+    /// Two devices announce one name at one address or on the two paths.
+    pub const TWO_OF_ONE_NAME: u16 = 51;
+    /// The device that another stands in for is back.
+    pub const ORIGINAL_BACK: u16 = 52;
+    /// Another computer has this one's place.
+    pub const PLACE_TAKEN: u16 = 53;
+    /// No cable to the joined network.
+    pub const JOIN_NO_CABLE: u16 = 54;
+    /// Another clock leads in the joined network.
+    pub const JOIN_OTHER_CLOCK: u16 = 55;
+    /// The joined network does not follow this one's time.
+    pub const JOIN_NOT_FOLLOWED: u16 = 56;
+}
+
+/// The checks that are no alerts.
+pub mod check {
+    /// Multicast arrives.
+    pub const MULTICAST: u16 = 256;
+    /// A switch asks for listeners (a querier).
+    pub const QUERIER: u16 = 257;
+    /// The cable: wired, its speed, its energy saving.
+    pub const CABLE: u16 = 258;
+    pub const CLOCK: u16 = 259;
+    pub const SOUND: u16 = 260;
+    /// The files can be saved.
+    pub const FILES: u16 = 261;
+    /// Devices find each other.
+    pub const DISCOVERY: u16 = 262;
+    /// The message address answers.
+    pub const MESSAGE: u16 = 263;
+
+    /// Every kind, with how old its result may be, in seconds: past it, it
+    /// is "not checked".
+    pub const KINDS: [(u16, u32); 8] = [
+        (MULTICAST, 60),
+        (QUERIER, 300),
+        (CABLE, 60),
+        (CLOCK, 10),
+        (SOUND, 10),
+        (FILES, 3_600),
+        (DISCOVERY, 60),
+        (MESSAGE, 86_400),
+    ];
+
+    /// The result a reader goes by: a kind's result past its age, or one
+    /// above those known, is "not checked".
+    pub fn result(kind: u16, result: u8, age: u32) -> u8 {
+        let old = KINDS.iter().any(|&(k, max)| k == kind && age > max);
+        if old || result > super::check_result::FAIL {
+            super::check_result::NOT_CHECKED
+        } else {
+            result
+        }
+    }
+}
+
+/// The limits of the Take, the sets, the place, the checks and the report.
+pub mod limits {
+    /// The most lines of a Take.
+    pub const TAKE_LINES: usize = 512;
+    /// The most bytes of a Take, and of a set.
+    pub const SET_BYTES: usize = 256 * 1024;
+    /// The most lines of a set, over all its devices.
+    pub const SET_LINES: usize = 4096;
+    /// The most characters of a set's name.
+    pub const SET_NAME: usize = 64;
+    /// The most edits in a set's Earlier.
+    pub const SET_EARLIER: usize = 8;
+    /// The most sets an engine keeps; as many marks of deleted ones beside.
+    pub const SETS: usize = 64;
+    /// The most bytes of all sets an engine keeps.
+    pub const SETS_BYTES: usize = 1024 * 1024;
+    /// How many Takes' answers, and how many Undos, an engine keeps.
+    pub const TAKES_KEPT: usize = 8;
+    pub const UNDOS_KEPT: usize = 4;
+    /// The most bytes of a place, and of a report: half of what a session
+    /// may have waiting. A small device gives less.
+    pub const PLACE_BYTES: usize = 512 * 1024;
+    pub const REPORT_BYTES: usize = 512 * 1024;
+    /// The highest number of a place: exact in every reader of JSON.
+    pub const PLACE_NUMBER: u64 = (1 << 53) - 1;
+    pub const CHECKS: usize = 64;
+    /// A receiver's delay chosen by a person, in microseconds; 0 is
+    /// automatic.
+    pub const DELAY_US_MIN: u32 = 1_000;
+    pub const DELAY_US_MAX: u32 = 250_000;
+}
+
 /// The groups of the register as (name, entries) tables, in the order of
 /// `numbers.json`.
 fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
     let u = |v: u32| u64::from(v);
     let s = |v: u16| u64::from(v);
     let b = |v: u8| u64::from(v);
+    let z = |v: usize| v as u64;
     alloc::vec![
         (
             "class_index",
@@ -655,6 +874,7 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("reserved: card", s(class_index::RESERVED_CARD)),
                 ("reserved: hub", s(class_index::RESERVED_HUB)),
                 ("AnywaySecurity", s(class_index::SECURITY)),
+                ("AnywayRoutes", s(class_index::ROUTES)),
                 ("testing: first", s(class_index::TESTING_FIRST)),
                 ("testing: last", s(class_index::TESTING_LAST)),
             ],
@@ -667,6 +887,8 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("Anyway Engine", u(objects::ENGINE)),
                 ("Control Network", u(objects::CONTROL_NETWORK)),
                 ("Anyway Security", u(objects::SECURITY)),
+                ("Anyway Routes", u(objects::ROUTES)),
+                ("Identify", u(objects::IDENTIFY)),
             ],
         ),
         (
@@ -780,6 +1002,9 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("no_input_device", s(device_state::NO_INPUT_DEVICE)),
                 ("store_older_copy", s(device_state::STORE_OLDER_COPY)),
                 ("store_factory", s(device_state::STORE_FACTORY)),
+                ("place_looking", s(device_state::PLACE_LOOKING)),
+                ("place_other_answers", s(device_state::PLACE_OTHER_ANSWERS)),
+                ("place_taken", s(device_state::PLACE_TAKEN)),
                 ("card_first", s(device_state::CARD_FIRST)),
                 ("card_last", s(device_state::CARD_LAST)),
             ],
@@ -953,6 +1178,125 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("decimal", b(detail_kind::DECIMAL)),
             ],
         ),
+        (
+            "take_result",
+            alloc::vec![
+                ("not_done", b(take_result::NOT_DONE)),
+                ("done", b(take_result::DONE)),
+                ("changed_since", b(take_result::CHANGED_SINCE)),
+                ("no_such_output", b(take_result::NO_SUCH_OUTPUT)),
+                ("source_not_heard", b(take_result::SOURCE_NOT_HEARD)),
+                ("no_room", b(take_result::NO_ROOM)),
+            ],
+        ),
+        (
+            "source_match",
+            alloc::vec![
+                ("none", b(source_match::NONE)),
+                ("device", b(source_match::DEVICE)),
+                ("session", b(source_match::SESSION)),
+                ("name", b(source_match::NAME)),
+            ],
+        ),
+        (
+            "set_flags",
+            alloc::vec![
+                ("protected", s(set_flags::PROTECTED)),
+                ("deleted", s(set_flags::DELETED)),
+                ("undo", s(set_flags::UNDO)),
+            ],
+        ),
+        (
+            "set_line",
+            alloc::vec![
+                ("route", b(set_line::ROUTE)),
+                ("undo", b(set_line::UNDO)),
+                ("nothing", s(set_line::NOTHING)),
+            ],
+        ),
+        (
+            "place_state",
+            alloc::vec![
+                ("unknown", b(place_state::UNKNOWN)),
+                ("plays", b(place_state::PLAYS)),
+                ("looks", b(place_state::LOOKS)),
+                ("silent", b(place_state::SILENT)),
+            ],
+        ),
+        (
+            "check_result",
+            alloc::vec![
+                ("not_checked", b(check_result::NOT_CHECKED)),
+                ("good", b(check_result::GOOD)),
+                ("warn", b(check_result::WARN)),
+                ("fail", b(check_result::FAIL)),
+            ],
+        ),
+        (
+            "alert",
+            alloc::vec![
+                ("route_first", s(alert::ROUTE_FIRST)),
+                ("route_last", s(alert::ROUTE_LAST)),
+                ("clock_first", s(alert::CLOCK_FIRST)),
+                ("clock_last", s(alert::CLOCK_LAST)),
+                ("two_of_one_name", s(alert::TWO_OF_ONE_NAME)),
+                ("original_back", s(alert::ORIGINAL_BACK)),
+                ("place_taken", s(alert::PLACE_TAKEN)),
+                ("join_no_cable", s(alert::JOIN_NO_CABLE)),
+                ("join_other_clock", s(alert::JOIN_OTHER_CLOCK)),
+                ("join_not_followed", s(alert::JOIN_NOT_FOLLOWED)),
+            ],
+        ),
+        (
+            "check",
+            alloc::vec![
+                ("multicast", s(check::MULTICAST)),
+                ("querier", s(check::QUERIER)),
+                ("cable", s(check::CABLE)),
+                ("clock", s(check::CLOCK)),
+                ("sound", s(check::SOUND)),
+                ("files", s(check::FILES)),
+                ("discovery", s(check::DISCOVERY)),
+                ("message", s(check::MESSAGE)),
+            ],
+        ),
+        (
+            "limits",
+            alloc::vec![
+                ("take_lines", z(limits::TAKE_LINES)),
+                ("set_bytes", z(limits::SET_BYTES)),
+                ("set_lines", z(limits::SET_LINES)),
+                ("set_name", z(limits::SET_NAME)),
+                ("set_earlier", z(limits::SET_EARLIER)),
+                ("sets", z(limits::SETS)),
+                ("sets_bytes", z(limits::SETS_BYTES)),
+                ("takes_kept", z(limits::TAKES_KEPT)),
+                ("undos_kept", z(limits::UNDOS_KEPT)),
+                ("place_bytes", z(limits::PLACE_BYTES)),
+                ("report_bytes", z(limits::REPORT_BYTES)),
+                ("place_number", limits::PLACE_NUMBER),
+                ("checks", z(limits::CHECKS)),
+                ("delay_us_min", u(limits::DELAY_US_MIN)),
+                ("delay_us_max", u(limits::DELAY_US_MAX)),
+            ],
+        ),
+        (
+            "check_max_age",
+            check::KINDS
+                .iter()
+                .zip([
+                    "multicast",
+                    "querier",
+                    "cable",
+                    "clock",
+                    "sound",
+                    "files",
+                    "discovery",
+                    "message",
+                ])
+                .map(|(&(_, age), name)| (name, u(age)))
+                .collect(),
+        ),
     ]
 }
 
@@ -976,6 +1320,10 @@ const DEVICE_METHODS: &Members = &[
     ("Restart", (3, 14)),
     ("FactoryReset", (3, 15)),
     ("GetInstance", (3, 16)),
+    ("GetChecks", (3, 17)),
+    ("GetReport", (3, 18)),
+    ("GetTextDetails", (3, 19)),
+    ("GetRefusal", (3, 20)),
 ];
 
 const DEVICE_PROPERTIES: &Members = &[
@@ -986,6 +1334,7 @@ const DEVICE_PROPERTIES: &Members = &[
     ("Clock", (3, 5)),
     ("PowerLossRestore", (3, 6)),
     ("Instance", (3, 7)),
+    ("Checks", (3, 8)),
 ];
 
 const DEVICE_EVENTS: &Members = &[("HistoryAdded", (3, 1))];
@@ -1030,6 +1379,7 @@ const ENGINE_METHODS: &Members = &[
     ("SetDanteBlockOrder", (3, 37)),
     ("RebalanceDanteBlocks", (3, 38)),
     ("GetAlertDetails", (3, 40)),
+    ("GetClocksHeard", (3, 41)),
 ];
 
 const ENGINE_PROPERTIES: &Members = &[
@@ -1049,6 +1399,25 @@ const ENGINE_PROPERTIES: &Members = &[
 ];
 
 const ENGINE_EVENTS: &Members = &[("EventAdded", (3, 1))];
+
+const ROUTES_METHODS: &Members = &[
+    ("ChangeEndpointChannelMap", (3, 1)),
+    ("Take", (3, 2)),
+    ("GetSets", (3, 3)),
+    ("GetSet", (3, 4)),
+    ("PutSet", (3, 5)),
+    ("GetPlace", (3, 6)),
+    ("TakePlace", (3, 7)),
+    ("GetPlaceState", (3, 8)),
+    ("SetPlacePlays", (3, 9)),
+];
+
+const ROUTES_PROPERTIES: &Members = &[("Sets", (3, 1))];
+
+/// The members of AnywayRoutes by name: methods, properties, events.
+pub fn routes_members() -> [&'static Members; 3] {
+    [ROUTES_METHODS, ROUTES_PROPERTIES, &[]]
+}
 
 /// The members of AnywayDevice by name: methods, properties, events.
 pub fn device_members() -> [&'static Members; 3] {
@@ -1143,12 +1512,24 @@ pub fn numbers_json() -> String {
         objects::ENGINE,
         engine_members(),
     );
+    out.push_str(",\n");
+    class_json(
+        &mut out,
+        "AnywayRoutes",
+        class_index::ROUTES,
+        ROUTES_CLASS_VERSION,
+        roles::ROUTES,
+        objects::ROUTES,
+        routes_members(),
+    );
     out.push_str("\n  },\n");
     out.push_str(&format!(
-        "  \"roles\": {{\"streams\": {}, \"device\": {}, \"engine\": {}, \"meters\": {}, \"input_levels\": {}, \"output_levels\": {}, \"receive_levels\": {}, \"send_levels\": {}}},\n",
+        "  \"roles\": {{\"streams\": {}, \"device\": {}, \"engine\": {}, \"routes\": {}, \"identify\": {}, \"meters\": {}, \"input_levels\": {}, \"output_levels\": {}, \"receive_levels\": {}, \"send_levels\": {}}},\n",
         quote(roles::STREAMS),
         quote(roles::DEVICE),
         quote(roles::ENGINE),
+        quote(roles::ROUTES),
+        quote(roles::IDENTIFY),
         quote(roles::METERS),
         quote(roles::INPUT_LEVELS),
         quote(roles::OUTPUT_LEVELS),
@@ -1156,12 +1537,13 @@ pub fn numbers_json() -> String {
         quote(roles::SEND_LEVELS)
     ));
     out.push_str(&format!(
-        "  \"txt\": {{\"keys\": [{}, {}, {}, {}, {}], \"fw_max_len\": {}, \"key_max_len\": {}}},\n",
+        "  \"txt\": {{\"keys\": [{}, {}, {}, {}, {}, {}], \"fw_max_len\": {}, \"key_max_len\": {}}},\n",
         quote(txt::ANYWAY),
         quote(txt::AID),
         quote(txt::CAPS),
         quote(txt::ST),
         quote(txt::FW),
+        quote(txt::PLACE),
         txt::FW_MAX_LEN,
         txt::KEY_MAX_LEN
     ));

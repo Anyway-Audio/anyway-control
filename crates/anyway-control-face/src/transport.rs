@@ -200,7 +200,9 @@ fn send_stream_mode(s: &SenderConfig) -> OcaMediaStreamMode {
 /// address, else Multicast.
 fn send_endpoint_of(s: &Send) -> OcaMediaStreamEndpoint {
     let c = &s.config;
-    let map = (1..).zip(&c.sources).map(|(k, &n)| (k, input_port(n)));
+    // A channel with no input is not in the map.
+    let map = (1..).zip(&c.sources).filter(|&(_, &n)| n != 0);
+    let map = map.map(|(k, &n)| (k, input_port(n)));
     OcaMediaStreamEndpoint {
         id_internal: s.id.0,
         id_external: c.uid.clone().into_bytes(),
@@ -356,25 +358,31 @@ pub(crate) fn to_map(
 
 /// A send's channel map as its sources: channels 1 to n, each once, n at
 /// most `max`, each port an input of the device; else ParameterOutOfRange.
+/// With `gaps`, a channel before the last may be missing: its source is 0.
 pub(crate) fn sources_of(
     map: &OcaMultiMap<u16, OcaPortID>,
     inputs: usize,
     max: u16,
+    gaps: bool,
 ) -> Result<Vec<u16>, OcaStatus> {
     let mut entries: Vec<(u16, OcaPortID)> = map.0.clone();
     entries.sort_by_key(|(channel, _)| *channel);
-    let n = entries.len();
-    let covered = entries
-        .iter()
-        .zip(1u16..)
-        .all(|((channel, _), k)| *channel == k);
+    let n = usize::from(entries.last().map_or(0, |(channel, _)| *channel));
+    let once = entries.windows(2).all(|w| w[0].0 != w[1].0);
+    let covered = once
+        && entries.first().is_some_and(|(channel, _)| *channel != 0)
+        && (gaps || n == entries.len());
     let known = entries.iter().all(|(_, p)| {
         p.direction == OcaIODirection::Input && p.index >= 1 && usize::from(p.index) <= inputs
     });
     if n == 0 || n > usize::from(max) || !covered || !known {
         return Err(OcaStatus::ParameterOutOfRange);
     }
-    Ok(entries.into_iter().map(|(_, p)| p.index).collect())
+    let mut sources = alloc::vec![0; n];
+    for (channel, p) in entries {
+        sources[usize::from(channel) - 1] = p.index;
+    }
+    Ok(sources)
 }
 
 /// What AddEndpoint asks of a send's address: read from its adaptation
@@ -416,6 +424,24 @@ pub fn requested_unicast(data: &[u8]) -> Result<SendAt, OcaStatus> {
         Err(adaptation::SendDataError::Malformed(_)) => Err(OcaStatus::ParameterError),
         Err(adaptation::SendDataError::OutOfRange(_)) => Err(OcaStatus::ParameterOutOfRange),
     }
+}
+
+/// Where SetEndpointAdaptationData asks a send to go: `anyway-route-send
+/// 1` with a multicast group, a port or both, and the send's own name.
+fn moved_to(send: &Send, data: &[u8]) -> Result<SendAt, OcaStatus> {
+    if data.is_empty() {
+        return Err(OcaStatus::ParameterError);
+    }
+    let at = requested_at(data, true)?;
+    let named = adaptation::parse_send(data).is_ok_and(|a| a.name == send.config.name);
+    // Its session stays: it is not read back here, so none may be given.
+    if !named || at.session.is_some() || (at.group.is_none() && at.port.is_none()) {
+        return Err(OcaStatus::ParameterError);
+    }
+    if at.group.is_some_and(|g| !g.is_multicast()) {
+        return Err(OcaStatus::ParameterOutOfRange);
+    }
+    Ok(at)
 }
 
 /// The longest keep-alive interval a session asking for a send to a
@@ -788,6 +814,7 @@ impl Transport {
                 &endpoint.channel_map,
                 h.ports().inputs.len(),
                 limits.max_channels_per_send,
+                h.takes_send_gaps(),
             )?;
             let data = &endpoint.adaptation_data;
             let at = if h.takes_send_address() {
@@ -1209,6 +1236,7 @@ impl OcaMediaTransportApplication for Transport {
                         &channel_map,
                         ports.inputs.len(),
                         limits.max_channels_per_send,
+                        h.takes_send_gaps(),
                     )?,
                 }),
             }
@@ -1217,15 +1245,24 @@ impl OcaMediaTransportApplication for Transport {
     }
 
     /// The stream a receiver names, through its first path's endpoint
-    /// only. A send's is the host's, and is refused.
+    /// only. A send's is its address, for a host that moves sends; else it
+    /// is refused.
     fn set_endpoint_adaptation_data(
         &mut self,
         cx: &mut Context<'_>,
         endpoint_id: u32,
         data: Vec<u8>,
     ) -> Result<(), OcaStatus> {
-        if with(&*self.cell, |h| sender(&*h, endpoint_id).is_some()) {
-            return Err(OcaStatus::ParameterError);
+        let send = with(&*self.cell, |h| {
+            sender(&*h, endpoint_id).map(|s| (s, h.moves_sends()))
+        });
+        if let Some((send, moves)) = send {
+            if !moves {
+                return Err(OcaStatus::ParameterError);
+            }
+            let at = moved_to(&send, &data)?;
+            let change = Change::SetSenderAddress { id: send.id, at };
+            return self.edit(cx, |_| Ok(change)).map(|_| ());
         }
         let a = adaptation::parse(&data).map_err(|_| OcaStatus::ParameterError)?;
         check_text(&a.name)?;
@@ -1326,5 +1363,10 @@ impl OcaMediaTransportApplication for Transport {
 impl_object!(
     Transport,
     OcaMediaTransportApplication,
-    OCA_MEDIA_TRANSPORT_APPLICATION
+    OCA_MEDIA_TRANSPORT_APPLICATION,
+    {
+        fn reason(&mut self) -> Option<Vec<u8>> {
+            crate::details::reason(&*self.cell)
+        }
+    }
 );

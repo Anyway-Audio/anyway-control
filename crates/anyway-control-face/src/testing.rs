@@ -370,8 +370,122 @@ pub struct VirtualHost {
     unmute_at: Vec<(u16, u64)>,
     lock_holder: Option<anyway_control_device::SessionId>,
     updating: bool,
+    /// What it answers of the members that came with the sets.
+    pub shapes: VirtualShapes,
     #[cfg(feature = "engine")]
     engine: Option<VirtualEngine>,
+}
+
+/// What a [`VirtualHost`] does beside the older members: nothing by
+/// default, so that it is a device of before them.
+#[derive(Clone, Debug, Default)]
+pub struct VirtualShapes {
+    pub checks: Option<Vec<crate::wire::CheckEntry>>,
+    /// What its texts say, by the text.
+    pub texts: Option<BTreeMap<String, Vec<crate::wire::PartEntry>>>,
+    /// Why it refuses what it refuses.
+    pub reason: Option<crate::wire::ReasonEntry>,
+    pub report: Option<crate::wire::ReportEntry>,
+    /// The Identify object's Label.
+    pub identify: Option<String>,
+    pub send_gaps: bool,
+    pub moves_sends: bool,
+    #[cfg(feature = "engine")]
+    pub routes: Option<VirtualRoutes>,
+}
+
+/// The AnywayRoutes object's facts, in memory, with what a page needs to
+/// be built against: a Take answers "done" for every output there is and
+/// changes none of the receivers; a set is kept and its number goes up; a
+/// place is given, and taking one is noted in its state.
+#[cfg(feature = "engine")]
+#[derive(Clone, Debug, Default)]
+pub struct VirtualRoutes {
+    pub takes: bool,
+    /// The Takes answered, the newest last.
+    pub taken: Vec<(crate::wire::TakeEntry, crate::wire::TakeAnswerEntry)>,
+    /// How often the list of sets changed.
+    pub sets_number: u32,
+    /// `None`: it keeps none.
+    pub sets: Option<Vec<crate::wire::SetEntry>>,
+    pub place: Option<crate::wire::PlaceEntry>,
+    pub place_state: Option<crate::wire::PlaceStateEntry>,
+}
+
+#[cfg(feature = "engine")]
+impl crate::routes::RoutesFacts for VirtualRoutes {
+    fn takes(&self) -> bool {
+        self.takes
+    }
+    fn sets(&self) -> Option<(u32, Vec<crate::wire::SetHeadEntry>)> {
+        let heads = self.sets.as_ref()?.iter().map(|s| s.head()).collect();
+        Some((self.sets_number, heads))
+    }
+    fn set(&self, id: &[u8; 16]) -> Option<crate::wire::SetEntry> {
+        self.sets.as_ref()?.iter().find(|s| s.id == *id).cloned()
+    }
+    fn place(&self, _src: &ChangeSource) -> Result<crate::wire::PlaceEntry, Refused> {
+        self.place.clone().ok_or(Refused::NotImplemented)
+    }
+    fn place_state(&self) -> Option<crate::wire::PlaceStateEntry> {
+        self.place_state.clone()
+    }
+}
+
+#[cfg(feature = "engine")]
+impl VirtualRoutes {
+    fn take(
+        &mut self,
+        take: crate::wire::TakeEntry,
+        outputs: usize,
+    ) -> Result<crate::wire::TakeAnswerEntry, Refused> {
+        use crate::numbers::{source_match, take_result};
+        if !self.takes {
+            return Err(Refused::NotImplemented);
+        }
+        if let Some((_, a)) = self.taken.iter().find(|(t, _)| t.number == take.number) {
+            return Ok(a.clone());
+        }
+        let there = |output: u16| usize::from(output) <= outputs;
+        let applied = take.lines.iter().all(|l| there(l.output));
+        let results = take
+            .lines
+            .iter()
+            .map(|l| crate::wire::TakeResultEntry {
+                output: l.output,
+                result: match (there(l.output), applied) {
+                    (false, _) => take_result::NO_SUCH_OUTPUT,
+                    (true, true) => take_result::DONE,
+                    (true, false) => take_result::NOT_DONE,
+                },
+                matched: source_match::NONE,
+            })
+            .collect();
+        let answer = crate::wire::TakeAnswerEntry {
+            format: crate::wire::FORMAT,
+            applied,
+            undo: [0; 16],
+            results,
+        };
+        self.taken.push((take, answer.clone()));
+        let too_many = self
+            .taken
+            .len()
+            .saturating_sub(crate::numbers::limits::TAKES_KEPT);
+        self.taken.drain(..too_many);
+        Ok(answer)
+    }
+
+    fn put(&mut self, set: crate::wire::SetEntry) -> Result<(), Refused> {
+        let sets = self.sets.as_mut().ok_or(Refused::NotImplemented)?;
+        match sets.iter().position(|s| s.id == set.id) {
+            Some(i) => sets[i] = set,
+            None if sets.len() < crate::numbers::limits::SETS => sets.push(set),
+            None => return Err(Refused::TooMany),
+        }
+        self.sets_number += 1;
+        Ok(())
+    }
 }
 
 /// The default name: "Virtual device" and the last 4 hex digits of the
@@ -434,11 +548,18 @@ impl VirtualHost {
             unmute_at: Vec::new(),
             lock_holder: None,
             updating: false,
+            shapes: VirtualShapes::default(),
             #[cfg(feature = "engine")]
             engine: None,
         };
         host.boot(false);
         host
+    }
+
+    /// Says that something changed ([`Host::take_notices`]), after a test
+    /// set it.
+    pub fn notify(&mut self, notice: Notice) {
+        self.notices.push(notice);
     }
 
     /// The settings as they are now.
@@ -1121,6 +1242,56 @@ impl VirtualHost {
                 let line = format!("sends to {at}");
                 (Applied::Destination(at), id.0, line)
             }
+            Change::SetSenderAddress { id, at } => {
+                if !self.shapes.moves_sends {
+                    return Err(Refused::NotImplemented);
+                }
+                let s = self.sender_mut(id)?;
+                s.group = at.group.unwrap_or(s.group);
+                s.port = at.port.unwrap_or(s.port);
+                let to = format!("{}:{}", s.group, s.port);
+                let line = format!("sends to {to}");
+                (Applied::Destination(to), id.0, line)
+            }
+            #[cfg(feature = "engine")]
+            Change::Take(take) => {
+                let outputs = self.outputs.len();
+                let routes = self.shapes.routes.as_mut();
+                let routes = routes.ok_or(Refused::NotImplemented)?;
+                let line = format!("take {}", take.name);
+                (Applied::Take(routes.take(take, outputs)?), 0, line)
+            }
+            #[cfg(feature = "engine")]
+            Change::PutSet { set, .. } => {
+                let routes = self.shapes.routes.as_mut();
+                let line = format!("set {} saved", set.name);
+                routes.ok_or(Refused::NotImplemented)?.put(set)?;
+                self.notices.push(Notice::Sets);
+                (Applied::Done, 0, line)
+            }
+            #[cfg(feature = "engine")]
+            Change::TakePlace { place, known } => {
+                let routes = self.shapes.routes.as_mut();
+                let state = routes.and_then(|r| r.place_state.as_mut());
+                let state = state.ok_or(Refused::NotImplemented)?;
+                state.device_id = place.device_id;
+                state.number = place.number.max(known) + 1;
+                state.state = crate::numbers::place_state::LOOKS;
+                (Applied::Done, 0, String::from("takes a place"))
+            }
+            #[cfg(feature = "engine")]
+            Change::SetPlacePlays(plays) => {
+                use crate::numbers::place_state;
+                let routes = self.shapes.routes.as_mut();
+                let state = routes.and_then(|r| r.place_state.as_mut());
+                let state = state.ok_or(Refused::NotImplemented)?;
+                state.state = if plays {
+                    place_state::PLAYS
+                } else {
+                    place_state::SILENT
+                };
+                (Applied::Done, 0, String::from("place"))
+            }
             Change::SetLinkOffset { id, us } => {
                 self.receiver_mut(id)?;
                 if us > MAX_LINK_OFFSET_US {
@@ -1360,6 +1531,8 @@ pub struct VirtualEngine {
     /// What its alerts say as numbers and details; `None`, it numbers
     /// nothing.
     pub alert_details: Option<Vec<crate::wire::AlertDetailsEntry>>,
+    /// The PTP clocks it hears; `None`, it does not look.
+    pub clocks_heard: Option<Vec<crate::wire::ClockHeardEntry>>,
 }
 
 #[cfg(feature = "engine")]
@@ -1756,6 +1929,15 @@ impl crate::engine::EngineFacts for VirtualEngine {
         self.dante_presence.clone()
     }
 
+    fn clocks_heard(
+        &self,
+        start: u32,
+        count: u16,
+        out: &mut Vec<crate::wire::ClockHeardEntry>,
+    ) -> Option<crate::engine::Page> {
+        Some(page(self.clocks_heard.as_ref()?, start, count, out, 0))
+    }
+
     fn alert_details(&self) -> Option<Vec<crate::wire::AlertDetailsEntry>> {
         self.alert_details.clone()
     }
@@ -1808,6 +1990,26 @@ pub fn read_sdp(sdp: &str) -> Option<StreamFacts> {
 }
 
 impl Host for VirtualHost {
+    fn takes_send_gaps(&self) -> bool {
+        self.shapes.send_gaps
+    }
+    fn moves_sends(&self) -> bool {
+        self.shapes.moves_sends
+    }
+    fn checks(&self) -> Option<Vec<crate::wire::CheckEntry>> {
+        self.shapes.checks.clone()
+    }
+    fn report(&self) -> Result<crate::wire::ReportEntry, Refused> {
+        self.shapes.report.clone().ok_or(Refused::NotImplemented)
+    }
+    fn identifies(&self) -> Option<String> {
+        self.shapes.identify.clone()
+    }
+    #[cfg(feature = "engine")]
+    fn routes(&self) -> Option<&dyn crate::routes::RoutesFacts> {
+        let routes = self.shapes.routes.as_ref()?;
+        Some(routes)
+    }
     fn instance(&self) -> Option<[u8; 16]> {
         self.instance
     }
@@ -1929,6 +2131,16 @@ impl Host for VirtualHost {
         self.settings.labels.get(&object).cloned()
     }
 
+    fn text_details(&self, texts: &[String]) -> Option<Vec<Vec<crate::wire::PartEntry>>> {
+        let known = self.shapes.texts.as_ref()?;
+        let parts = |t| known.get(t).cloned().unwrap_or_default();
+        Some(texts.iter().map(parts).collect())
+    }
+
+    fn refusal(&mut self) -> Option<crate::wire::ReasonEntry> {
+        self.shapes.reason.clone()
+    }
+
     fn apply(
         &mut self,
         _now: FaceTime,
@@ -1969,7 +2181,18 @@ impl Host for VirtualHost {
                 | Change::RebalanceDanteBlocks
                 | Change::AcceptStep { .. }
         );
+        #[cfg(feature = "engine")]
+        let endpoints = endpoints
+            && !matches!(
+                change,
+                Change::Take(_)
+                    | Change::PutSet { .. }
+                    | Change::TakePlace { .. }
+                    | Change::SetPlacePlays(_)
+            );
         let before = self.settings.clone();
+        #[cfg(feature = "engine")]
+        let routes = self.shapes.routes.clone();
         let names = (self.outputs.clone(), self.inputs.clone());
         let told = self.notices.len();
         let pending = matches!(change, Change::Restart | Change::FactoryReset);
@@ -1977,6 +2200,10 @@ impl Host for VirtualHost {
         if !pending {
             if let Err(e) = self.save() {
                 self.settings = before;
+                #[cfg(feature = "engine")]
+                {
+                    self.shapes.routes = routes;
+                }
                 (self.outputs, self.inputs) = names;
                 self.notices.truncate(told);
                 return Err(e);

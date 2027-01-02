@@ -193,6 +193,34 @@ pub enum Change {
     /// Blocks back to their homes, the rest where they fit best (class
     /// version 7). What moves is silent for a moment.
     RebalanceDanteBlocks,
+    /// A send's address: the group, the port or both
+    /// (SetEndpointAdaptationData on a send). Its session stays.
+    SetSenderAddress { id: EndpointId, at: SendAt },
+    /// Several outputs' sources at once, all of them or none
+    /// (`AnywayRoutes`). The host answers [`Applied::Take`], also when it
+    /// changed nothing, and the same again for a number it has answered.
+    ///
+    /// [`Applied::Take`]: crate::model::Applied::Take
+    #[cfg(feature = "engine")]
+    Take(crate::wire::TakeEntry),
+    /// Keep this set, or its mark if it is deleted: checked, and made from
+    /// the edit that is here. `protected`: it is, or was.
+    #[cfg(feature = "engine")]
+    PutSet {
+        set: crate::wire::SetEntry,
+        protected: bool,
+    },
+    /// Take the place of another computer: OK is "I am looking". `known`:
+    /// the highest number of it that the controller read anywhere.
+    #[cfg(feature = "engine")]
+    TakePlace {
+        place: crate::wire::PlaceEntry,
+        known: u64,
+    },
+    /// A person's word that this computer plays in its place, or is
+    /// silent.
+    #[cfg(feature = "engine")]
+    SetPlacePlays(bool),
 }
 
 impl Change {
@@ -230,7 +258,17 @@ impl Change {
             | Change::SetDanteBlockChain(_)
             | Change::SetDanteBlockOrder { .. }
             | Change::RebalanceDanteBlocks
+            | Change::SetSenderAddress { .. }
             | Change::ClearEvents => Need::Operate,
+            #[cfg(feature = "engine")]
+            Change::Take(_)
+            | Change::PutSet {
+                protected: false, ..
+            } => Need::Operate,
+            #[cfg(feature = "engine")]
+            Change::PutSet { .. } | Change::TakePlace { .. } | Change::SetPlacePlays(_) => {
+                Need::Administer
+            }
             Change::Rename(_)
             | Change::SetLabel { .. }
             | Change::SetClock(_)
@@ -257,6 +295,7 @@ impl Change {
             | Change::SetLabel { id, .. }
             | Change::SetSource { id, .. }
             | Change::SetSenderSources { id, .. }
+            | Change::SetSenderAddress { id, .. }
             | Change::SetLinkOffset { id, .. } => Some(*id),
             Change::Remove(id)
             | Change::RemovePath(id)

@@ -415,6 +415,38 @@ wire! {
 }
 
 wire! {
+    /// What one text of the device says, as numbers and details
+    /// (AnywayDevice class version 4), in GetTextDetails.
+    TextDetailsEntry, TEXT_DETAILS, "AnywayTextDetails" {
+        /// None: the device has no number for it.
+        parts: Vec<PartEntry> = "Parts" => TypeDesc::List(&TypeDesc::Struct(&PART)),
+    }
+}
+
+wire! {
+    /// Why a change was refused, as the host says it.
+    ReasonEntry, REASON, "AnywayReason" {
+        /// In English; empty: the status is all there is.
+        text: String = "Text" => TEXT,
+        parts: Vec<PartEntry> = "Parts" => TypeDesc::List(&TypeDesc::Struct(&PART)),
+    }
+}
+
+wire! {
+    /// The session's last command that was refused (AnywayDevice class
+    /// version 4), in GetRefusal; all zero and empty when none was.
+    RefusalEntry, REFUSAL, "AnywayRefusal" {
+        /// The object it was for, and its method.
+        ono: u32 = "ONo" => U32,
+        level: u16 = "MethodLevel" => U16,
+        index: u16 = "MethodIndex" => U16,
+        /// The OcaStatus it was answered with.
+        status: u8 = "Status" => U8,
+        reason: ReasonEntry = "Reason" => TypeDesc::Struct(&REASON),
+    }
+}
+
+wire! {
     /// The events' cutoff (AnywayEngine class version 2), in
     /// GetEventsCleared and the EventsCleared property: the newest event
     /// when they were last cleared, its sequence number and time; all zero
@@ -614,6 +646,9 @@ wire! {
         text: String = "Text" => TEXT,
     }
 }
+
+mod shapes;
+pub use shapes::*;
 
 wire! {
     /// One channel of a Dante output block, in its order (class version 7):

@@ -1571,3 +1571,217 @@ async fn the_device_core_serves_sdp_by_endpoint() {
     .await;
     assert_eq!(g.status, 404);
 }
+
+/// Sets its flag when dropped: a stream's body gave back what it held.
+struct Dropped(Arc<AtomicBool>);
+
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A source at `/listen/` of `n` pieces ("p0", "p1", ...; endless with
+/// `None`) for the target `a`, busy for `busy`, no room for `full`; and the
+/// flag its last body sets when dropped, and how often it was asked.
+fn listen_source(n: Option<usize>) -> (StreamSource, Arc<AtomicBool>, Arc<AtomicUsize>) {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (d, k) = (dropped.clone(), asked.clone());
+    let source = StreamSource::new("/listen/", move |rest| match rest {
+        "a" | "a?channels=1,2" => {
+            let guard = Dropped(d.clone());
+            let asked = k.clone();
+            Ok(Streamed::new(
+                "audio/wav",
+                Duration::from_millis(2),
+                move |out| {
+                    let _held = &guard;
+                    let i = asked.fetch_add(1, Ordering::SeqCst);
+                    out.extend_from_slice(format!("p{i}").as_bytes());
+                    n.is_none_or(|n| i + 1 < n)
+                },
+            ))
+        }
+        "busy" => Err(StreamRefused::Busy("somebody listens already")),
+        "full" => Err(StreamRefused::NoRoom("no room for the sound")),
+        _ => Err(StreamRefused::NotFound),
+    });
+    (source, dropped, asked)
+}
+
+/// A chunked body, its chunks one by one; and whether its last empty chunk came.
+fn dechunk(mut body: &[u8]) -> (Vec<Vec<u8>>, bool) {
+    let mut chunks = Vec::new();
+    loop {
+        let Some(eol) = body.windows(2).position(|w| w == b"\r\n") else {
+            return (chunks, false);
+        };
+        let size = usize::from_str_radix(std::str::from_utf8(&body[..eol]).unwrap(), 16).unwrap();
+        body = &body[eol + 2..];
+        if size == 0 {
+            return (chunks, body == b"\r\n");
+        }
+        chunks.push(body[..size].to_vec());
+        assert_eq!(&body[size..size + 2], b"\r\n");
+        body = &body[size + 2..];
+    }
+}
+
+/// Sends `request` and reads until the server closes: the answer, whole.
+async fn stream_exchange(request: &[u8], options: WebOptions) -> Vec<u8> {
+    let (mut ours, theirs) = duplex(1 << 16);
+    let server = tokio::spawn(async move { serve_streaming(theirs, &options).await });
+    ours.write_all(request).await.unwrap();
+    let mut out = Vec::new();
+    timeout(Duration::from_secs(10), ours.read_to_end(&mut out))
+        .await
+        .expect("the stream ends")
+        .unwrap();
+    server.await.unwrap();
+    out
+}
+
+fn split_head(out: &[u8]) -> (Got, &[u8]) {
+    let end = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    (parse_answer(&out[..end]), &out[end..])
+}
+
+#[tokio::test]
+async fn a_stream_is_sent_in_chunks_until_its_source_ends_it() {
+    let (source, dropped, _) = listen_source(Some(5));
+    let options = WebOptions::new(&[]).with_stream(source);
+    let out = stream_exchange(
+        b"GET /listen/a?channels=1,2 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nRange: bytes=0-\r\n\r\n",
+        options,
+    )
+    .await;
+    let (g, body) = split_head(&out);
+    assert_eq!(g.status, 200);
+    assert_eq!(g.header("content-type"), Some("audio/wav"));
+    assert_eq!(g.header("transfer-encoding"), Some("chunked"));
+    assert_eq!(g.header("content-length"), None);
+    assert_eq!(g.header("cache-control"), Some("no-store"));
+    assert_eq!(g.header("connection"), Some("close"));
+    assert_eq!(g.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(
+        g.header("cross-origin-resource-policy"),
+        Some("same-origin")
+    );
+    let (chunks, last) = dechunk(body);
+    assert_eq!(
+        chunks,
+        ["p0", "p1", "p2", "p3", "p4"].map(|p| p.as_bytes().to_vec())
+    );
+    assert!(last, "the last, empty chunk ends the body");
+    assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn on_http_1_0_a_stream_ends_with_the_connection() {
+    let (source, _, _) = listen_source(Some(3));
+    let out = stream_exchange(
+        b"GET /listen/a HTTP/1.0\r\n\r\n",
+        WebOptions::new(&[]).with_stream(source),
+    )
+    .await;
+    let (g, body) = split_head(&out);
+    assert_eq!(g.status, 200);
+    assert_eq!(g.header("transfer-encoding"), None);
+    assert_eq!(body, b"p0p1p2");
+}
+
+#[tokio::test]
+async fn a_stream_ends_when_the_client_goes_and_its_body_is_dropped() {
+    let (source, dropped, asked) = listen_source(None);
+    let options = WebOptions::new(&[]).with_stream(source);
+    let (mut ours, theirs) = duplex(1 << 16);
+    let server = tokio::spawn(async move { serve_streaming(theirs, &options).await });
+    ours.write_all(b"GET /listen/a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !out.windows(2).any(|w| w == b"p3") {
+        let n = timeout(Duration::from_secs(10), ours.read(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(n, 0, "the stream goes on");
+        out.extend_from_slice(&buf[..n]);
+    }
+    assert!(!dropped.load(Ordering::SeqCst));
+    // The page is closed.
+    drop(ours);
+    timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the stream ends when the client goes")
+        .unwrap();
+    assert!(dropped.load(Ordering::SeqCst), "its body is dropped");
+    let then = asked.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        then,
+        "nothing is asked of it after"
+    );
+}
+
+#[tokio::test]
+async fn a_stream_refused_says_why() {
+    let (source, _, asked) = listen_source(None);
+    let options = WebOptions::new(&[]).with_stream(source);
+    let cases: &[(&[u8], u16, &[u8])] = &[
+        (
+            b"GET /listen/nothing HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            404,
+            b"404 Not Found\n",
+        ),
+        (
+            b"GET /listen/busy HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            409,
+            b"somebody listens already\n",
+        ),
+        (
+            b"GET /listen/full HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            503,
+            b"no room for the sound\n",
+        ),
+        (
+            b"HEAD /listen/a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            405,
+            b"",
+        ),
+        (
+            b"POST /listen/a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            405,
+            b"405 Method Not Allowed\n",
+        ),
+        // The Host rule holds here too.
+        (
+            b"GET /listen/a HTTP/1.1\r\nHost: 203.0.113.9\r\n\r\n",
+            403,
+            b"403 Forbidden\n",
+        ),
+    ];
+    for &(request, status, body) in cases {
+        let (g, _) = exchange(request, options.clone()).await;
+        assert_eq!(g.status, status, "{}", String::from_utf8_lossy(request));
+        assert_eq!(g.body, body, "{}", String::from_utf8_lossy(request));
+        common(&g);
+    }
+    let (g, _) = exchange(
+        b"HEAD /listen/a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        options.clone(),
+    )
+    .await;
+    assert_eq!(g.header("allow"), Some("GET"));
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "no body was asked for");
+    // Without a source, /listen/ is a file path like any other.
+    let (g, _) = exchange(
+        b"GET /listen/a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        WebOptions::new(&[]),
+    )
+    .await;
+    assert_eq!(g.status, 404);
+}

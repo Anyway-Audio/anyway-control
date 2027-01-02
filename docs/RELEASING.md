@@ -42,7 +42,7 @@ CHANGELOG.md, marked "Breaking", with a migration note.
 (under "## Unreleased", or under the heading of the version being released:
 a line naming the crate and each broken item in backquotes, marked "Breaking");
 `anyway-control-nmos` is reported only. When a release is made, the
-"## Unreleased" heading becomes the version's ("## 0.1.0-beta.15 (date), ..."),
+"## Unreleased" heading becomes the version's ("## 0.1.0-beta.16 (date), ..."),
 which the check reads until that version is on crates.io. Which crates are
 stable at 1.0 is decided for that release.
 
@@ -223,7 +223,8 @@ Anyway Route's do. They are not published to crates.io (`publish = false`).
   `aarch64-unknown-linux-musl` (static, built in Alpine:
   `packaging/musl/build-musl.sh`), `aarch64-apple-darwin` (Apple silicon, built
   on `macos-26-intel` across, named in one line of the workflow), and
-  `x86_64-pc-windows-msvc`. The macOS and Windows programs are not signed.
+  `x86_64-pc-windows-msvc`. The macOS programs are signed
+  with a Developer ID and notarized, the Windows ones are not signed.
 - **When it runs**: on a pushed tag `v*` (the real run), and by hand
   (`workflow_dispatch`: a dry run, nothing published). There is no
   pull-request trigger. A run by hand on `main` ends with the job
@@ -248,9 +249,12 @@ Anyway Route's do. They are not published to crates.io (`publish = false`).
   workflow on Linux x86-64 and arm64, Alpine and an Apple silicon Mac, and
   its attestation check by `scripts/test-install-attestation.sh` with a
   stand-in `gh`.
-- **Not done**: Developer ID signing and notarization of the Mac programs (the
-  TODO in the `build` job says how it would be a job of its own under an
-  environment), a Windows installer or `install.ps1`, `.deb`/`.rpm` packages.
+- **macOS signing**: the job `mac-sign`, on a tag and in a run by hand on `main`,
+  where a person approves it (environment `signing`). With a secret missing it
+  fails and nothing is released. The secrets, and how to try it:
+  [packaging/macos-signing.md](packaging/macos-signing.md). First used
+  for 0.1.0-beta.16.
+- **Not done**: a Windows installer or `install.ps1`, `.deb`/`.rpm` packages.
 
 ## Trusted publisher registration
 

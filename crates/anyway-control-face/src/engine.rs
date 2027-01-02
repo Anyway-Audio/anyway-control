@@ -45,7 +45,7 @@ use anyway_control_device::model::{
     ClassInfo, EventInfo, Getter, MethodId, MethodInfo, OcaLongBlob, OcaStatus, ParamInfo,
     PropertyId, PropertyInfo, TypeDesc, OCA_AGENT,
 };
-use anyway_control_device::ocp1::{Encode, Params};
+use anyway_control_device::ocp1::Params;
 use anyway_control_device::{impl_agent, AgentBase, Context, Object, MAX_TEXT_LEN};
 
 use crate::change::{Change, ChangeSource};
@@ -83,14 +83,14 @@ pub const ALERT_DETAILS_PAGE_MAX: u16 = 16;
 /// answers asked for at once fit what the smallest device queues for a
 /// session (a quarter of it is 16 KiB). It ends before the
 /// entry that would pass it.
-pub const ALERT_DETAILS_BYTES_MAX: usize = 15 * 1024;
+pub const ALERT_DETAILS_BYTES_MAX: usize = crate::details::BYTES_MAX;
 /// The most bytes one entry takes encoded. A longer one is left out, as is
 /// one with more parts or details than below: nothing is ever cut.
-pub const ALERT_DETAILS_ENTRY_BYTES_MAX: usize = 4 * 1024;
+pub const ALERT_DETAILS_ENTRY_BYTES_MAX: usize = crate::details::ENTRY_BYTES_MAX;
 /// The most parts of an entry.
-pub const ALERT_PARTS_MAX: usize = 16;
+pub const ALERT_PARTS_MAX: usize = crate::details::PARTS_MAX;
 /// The most details of a part.
-pub const ALERT_PART_DETAILS_MAX: usize = 12;
+pub const ALERT_PART_DETAILS_MAX: usize = crate::details::PART_DETAILS_MAX;
 
 /// A list's total and generation, with a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,17 +187,24 @@ pub trait EngineFacts {
     fn alert_details(&self) -> Option<Vec<AlertDetailsEntry>> {
         None
     }
+    /// The PTP clocks heard on the network, those from `start` on, at most
+    /// `count`; a read at 0 has the network asked anew, at most every 10 s,
+    /// and what answers is there at the next. It only asks and sets
+    /// nothing. `None` (the default) answers NotImplemented.
+    fn clocks_heard(
+        &self,
+        start: u32,
+        count: u16,
+        out: &mut Vec<crate::wire::ClockHeardEntry>,
+    ) -> Option<Page> {
+        let _ = (start, count, out);
+        None
+    }
 }
 
 /// An entry's encoded length; `None` for one the bounds leave out.
 fn details_len(e: &AlertDetailsEntry) -> Option<usize> {
-    let counts = (1..=ALERT_PARTS_MAX).contains(&e.parts.len())
-        && e.parts
-            .iter()
-            .all(|p| p.details.len() <= ALERT_PART_DETAILS_MAX);
-    let mut bytes = Vec::new();
-    let encodes = counts && e.encode(&mut bytes).is_ok();
-    (encodes && bytes.len() <= ALERT_DETAILS_ENTRY_BYTES_MAX).then_some(bytes.len())
+    crate::details::within(&e.parts, e).filter(|_| !e.parts.is_empty())
 }
 
 /// The page of `all` from `start`, and how many there are without those
@@ -796,6 +803,20 @@ pub static ANYWAY_ENGINE: ClassInfo = ClassInfo {
                     "Details",
                     "Vec<AnywayAlertDetails>",
                     TypeDesc::List(&TypeDesc::Struct(&ALERT_DETAILS)),
+                ),
+            ],
+        ),
+        method(
+            "GetClocksHeard",
+            g::GET_CLOCKS_HEARD,
+            &PAGE_IN,
+            &[
+                param("Total", "OcaUint32", TypeDesc::U32),
+                param("Generation", "OcaUint32", TypeDesc::U32),
+                param(
+                    "Clocks",
+                    "Vec<AnywayClockHeard>",
+                    TypeDesc::List(&TypeDesc::Struct(&crate::wire::CLOCK_HEARD)),
                 ),
             ],
         ),
@@ -1487,6 +1508,18 @@ impl Object for AnywayEngine {
                 // The generation is reserved: Alerts is what is raised.
                 output_page(out, total, 0, &page)
             }
+            g::GET_CLOCKS_HEARD => {
+                let (start, count) = inputs::<(u32, u16)>(param_count, params)?;
+                let mut items = Vec::new();
+                let page = with(&*self.cell, |h| {
+                    facts(&*h, |e| {
+                        e.clocks_heard(start, count.min(PAGE_MAX), &mut items)
+                    })
+                })?
+                .ok_or(OcaStatus::NotImplemented)?;
+                items.truncate(usize::from(count.min(PAGE_MAX)));
+                output_page(out, page.total, page.generation, &items)
+            }
             GET_LABEL => {
                 inputs::<()>(param_count, params)?;
                 let label = with(&*self.cell, |h| {
@@ -1508,6 +1541,10 @@ impl Object for AnywayEngine {
             _ if method.level == 3 => Err(OcaStatus::BadMethod),
             _ => dispatch_oca_agent(self, cx, method, param_count, params, out),
         }
+    }
+
+    fn reason(&mut self) -> Option<Vec<u8>> {
+        crate::details::reason(&*self.cell)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any {

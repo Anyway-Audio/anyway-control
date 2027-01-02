@@ -12,4 +12,5 @@ The reference documents for this repository. The [README](../README.md) is the s
 - [development.md](development.md): the layout of the repository, the full check, regenerating the generated code, and the model file.
 - [changes.md](changes.md): the long form of the changes in each alpha, `0.1.0-alpha.1` to `0.1.0-alpha.7`. The short form is [CHANGELOG.md](../CHANGELOG.md).
 - [RELEASING.md](RELEASING.md): how a release is made. Irreversible; done by the maintainer.
+- [packaging/macos-signing.md](packaging/macos-signing.md): the secrets that sign the Mac programs, and how to try them.
 - [licence.md](licence.md): the full licence statement (AGPL-3.0-or-later, the older licences, commercial licences). See also [COMMERCIAL.md](../COMMERCIAL.md) and [TRADEMARKS.md](../TRADEMARKS.md).

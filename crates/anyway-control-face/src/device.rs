@@ -7,7 +7,8 @@
 //! level 3 (AES70-1-2024 6.2.2.6.1).
 //!
 //! Class version 2 adds the instance: which running device answers
-//! ([`Host::instance`]).
+//! ([`Host::instance`]); version 3 the checks and the report
+//! ([`Host::checks`], [`Host::report`]).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,9 +28,10 @@ use crate::model::{Applied, ClockSettings, DeviceLimits, EndpointId, Latency};
 use crate::numbers::{self, class_index, device as d, latency_kind, roles, source_kind};
 use crate::transport::{destination, receivers, senders, submit};
 use crate::wire::{
-    output, AccessEntry, ClockEntry, DeviceClockEntry, DeviceInfoEntry, DeviceStateEntry,
-    HistoryEntry, LatencyEntry, PowerLossEntry, SendStateEntry, StateEntry, ACCESS, DEVICE_CLOCK,
-    DEVICE_INFO, DEVICE_STATE, HISTORY_LINE, LATENCY, POWER_LOSS, SEND_STATE, STATE,
+    output, AccessEntry, CheckEntry, ClockEntry, DeviceClockEntry, DeviceInfoEntry,
+    DeviceStateEntry, HistoryEntry, LatencyEntry, PowerLossEntry, SendStateEntry, StateEntry,
+    ACCESS, CHECK, DEVICE_CLOCK, DEVICE_INFO, DEVICE_STATE, HISTORY_LINE, LATENCY, POWER_LOSS,
+    REPORT, SEND_STATE, STATE,
 };
 
 /// The most one GetHistory answer carries, encoded: the newest lines that
@@ -156,6 +158,13 @@ pub static ANYWAY_DEVICE: ClassInfo = ClassInfo {
             "OcaBlobFixedLen<16>",
             TypeDesc::Array(&TypeDesc::U8, 16),
             d::GET_INSTANCE,
+        ),
+        property(
+            "Checks",
+            d::PROP_CHECKS,
+            "Vec<AnywayCheck>",
+            TypeDesc::List(&TypeDesc::Struct(&CHECK)),
+            d::GET_CHECKS,
         ),
     ],
     methods: &[
@@ -299,6 +308,46 @@ pub static ANYWAY_DEVICE: ClassInfo = ClassInfo {
                 "Instance",
                 "OcaBlobFixedLen<16>",
                 TypeDesc::Array(&TypeDesc::U8, 16),
+            )],
+        ),
+        method(
+            "GetChecks",
+            d::GET_CHECKS,
+            &[],
+            &[param(
+                "Checks",
+                "Vec<AnywayCheck>",
+                TypeDesc::List(&TypeDesc::Struct(&CHECK)),
+            )],
+        ),
+        method(
+            "GetReport",
+            d::GET_REPORT,
+            &[],
+            &[param("Report", "AnywayReport", TypeDesc::Struct(&REPORT))],
+        ),
+        method(
+            "GetTextDetails",
+            d::GET_TEXT_DETAILS,
+            &[param(
+                "Texts",
+                "Vec<OcaString>",
+                TypeDesc::List(&TypeDesc::String),
+            )],
+            &[param(
+                "Details",
+                "Vec<AnywayTextDetails>",
+                TypeDesc::List(&TypeDesc::Struct(&crate::wire::TEXT_DETAILS)),
+            )],
+        ),
+        method(
+            "GetRefusal",
+            d::GET_REFUSAL,
+            &[],
+            &[param(
+                "Refusal",
+                "AnywayRefusal",
+                TypeDesc::Struct(&crate::wire::REFUSAL),
             )],
         ),
     ],
@@ -449,6 +498,24 @@ pub(crate) struct Shown {
     pub device: Option<Vec<DeviceStateEntry>>,
     pub clock: Option<DeviceClockEntry>,
     pub power: Option<Vec<PowerLossEntry>>,
+    pub checks: Option<Vec<CheckEntry>>,
+}
+
+/// The host's checks, no more than are allowed.
+pub(crate) fn checks(h: &dyn Host) -> Option<Vec<CheckEntry>> {
+    let mut all = h.checks()?;
+    all.truncate(numbers::limits::CHECKS);
+    Some(all)
+}
+
+/// Whether two lists say the same, but for the ages.
+fn same_checks(a: &[CheckEntry], b: &[CheckEntry]) -> bool {
+    let same = |(a, b): (&CheckEntry, &CheckEntry)| {
+        (a.kind, a.result, a.endpoint) == (b.kind, b.result, b.endpoint)
+            && a.text == b.text
+            && a.parts == b.parts
+    };
+    a.len() == b.len() && a.iter().zip(b).all(same)
 }
 
 impl Shown {
@@ -460,6 +527,7 @@ impl Shown {
             device: Some(device_states(h)),
             clock: Some(clock(h)),
             power: Some(power_loss(h)),
+            checks: checks(h),
         }
     }
 }
@@ -539,6 +607,13 @@ impl AnywayDevice {
         if let Some(v) = shown.power.filter(|v| self.told.power.as_ref() != Some(v)) {
             cx.property_changed(d::PROP_POWER_LOSS_RESTORE, &v);
             self.told.power = Some(v);
+        }
+        if let Some(v) = shown.checks {
+            let told = self.told.checks.as_ref();
+            if !told.is_some_and(|t| same_checks(t, &v)) {
+                cx.property_changed(d::PROP_CHECKS, &v);
+                self.told.checks = Some(v);
+            }
         }
         for line in lines {
             if line.seq > self.told_seq {
@@ -635,7 +710,7 @@ impl_agent!(AnywayDevice, base);
 /// Administer.
 pub fn method_need(method: MethodId) -> Need {
     match method {
-        d::REPICK_SEND_GROUP | d::SET_LINK_OFFSET => Need::Operate,
+        d::REPICK_SEND_GROUP | d::SET_LINK_OFFSET | d::GET_REPORT => Need::Operate,
         d::SET_CLOCK_SETTINGS | d::SET_POWER_LOSS_RESTORE | d::RESTART | d::FACTORY_RESET => {
             Need::Administer
         }
@@ -775,6 +850,28 @@ impl Object for AnywayDevice {
                 let said = said.filter(|i| *i != [0; 16]);
                 output(out, &said.ok_or(OcaStatus::NotImplemented)?)
             }
+            d::GET_CHECKS => {
+                none(param_count, params)?;
+                let checks = with(&*self.cell, |h| checks(&*h));
+                output(out, &checks.ok_or(OcaStatus::NotImplemented)?)
+            }
+            d::GET_REPORT => {
+                none(param_count, params)?;
+                let report = with(&*self.cell, |h| h.report()).map_err(|e| e.status())?;
+                if report.text.0.len() > numbers::limits::REPORT_BYTES {
+                    return Err(OcaStatus::BufferOverflow);
+                }
+                output(out, &report)
+            }
+            d::GET_TEXT_DETAILS => {
+                let (texts,) = inputs::<(Vec<String>,)>(param_count, params)?;
+                let all = with(&*self.cell, |h| crate::details::of_texts(&*h, &texts));
+                output(out, &all.ok_or(OcaStatus::NotImplemented)?)
+            }
+            d::GET_REFUSAL => {
+                none(param_count, params)?;
+                output(out, &crate::details::refusal(cx))
+            }
             d::RESTART => {
                 none(param_count, params)?;
                 self.change(
@@ -828,6 +925,10 @@ impl Object for AnywayDevice {
             _ if method.level == 3 => Err(OcaStatus::BadMethod),
             _ => dispatch_oca_agent(self, cx, method, param_count, params, out),
         }
+    }
+
+    fn reason(&mut self) -> Option<Vec<u8>> {
+        crate::details::reason(&*self.cell)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any {

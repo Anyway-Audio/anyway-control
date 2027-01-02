@@ -106,6 +106,42 @@ pub trait Host {
     fn takes_unicast_send_address(&self) -> bool {
         false
     }
+    /// Whether a send may have a channel with no input: silent, and the
+    /// others keep their numbers. Its place in the send's sources is 0.
+    /// False: every channel up to the last has an input.
+    fn takes_send_gaps(&self) -> bool {
+        false
+    }
+    /// Whether it does [`Change::SetSenderAddress`]. False:
+    /// SetEndpointAdaptationData on a send is ParameterError.
+    fn moves_sends(&self) -> bool {
+        false
+    }
+    /// Its checks (`numbers::check`), at most 64, each alert too on a
+    /// device without AnywayEngine; `None` (the default) answers
+    /// NotImplemented. Called with the host held: it answers what it has
+    /// looked at already and starts nothing. It pushes [`Notice::Checks`]
+    /// when a result or a text changes, at most once a second.
+    fn checks(&self) -> Option<Vec<crate::wire::CheckEntry>> {
+        None
+    }
+    /// The device's report, blanked, at most `limits::REPORT_BYTES`.
+    /// Called with the host held: one that takes long to make is made
+    /// elsewhere, and [`Refused::NotYet`] answers until it is there.
+    ///
+    /// # Errors
+    ///
+    /// Why it gives none; [`Refused::NotImplemented`] by default.
+    fn report(&self) -> Result<crate::wire::ReportEntry, Refused> {
+        Err(Refused::NotImplemented)
+    }
+    /// The Label of the Identify object: what shows the device ("Screen",
+    /// "Lamp", "Tone", "Nothing to show"). `None` (the default): the face
+    /// adds no such object. The device's own code shows it while
+    /// `Face::identify` is active, and ends that after 10 s.
+    fn identifies(&self) -> Option<String> {
+        None
+    }
     /// The Label the host keeps for one of the face's objects
     /// ([`Change::SetObjectLabel`]); `None` (the default) when none was
     /// set, and the object answers its role.
@@ -126,6 +162,22 @@ pub trait Host {
         src: &ChangeSource,
         change: Change,
     ) -> Result<Applied, Refused>;
+    /// Why the last [`Host::apply`] was refused, in words and by number,
+    /// taken: asked once after each that was. `None` (the default): the
+    /// status is all there is. GetRefusal gives it to the session that
+    /// asked for the change.
+    fn refusal(&mut self) -> Option<crate::wire::ReasonEntry> {
+        None
+    }
+    /// The numbers and details of each of `texts`, in their order: texts
+    /// this device gave in English (a history line, an event, a state), as
+    /// they read there; no parts for one it does not know or has no number
+    /// for. `None` (the default) for a device that numbers nothing:
+    /// GetTextDetails answers NotImplemented.
+    fn text_details(&self, texts: &[String]) -> Option<Vec<Vec<crate::wire::PartEntry>>> {
+        let _ = texts;
+        None
+    }
     /// What changed since last taken, for the announcer.
     fn take_notices(&mut self, out: &mut Vec<Notice>);
     /// The hook (secure-control R2), asked before every change. By default
@@ -140,6 +192,12 @@ pub trait Host {
     /// not an engine.
     #[cfg(feature = "engine")]
     fn engine(&self) -> Option<&dyn crate::engine::EngineFacts> {
+        None
+    }
+    /// What the AnywayRoutes object shows; `None` (the default), the face
+    /// adds no such object.
+    #[cfg(feature = "engine")]
+    fn routes(&self) -> Option<&dyn crate::routes::RoutesFacts> {
         None
     }
 }

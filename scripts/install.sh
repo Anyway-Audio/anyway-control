@@ -455,8 +455,12 @@ esac
 
 if [ "$os" = Darwin ]; then
   say ""
-  say "macOS: these programs are not signed with a Developer ID or notarized yet."
-  say "Downloaded by this script it is not quarantined and runs as it is."
+  if codesign -dvv "$bindir/anyway-control" 2>&1 | grep -q '^Authority=Developer ID Application'; then
+    say "macOS: these programs are signed with a Developer ID."
+  else
+    say "macOS: these programs are not signed with a Developer ID."
+    say "Downloaded by this script they are not quarantined and run as they are."
+  fi
 fi
 }
 

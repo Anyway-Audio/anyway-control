@@ -7,7 +7,19 @@ release may break the API; each break is marked "Breaking".
 Primo Mobile was renamed Anyway Control on 2026-12-17. Entries below this
 note were written under the old names and stay as written.
 
-## Unreleased
+## 0.1.0-beta.16 (2027-01-02), the shapes of Anyway Route 1.0, every text of a device by number, signed programs for macOS
+
+The nine crates on crates.io move to `0.1.0-beta.16` together, each requiring the others at exactly that version. They require the crates of Anyway Base at `0.1.0-beta.16` at least, as `0.1.0-beta.15` did. The breaks are marked below.
+
+- **Added** (`anyway-control-face`): the shapes of Anyway Route 1.0, each NotImplemented until a host does it. AnywayRoutes is in the face now (feature `engine`, class version 2, `Host::routes`): Take, the sets, a computer's place. AnywayDevice class version 3: GetChecks and GetReport. AnywayEngine class version 8: GetClocksHeard. A standard Identify object (`Host::identifies`), a send's address over SetEndpointAdaptationData (`Host::moves_sends`), a channel taken out of a send (`Host::takes_send_gaps`), device states 5 to 7, the register of alerts and checks, and `request`, a controller's calls of the new members. A host that implements none of it answers as before, but for the class versions.
+- **Added** (`anyway-control-face`): every English text of a device by number, for a screen in another language. AnywayDevice is class version 4: GetTextDetails (method 3.19) answers the message numbers and details of any text the device gave (history lines, events, device states, the Dante output blocks' texts), and GetRefusal (method 3.20) why this session's last command was refused, in words and by number. No entry has a field more, so older controllers and older devices go on as they did. A host gives them with `Host::text_details` and `Host::refusal`. NUMBERS.md, "Texts by number".
+- **Added** (`anyway-control-device`): `Object::reason` and `Context::refused`: an object can say why a command failed, and the session's last refused command is kept.
+- **Added** (`anyway-control-discovery`): TXT `place=` (`AnywayKeys::place`). **Breaking**: `AnywayKeys` has a field more; `AnywayKeys::new` is unchanged.
+
+- **Breaking** (`anyway-control-face`): the test engine `VirtualEngine` has a field more, `clocks_heard`. Code that writes it out in full adds `clocks_heard: None`.
+- **Added** (`anyway-control-net`): the web listener can send a body without an end, sound for a page's `<audio>` say: `StreamSource`, `Streamed`, `StreamRefused` and `WebOptions::with_stream`. Off unless a host gives one. The host bounds how many there are (409 and 503 are its answers): the listener has no bound of its own for them, and any page that can reach the listener can ask for one.
+
+- **macOS**: the programs of a release are signed with a Developer ID and notarized by Apple, so a copy downloaded with a browser runs too. A release without the signing secrets fails (docs/packaging/macos-signing.md).
 
 ## 0.1.0-beta.15 (2026-12-30), Dante output blocks: streams of 1, 2, 4 or 8 channels for Dante receivers, passed on between engines
 
