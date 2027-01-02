@@ -15,7 +15,8 @@ use anyway_control_device::ocp1::{
 use anyway_control_device::testing::Peer;
 use anyway_control_device::{Device, DeviceInfo, Grant, Limits, Principal, Role, Via};
 use anyway_control_face::numbers::{
-    check, check_result, limits, objects, roles, routes as r, set_flags, set_line, take_result,
+    self, check, check_result, limits, objects, roles, routes as r, set_flags, set_line,
+    take_result,
 };
 use anyway_control_face::request::{self, Request};
 use anyway_control_face::testing::{VirtualEngine, VirtualHost, VirtualRoutes};
@@ -763,4 +764,128 @@ fn the_largest_messages() {
     println!("GetSets, full: {} bytes", list.len());
     assert!(large <= limits::SET_BYTES && list.len() < 64 * 1024);
     assert_eq!(set_line::NOTHING, u16::MAX);
+}
+
+fn part(message: u16, name: &str) -> PartEntry {
+    PartEntry {
+        message,
+        details: vec![DetailEntry {
+            slot: 0,
+            kind: numbers::detail_kind::NAME,
+            number: 0,
+            text: name.into(),
+        }],
+    }
+}
+
+#[test]
+fn a_text_says_what_it_is_by_number() {
+    let long = |n: usize| part(1300, &"x".repeat(n));
+    let mut known = std::collections::BTreeMap::from([
+        ("added".to_string(), vec![part(1300, "Desk")]),
+        ("too long".to_string(), vec![long(4096)]),
+        ("many".to_string(), vec![part(1, "a"); 17]),
+    ]);
+    for i in 0..16 {
+        known.insert(format!("big {i}"), vec![long(4000)]);
+    }
+    let mut r = rig(|h| h.shapes.texts = Some(known));
+    let mut p = r.peer(Role::Viewer);
+    let mut ask = |texts: &[String]| {
+        let (all,) = r
+            .ask(
+                &mut p,
+                objects::DEVICE,
+                &request::get_text_details(texts).unwrap(),
+            )
+            .unwrap();
+        all.into_iter().map(|e| e.parts).collect::<Vec<_>>()
+    };
+    // In the order asked, and nothing for what it does not know, or what is past the bounds.
+    let asked = ["other", "added", "too long", "many"].map(String::from);
+    let none = Vec::new();
+    let want = [none.clone(), vec![part(1300, "Desk")], none.clone(), none];
+    assert_eq!(ask(&asked), want);
+    assert!(ask(&[]).is_empty());
+    assert_eq!(ask(&vec!["other".to_string(); 99]).len(), 16);
+    // Full: the rest is asked again, and every answer has something.
+    let big: Vec<String> = (0..16).map(|i| format!("big {i}")).collect();
+    assert_eq!(ask(&big).len(), 3);
+    assert_eq!(ask(&big[3..]).len(), 3);
+
+    let mut r = rig(|_| {});
+    let mut p = r.peer(Role::Viewer);
+    let none = r.ask(
+        &mut p,
+        objects::DEVICE,
+        &request::get_text_details(&asked).unwrap(),
+    );
+    assert_eq!(none, Err(OcaStatus::NotImplemented));
+}
+
+#[test]
+fn a_session_learns_why_its_command_was_refused() {
+    let reason = ReasonEntry {
+        text: "the patch file decides".into(),
+        parts: vec![part(1023, "a")],
+    };
+    let mut r = rig(|h| h.shapes.reason = Some(reason.clone()));
+    let (mut p, mut other) = (r.peer(Role::Admin), r.peer(Role::Admin));
+    let none = Ok((RefusalEntry::default(),));
+    assert_eq!(
+        r.ask(&mut p, objects::DEVICE, &request::get_refusal()),
+        none
+    );
+    // Refused by the face, and the host says why.
+    let m = numbers::device::SET_LINK_OFFSET;
+    let params = [9999u32.to_be_bytes(), 1000u32.to_be_bytes()].concat();
+    let status = r.raw(&mut p, objects::DEVICE, m, 2, &params).unwrap_err();
+    let want = RefusalEntry {
+        ono: objects::DEVICE,
+        level: 3,
+        index: 11,
+        status: status as u8,
+        reason: reason.clone(),
+    };
+    for _ in 0..2 {
+        let said = r.ask(&mut p, objects::DEVICE, &request::get_refusal());
+        assert_eq!(said, Ok((want.clone(),)));
+    }
+    // The other session's business it is not.
+    assert_eq!(
+        r.ask(&mut other, objects::DEVICE, &request::get_refusal()),
+        none
+    );
+    // No object there: the status alone, and not the reason of before.
+    let status = r.raw(&mut p, 60_000, m, 0, &[]).unwrap_err();
+    let want = RefusalEntry {
+        ono: 60_000,
+        status: status as u8,
+        reason: ReasonEntry::default(),
+        ..want
+    };
+    let said = r.ask(&mut p, objects::DEVICE, &request::get_refusal());
+    assert_eq!(said, Ok((want,)));
+    // The layout, byte by byte: it never changes once released.
+    let small = RefusalEntry {
+        ono: 0x0102_0304,
+        level: 3,
+        index: 7,
+        status: 9,
+        reason: ReasonEntry {
+            text: "no".into(),
+            parts: vec![PartEntry {
+                message: 1004,
+                details: Vec::new(),
+            }],
+        },
+    };
+    let bytes = [
+        1, 2, 3, 4, 0, 3, 0, 7, 9, 0, 2, b'n', b'o', 0, 1, 3, 236, 0, 0,
+    ];
+    assert_eq!(to_bytes(&small).unwrap(), bytes);
+    let entry = TextDetailsEntry {
+        parts: small.reason.parts.clone(),
+    };
+    assert_eq!(to_bytes(&entry).unwrap(), [0, 1, 3, 236, 0, 0]);
 }

@@ -26,6 +26,13 @@ pub trait Object: core::any::Any + Send {
         out: &mut Vec<u8>,
     ) -> Result<u8, OcaStatus>;
 
+    /// Why the call just failed, in the object's own encoding: asked once
+    /// after a [`Object::dispatch`] that answered `Err`, and kept for the
+    /// session that called ([`Context::refused`]). None by default.
+    fn reason(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
     /// The object as `Any`, to reach its concrete type.
     fn as_any_mut(&mut self) -> &mut dyn core::any::Any;
 
@@ -69,7 +76,7 @@ pub trait ClassDispatch<C: ?Sized> {
 /// class. Calls go through the class's generated dispatch function.
 #[macro_export]
 macro_rules! impl_object {
-    ($ty:ty, $class_trait:path, $class_info:expr $(,)?) => {
+    ($ty:ty, $class_trait:path, $class_info:expr $(, { $($more:tt)* })? $(,)?) => {
         impl $crate::Object for $ty {
             fn class(&self) -> &'static $crate::__private::ClassInfo {
                 &$class_info
@@ -96,6 +103,8 @@ macro_rules! impl_object {
             fn as_any_mut(&mut self) -> &mut dyn ::core::any::Any {
                 self
             }
+
+            $($($more)*)?
         }
     };
 }

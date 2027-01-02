@@ -23,6 +23,17 @@ pub struct RaisedEvent {
 
 static EMPTY_TREE: Tree = Tree::new();
 
+/// The last command of a session that was refused: what an object tells of
+/// it, as an OCP.1 response that is no success carries its status alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedCommand {
+    pub target: u32,
+    pub method: anyway_control_model::MethodId,
+    pub status: anyway_control_model::OcaStatus,
+    /// What the object said ([`Object::reason`](crate::Object::reason)).
+    pub reason: Option<Vec<u8>>,
+}
+
 /// What a method call can see and do beyond its own object: which object
 /// and session it serves, the rest of the tree, and raising events.
 #[derive(Debug)]
@@ -35,6 +46,7 @@ pub struct Context<'a> {
     dropped: u32,
     grant: Option<&'a Grant>,
     keep_alive_ms: Option<u64>,
+    refused: Option<&'a RefusedCommand>,
 }
 
 impl<'a> Context<'a> {
@@ -57,7 +69,22 @@ impl<'a> Context<'a> {
             dropped: 0,
             grant: None,
             keep_alive_ms: None,
+            refused: None,
         }
+    }
+
+    /// The same context, the calling session's last refused command being
+    /// `refused`.
+    pub(crate) fn with_refused(mut self, refused: Option<&'a RefusedCommand>) -> Context<'a> {
+        self.refused = refused;
+        self
+    }
+
+    /// The calling session's last command that was refused, whatever
+    /// refused it; `None` when none was, or the device's own code made the
+    /// call.
+    pub fn refused(&self) -> Option<&RefusedCommand> {
+        self.refused
     }
 
     /// The same context, for a call made by a session holding `grant`.

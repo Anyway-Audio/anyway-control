@@ -47,6 +47,20 @@ OcaControlNetwork, class ID 1.4.1, object 4099), `Anyway Security`,
 64002, only where something can show the device; its Label says what). Controllers find objects
 by role; object numbers are not contract (`objects`).
 
+Anyway Route adds standard objects of its own beside these, found by role
+too. Their numbers and roles are taken, and given to nothing else:
+
+| Object | Role | Class | Holds |
+|---|---|---|---|
+| 4100 | `Meters` | OcaBlock | The levels, below |
+| 4101 | `Version Check` | OcaBooleanActuator | The system's switch "Look for new versions" |
+| 4102 | `Newest Version` | OcaStringSensor | What is known of a newer version, a line `key=value` each |
+| 4103 | `Dante Devices` | OcaStringSensor | What the Dante devices found say of themselves in their DNS-SD records |
+| 4104 | `Networks Order` | OcaStringActuator | What a person orders for joining two networks, as JSON |
+| 4105 | `Networks` | OcaStringSensor | What is known of the two networks, as JSON |
+
+What they hold is described in Route's docs/aes70.md.
+
 A device that measures levels (`meters::Meters`) has the block `Meters`
 in the root block, and in it the OcaNumericObserverList objects `Input
 Levels`, `Output Levels`, `Receive Levels` and `Send Levels`, and the
@@ -101,6 +115,8 @@ has them:
 | p 3.7 | Instance | Never raised: it changes with the connection's end |
 | m 3.17 | GetChecks | Class version 3. Read; at most 64 checks: Kind (`check`, or an alert's number on a device without AnywayEngine), Result (`check_result`), Endpoint (0: the device), Age in seconds, Text, Parts. Nothing is started by asking |
 | m 3.18 | GetReport | Class version 3. Operate; the report, blanked, at most 512 KiB, and what its codes stand for, only of what AES70 shows already |
+| m 3.19 | GetTextDetails(texts) | Class version 4. Read. What English texts of this device say, by number: for each text, in order, AnywayTextDetails: Parts as in AnywayAlertDetails, none where there is no number ("Texts by number" below). At most 16 texts and 15 KiB an answer: fewer entries than texts, ask the rest again. NotImplemented where the device numbers nothing |
+| m 3.20 | GetRefusal | Class version 4. Read. The last command of this session that was refused, AnywayRefusal: ONo, MethodLevel, MethodIndex, Status (an OcaStatus) and Reason: Text (English; empty, the status is all there is) and Parts. All zero where none was |
 | p 3.8 | Checks | Raised whole when a result or a text changes, at most once a second; not for an age |
 | e 3.1 | HistoryAdded | One line, with its Source |
 
@@ -244,6 +260,12 @@ lower-case hex digits), `caps=` and `st=` (lower-case hex, no leading
 zeros), `fw=` (`major.minor.build`, at most 23 characters), and `place=`
 (decimal, the number of the computer's place) when it is not 0. Keys at most 9
 characters. A reader ignores unknown keys and bits.
+
+Anyway Route announces two keys more, both passed from engine to engine:
+`look=` (the switch `Version Check`: `1,3,1` is on, changed three times, the
+highest count holds, and this engine asks) and `newest=` (the last answer:
+`0.1.0-beta.6,20820,<device ID>`, the version, the day since 1970-01-01 and
+who asked).
 
 ## Capability bits (`caps`)
 
@@ -396,7 +418,9 @@ A check is one thing looked at, with its result; an alert is a check that
 went wrong. One register of numbers for all products: 1 to 127 are Route's
 alerts, 128 to 255 Clock's, from 256 checks that are no alerts. Taken here
 for Route: 51 two devices of one name, 52 the device that another stands in
-for is back, 53 another computer has this one's place.
+for is back, 53 another computer has this one's place, 54 no cable to the
+joined network, 55 another clock leads in the joined network, 56 the joined
+network does not follow this one's time.
 
 | Kind | What was looked at | Result good for |
 |---|---|---|
@@ -418,9 +442,10 @@ or a kind a device does not send: not checked.
 microseconds. A receiver is listed only when its delay was chosen: 0 is
 automatic, 1,000 to 250,000 chosen (`limits`).
 
-## Details of an alert (`detail_kind`)
+## Details of a sentence (`detail_kind`)
 
-What a detail in GetAlertDetails is. A reader that meets another kind shows
+What a detail of a part is, in GetAlertDetails, GetTextDetails, GetRefusal
+and GetChecks. A reader that meets another kind shows
 the whole alert in the engine's English.
 
 | Kind | Holds | In | Shown |
@@ -435,6 +460,30 @@ The field not named is 0 or empty. Slot counts the places of the message
 from 0; the same slot several times is a list, in order. A text travels as
 it is: a screen cleans it, isolates it and never sets it as HTML (README,
 "An alert in another language").
+
+## Texts by number
+
+Every sentence the device writes for a person is in English where it always
+was, and has a message number with typed details beside it:
+
+| Text | Its numbers |
+|---|---|
+| An alert | AnywayEngine GetAlertDetails (m 3.40) |
+| A check | Its own Parts (AnywayDevice GetChecks, m 3.17) |
+| A refused command | AnywayDevice GetRefusal (m 3.20) |
+| A history line, an event, a device state, the Text of a Dante output block, of its channel and of the chain | AnywayDevice GetTextDetails (m 3.19): asked with the text as it was read |
+
+A text is its own key: no entry or event has a field more, so every reader
+of before reads on as it did. The same text has the same parts as long as
+the device runs. A text it no longer keeps (the history's oldest lines go)
+has none, and the English is shown.
+
+The message numbers are the product's own: Anyway Route's are in its
+words/sent.txt. What a number means, the order of its details, their kind,
+unit and sign, and which one is a list never change once released.
+
+After a refused command, GetRefusal is sent on the same connection and is
+believed only when ONo and method are the command's own.
 
 ## Namespaces
 

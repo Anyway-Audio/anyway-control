@@ -381,6 +381,10 @@ pub struct VirtualHost {
 #[derive(Clone, Debug, Default)]
 pub struct VirtualShapes {
     pub checks: Option<Vec<crate::wire::CheckEntry>>,
+    /// What its texts say, by the text.
+    pub texts: Option<BTreeMap<String, Vec<crate::wire::PartEntry>>>,
+    /// Why it refuses what it refuses.
+    pub reason: Option<crate::wire::ReasonEntry>,
     pub report: Option<crate::wire::ReportEntry>,
     /// The Identify object's Label.
     pub identify: Option<String>,
@@ -2125,6 +2129,16 @@ impl Host for VirtualHost {
 
     fn object_label(&self, object: FaceObject) -> Option<String> {
         self.settings.labels.get(&object).cloned()
+    }
+
+    fn text_details(&self, texts: &[String]) -> Option<Vec<Vec<crate::wire::PartEntry>>> {
+        let known = self.shapes.texts.as_ref()?;
+        let parts = |t| known.get(t).cloned().unwrap_or_default();
+        Some(texts.iter().map(parts).collect())
+    }
+
+    fn refusal(&mut self) -> Option<crate::wire::ReasonEntry> {
+        self.shapes.reason.clone()
     }
 
     fn apply(
