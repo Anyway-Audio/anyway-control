@@ -418,7 +418,10 @@
     "clock_last": 255,
     "two_of_one_name": 51,
     "original_back": 52,
-    "place_taken": 53
+    "place_taken": 53,
+    "join_no_cable": 54,
+    "join_other_clock": 55,
+    "join_not_followed": 56
   },
   "check": {
     "multicast": 256,

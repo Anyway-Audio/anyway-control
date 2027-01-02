@@ -252,8 +252,8 @@ Anyway Route's do. They are not published to crates.io (`publish = false`).
 - **macOS signing**: the job `mac-sign`, on a tag and in a run by hand on `main`,
   where a person approves it (environment `signing`). With a secret missing it
   fails and nothing is released. The secrets, and how to try it:
-  [packaging/macos-signing.md](packaging/macos-signing.md). Not run yet
-  (2027-01-01).
+  [packaging/macos-signing.md](packaging/macos-signing.md). First used
+  for 0.1.0-beta.16.
 - **Not done**: a Windows installer or `install.ps1`, `.deb`/`.rpm` packages.
 
 ## Trusted publisher registration

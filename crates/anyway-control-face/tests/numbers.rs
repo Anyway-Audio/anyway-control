@@ -227,3 +227,20 @@ fn receiver_flags_are_single_bits_each_once_and_the_register_names_them() {
     assert_eq!(flags::CHANNELS_MISSING, 1024);
     assert!(numbers::numbers_json().contains("\"channels_missing\": 1024"));
 }
+
+/// A controller asks from these on: each is the version that brought the
+/// member, today the newest one, and NUMBERS.md says the same versions.
+#[test]
+fn what_a_controller_asks_from_is_the_version_that_has_it() {
+    use anyway_control_face::request::since;
+    use numbers::{DEVICE_CLASS_VERSION, ENGINE_CLASS_VERSION, ROUTES_CLASS_VERSION};
+    assert_eq!(since::DEVICE_DETAILS, DEVICE_CLASS_VERSION);
+    assert_eq!(since::ENGINE, ENGINE_CLASS_VERSION);
+    assert_eq!(since::ROUTES, ROUTES_CLASS_VERSION);
+    let text = include_str!("../NUMBERS.md").replace('\n', " ");
+    let said = format!(
+        "Class version {DEVICE_CLASS_VERSION} for AnywayDevice, {ENGINE_CLASS_VERSION} for \
+         AnywayEngine, {ROUTES_CLASS_VERSION} for AnywayRoutes"
+    );
+    assert!(text.contains(&said), "NUMBERS.md does not say: {said}");
+}

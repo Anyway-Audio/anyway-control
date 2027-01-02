@@ -772,6 +772,12 @@ pub mod alert {
     pub const ORIGINAL_BACK: u16 = 52;
     /// Another computer has this one's place.
     pub const PLACE_TAKEN: u16 = 53;
+    /// No cable to the joined network.
+    pub const JOIN_NO_CABLE: u16 = 54;
+    /// Another clock leads in the joined network.
+    pub const JOIN_OTHER_CLOCK: u16 = 55;
+    /// The joined network does not follow this one's time.
+    pub const JOIN_NOT_FOLLOWED: u16 = 56;
 }
 
 /// The checks that are no alerts.
@@ -1236,6 +1242,9 @@ fn groups() -> Vec<(&'static str, Vec<(&'static str, u64)>)> {
                 ("two_of_one_name", s(alert::TWO_OF_ONE_NAME)),
                 ("original_back", s(alert::ORIGINAL_BACK)),
                 ("place_taken", s(alert::PLACE_TAKEN)),
+                ("join_no_cable", s(alert::JOIN_NO_CABLE)),
+                ("join_other_clock", s(alert::JOIN_OTHER_CLOCK)),
+                ("join_not_followed", s(alert::JOIN_NOT_FOLLOWED)),
             ],
         ),
         (

@@ -16,6 +16,9 @@ The nine crates on crates.io move to `0.1.0-beta.16` together, each requiring th
 - **Added** (`anyway-control-device`): `Object::reason` and `Context::refused`: an object can say why a command failed, and the session's last refused command is kept.
 - **Added** (`anyway-control-discovery`): TXT `place=` (`AnywayKeys::place`). **Breaking**: `AnywayKeys` has a field more; `AnywayKeys::new` is unchanged.
 
+- **Breaking** (`anyway-control-face`): the test engine `VirtualEngine` has a field more, `clocks_heard`. Code that writes it out in full adds `clocks_heard: None`.
+- **Added** (`anyway-control-net`): the web listener can send a body without an end, sound for a page's `<audio>` say: `StreamSource`, `Streamed`, `StreamRefused` and `WebOptions::with_stream`. Off unless a host gives one. The host bounds how many there are (409 and 503 are its answers): the listener has no bound of its own for them, and any page that can reach the listener can ask for one.
+
 - **macOS**: the programs of a release are signed with a Developer ID and notarized by Apple, so a copy downloaded with a browser runs too. A release without the signing secrets fails (docs/packaging/macos-signing.md).
 
 ## 0.1.0-beta.15 (2026-12-30), Dante output blocks: streams of 1, 2, 4 or 8 channels for Dante receivers, passed on between engines

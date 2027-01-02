@@ -23,7 +23,7 @@ for it, until an IEEE Company ID is registered; then the ID changes in one
 release. So AnywayDevice is `1.2.65535.0.0.2` and AnywayEngine
 `1.2.65535.0.0.3`. Releases up to 0.1.0-beta.2 used the placeholder
 `FF FF FF` (`1.2.65535.255.65535.<index>`). `organisation_id_placeholder`
-in `numbers.json` stays `true` while no ID is registered. Class version 3 for AnywayDevice, 8 for
+in `numbers.json` stays `true` while no ID is registered. Class version 4 for AnywayDevice, 8 for
 AnywayEngine, 2 for AnywayRoutes (each version adds members; earlier
 versions' are unchanged; AnywayEngine's version 7's Dante output blocks replace
 members of the Dante lines, which an engine that has blocks answers
@@ -197,8 +197,7 @@ with capability bit 17: AddPort adds a port after the last of its direction
 Class version 8: m 3.41 GetClocksHeard(start, count), Read, answers the PTP
 clocks heard as the other pages: Address, Maker, Answered (else all of it is
 from what it announces), PortState (0 not known), StepsRemoved, and the
-clock. A read at 0 has the network asked anew, at most every 10 s. 3.29 to
-3.39 stay set aside.
+clock. A read at 0 has the network asked anew, at most every 10 s.
 
 ## AnywayRoutes members (level 3)
 
